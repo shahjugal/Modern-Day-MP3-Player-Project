@@ -1299,7 +1299,7 @@ TEST(WorkbenchFlowTest, PagedLibraryOver2000TracksUsesVirtualSourceAndFindTrackC
     WorkbenchMusicLibraryScreen list(h.wbTheme, musicState, MusicCategory::AllSongs, {}, {}, {},
                                      &presenter);
     list.BuildView(h.host, h.app.State().displayProfile);
-    EXPECT_EQ(list.VirtualTotalRows(), kCount);
+    EXPECT_EQ(list.VirtualTotalRows(), kCount + 1U);  // Row 0 = Shuffle All
     EXPECT_LE(list.PooledRowWidgetCount(), 12U);
     list.SetFocusIndex(1500U);
     h.display.ForceRefresh();
@@ -1517,7 +1517,32 @@ TEST(WorkbenchFlowTest, UnifiedDiskIndexSortsAlphabeticallyAndWindowsAllLists) {
     ASSERT_TRUE(presenter.FetchPagedGroupAt(MusicCategory::Albums, 0U, firstAlbum));
     EXPECT_EQ(firstAlbum.name, "Album 00");
 
-    // 1. Modern Playlist Picker is strictly windowed on QVGA (<= 5 pooled rows, fits viewport).
+    // 1. Single-track album omits redundant Shuffle; multi-track Artist shows "Shuffle Artist" row 0.
+    WorkbenchMusicLibraryScreen albTracks(h.wbTheme, musicState, MusicCategory::Albums,
+                                          "#grp:0:Album 00", {}, {}, &presenter);
+    albTracks.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_EQ(albTracks.VirtualTotalRows(), 1U);
+    albTracks.DestroyView();
+    lv_obj_clean(h.host);
+
+    WorkbenchMusicLibraryScreen artistTracks(h.wbTheme, musicState, MusicCategory::Artists,
+                                             "#grp:0:Artist", {}, {}, &presenter);
+    artistTracks.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_EQ(artistTracks.VirtualTotalRows(), kCount + 1U);  // Row 0 = Shuffle Artist
+    artistTracks.ActivateVirtualSelected();
+    EXPECT_TRUE(musicState.shuffleEnabled);
+    artistTracks.DestroyView();
+    lv_obj_clean(h.host);
+
+    // All Songs has row 0 = "Shuffle All" + 40 sorted tracks = 41 rows.
+    WorkbenchMusicLibraryScreen allSongs(h.wbTheme, musicState, MusicCategory::AllSongs, {}, {}, {},
+                                         &presenter);
+    allSongs.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_EQ(allSongs.VirtualTotalRows(), kCount + 1U);
+    allSongs.DestroyView();
+    lv_obj_clean(h.host);
+
+    // 2. Modern Playlist Picker is strictly windowed on QVGA (<= 5 pooled rows, fits viewport).
     WorkbenchPlaylistPickerScreen picker(h.wbTheme, musicState, presenter, nullptr, {});
     picker.BuildView(h.host, h.app.State().displayProfile);
     EXPECT_GE(picker.PooledRowWidgetCount(), 3U);

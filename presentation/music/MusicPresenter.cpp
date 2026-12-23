@@ -225,7 +225,7 @@ bool MusicPresenter::FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out) {
     return true;
 }
 
-void MusicPresenter::PlayPagedTrackAt(uint32_t sortedIndex) {
+void MusicPresenter::PlayPagedTrackAt(uint32_t sortedIndex, bool shuffleNow) {
     const uint32_t total = library_.GetIndexedTrackCount();
     if (sortedIndex >= total) {
         return;
@@ -253,7 +253,7 @@ void MusicPresenter::PlayPagedTrackAt(uint32_t sortedIndex) {
         return;
     }
     const std::size_t cursor = std::min<std::size_t>(sortedIndex - start, ids.size() - 1U);
-    playback_.PlayQueue(ids, cursor, /*shuffle=*/false);
+    playback_.PlayQueue(ids, cursor, shuffleNow);
     SyncFromPlayback();
 }
 
@@ -295,7 +295,7 @@ bool MusicPresenter::FetchPagedGroupTrackAt(MusicCategory category, uint32_t gro
 }
 
 void MusicPresenter::PlayPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex,
-                                           uint32_t trackOffset) {
+                                           uint32_t trackOffset, bool shuffleNow) {
     core::SortOrder order = core::SortOrder::Album;
     if (!SortOrderForCategory(category, order)) {
         return;
@@ -328,7 +328,7 @@ void MusicPresenter::PlayPagedGroupTrackAt(MusicCategory category, uint32_t grou
         return;
     }
     const std::size_t cursor = std::min<std::size_t>(trackOffset - start, ids.size() - 1U);
-    playback_.PlayQueue(ids, cursor, /*shuffle=*/false);
+    playback_.PlayQueue(ids, cursor, shuffleNow);
     SyncFromPlayback();
 }
 

@@ -41,12 +41,13 @@ public:
     void PlaySubset(const std::vector<std::size_t>& trackIndices, std::size_t startPos,
                     bool shuffleNow);
     bool FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out);
-    void PlayPagedTrackAt(uint32_t sortedIndex);
+    void PlayPagedTrackAt(uint32_t sortedIndex, bool shuffleNow = false);
     uint32_t GroupCount(MusicCategory category) const;
     bool FetchPagedGroupAt(MusicCategory category, uint32_t groupIndex, PagedGroupInfo& out) const;
     bool FetchPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex, uint32_t trackOffset,
                                 TrackInfo& out) const;
-    void PlayPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex, uint32_t trackOffset);
+    void PlayPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex, uint32_t trackOffset,
+                               bool shuffleNow = false);
     void ShuffleAll();
     void TogglePlayPause();
     void Next();

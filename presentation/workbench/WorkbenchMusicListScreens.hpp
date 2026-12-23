@@ -101,8 +101,11 @@ public:
     struct VirtualTrackSource {
         uint32_t totalCount = 0;
         bool isGroupRows = false;
+        bool allowShuffle = false;
+        std::string shuffleLabel;
         std::function<bool(uint32_t index, TrackInfo& out)> fetchAt;
         std::function<void(uint32_t index)> onPlayAt;
+        std::function<void()> onShuffle;
     };
     void SetVirtualTrackSource(VirtualTrackSource source);
     void StepVirtualSelection(int32_t delta);

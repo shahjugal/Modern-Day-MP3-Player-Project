@@ -1127,6 +1127,8 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
             presenter_->FetchPagedGroupAt(category_, grpIdx, g) ? g.trackCount : 0U;
         VirtualTrackSource src{};
         src.totalCount = grpCount;
+        src.allowShuffle = (grpCount > 1U);
+        src.shuffleLabel = "Shuffle " + (g.name.empty() ? grpName : g.name);
         src.fetchAt = [this, grpIdx](uint32_t i, TrackInfo& out) {
             return presenter_->FetchPagedGroupTrackAt(category_, grpIdx, i, out);
         };
@@ -1136,16 +1138,30 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
                 onOpenNowPlaying_();
             }
         };
+        src.onShuffle = [this, grpIdx]() {
+            presenter_->PlayPagedGroupTrackAt(category_, grpIdx, 0U, /*shuffleNow=*/true);
+            if (onOpenNowPlaying_) {
+                onOpenNowPlaying_();
+            }
+        };
         SetVirtualTrackSource(std::move(src));
     } else if (!hasVirtualSource_ && useDisk && category_ == MusicCategory::AllSongs &&
                filter_.empty()) {
         VirtualTrackSource src{};
         src.totalCount = presenter_->TotalTrackCount();
+        src.allowShuffle = (src.totalCount > 1U);
+        src.shuffleLabel = "Shuffle All";
         src.fetchAt = [this](uint32_t i, TrackInfo& out) {
             return presenter_->FetchPagedTrackAt(i, out);
         };
         src.onPlayAt = [this](uint32_t i) {
             presenter_->PlayPagedTrackAt(i);
+            if (onOpenNowPlaying_) {
+                onOpenNowPlaying_();
+            }
+        };
+        src.onShuffle = [this]() {
+            presenter_->ShuffleAll();
             if (onOpenNowPlaying_) {
                 onOpenNowPlaying_();
             }
@@ -1156,7 +1172,7 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
     uint32_t trackCount = 0;
     if (hasVirtualSource_) {
         trackCount = virtualSource_.totalCount;
-        hasShuffleRow_ = false;
+        hasShuffleRow_ = virtualSource_.allowShuffle && (trackCount > 1U);
     } else {
         subsetIndices_ = state_.TracksMatching(category_, filter_);
         trackCount = static_cast<uint32_t>(subsetIndices_.size());
@@ -1325,11 +1341,15 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
         lv_obj_set_hidden(row.thumbFallbackIcon, false);
         lv_obj_set_hidden(row.thumbImg, true);
         const std::string shLabel =
-            std::string("Shuffle ") + (filter_.empty() ? "All" : filter_);
+            (hasVirtualSource_ && !virtualSource_.shuffleLabel.empty())
+                ? virtualSource_.shuffleLabel
+                : (std::string("Shuffle ") + (filter_.empty() ? "All" : filter_));
+        const uint32_t shCount =
+            hasVirtualSource_ ? virtualSource_.totalCount
+                              : static_cast<uint32_t>(subsetIndices_.size());
         lv_label_set_text(row.titleLbl, shLabel.c_str());
         lv_obj_add_style(row.titleLbl, theme_.LabelAccent(), LV_PART_MAIN);
-        lv_label_set_text(row.artistLbl,
-                          (std::to_string(subsetIndices_.size()) + " tracks").c_str());
+        lv_label_set_text(row.artistLbl, (std::to_string(shCount) + " tracks").c_str());
         lv_obj_set_hidden(row.badge, true);
         lv_label_set_text(row.durLbl, "");
         return;
@@ -1492,6 +1512,10 @@ void WorkbenchMusicLibraryScreen::ActivateVirtualSelected() {
     }
     const uint32_t row = static_cast<uint32_t>(selectedRow_);
     if (hasShuffleRow_ && row == 0U) {
+        if (hasVirtualSource_ && virtualSource_.onShuffle) {
+            virtualSource_.onShuffle();
+            return;
+        }
         if (presenter_ != nullptr) {
             presenter_->PlaySubset(subsetIndices_, 0, /*shuffleNow=*/true);
         } else {
