@@ -233,8 +233,8 @@ fs::path MakeTempPath(const fs::path& dest_path) {
     const unsigned long pid = 0;
 #endif
     return dest_path.parent_path() /
-           (dest_path.filename().string() + "." + std::to_string(pid) + "." + std::to_string(seq) +
-            ".tmp");
+           fs::u8path(dest_path.filename().u8string() + "." + std::to_string(pid) + "." +
+                      std::to_string(seq) + ".tmp");
 }
 
 StorageError WriteAllAndReplace(const fs::path& temp_path, const fs::path& dest_path,
@@ -309,7 +309,7 @@ StorageError LocalDirectoryStorage::ResolvePath(const std::string& relative_path
         return StorageError::Ok;
     }
 
-    const fs::path candidate = canonical_root_ / fs::path(out_norm_rel);
+    const fs::path candidate = canonical_root_ / fs::u8path(out_norm_rel);
     if (!IsStrictlyWithinRoot(candidate, canonical_root_)) {
         return StorageError::InvalidPath;
     }
@@ -812,7 +812,7 @@ StorageError LocalDirectoryStorage::ListDirectory(const std::string& relative_pa
         std::error_code entry_ec;
         const bool is_dir = item.is_directory(entry_ec);
         const uint64_t size = is_dir ? 0U : item.file_size(entry_ec);
-        const std::string name = item.path().filename().string();
+        const std::string name = item.path().filename().u8string();
         const std::string child_rel = norm_rel.empty() ? name : (norm_rel + "/" + name);
         out_entries.push_back(StorageEntry{name, child_rel, is_dir, entry_ec ? 0U : size});
     }

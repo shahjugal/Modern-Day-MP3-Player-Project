@@ -299,6 +299,22 @@ TEST(WindowsStorageTest, ResolveDefaultStoragePrefersWorkspaceEvenWithEmptyExeSi
     EXPECT_EQ(fs::weakly_canonical(resolved), fs::weakly_canonical(repo / "device_storage"));
 }
 
+TEST(WindowsStorageTest, Utf8AndEmojiFilenamesListReadAndWriteCleanly) {
+    TempDirGuard tmp;
+    WindowsRemovableStorage sd(tmp.Path() / "sdcard");
+    const std::string rel = u8"Music/test/Hanuman Chalisa \U0001F64F D\u00E9j\u00E0 Vu.mp3";
+    ASSERT_EQ(sd.WriteFileAtomic(rel, ToBytes("ID3OK")), StorageError::Ok);
+
+    std::vector<StorageEntry> entries;
+    ASSERT_EQ(sd.ListDirectory("Music/test", entries), StorageError::Ok);
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries[0].relative_path, rel);
+
+    std::vector<uint8_t> out;
+    ASSERT_EQ(sd.ReadFile(entries[0].relative_path, out, 64U), StorageError::Ok);
+    EXPECT_EQ(FromBytes(out), "ID3OK");
+}
+
 TEST(WindowsStorageTest, ResolveDefaultStorageFindsPopulatedStandaloneAndFreshWorkspace) {
     TempDirGuard tmp;
     const fs::path standalone = tmp.Path() / "portable";
