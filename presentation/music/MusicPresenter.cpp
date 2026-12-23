@@ -226,11 +226,34 @@ bool MusicPresenter::FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out) {
 }
 
 void MusicPresenter::PlayPagedTrackAt(uint32_t sortedIndex) {
-    core::Track t{};
-    if (!library_.ReadSortedTrackAt(core::SortOrder::Title, sortedIndex, t)) {
+    const uint32_t total = library_.GetIndexedTrackCount();
+    if (sortedIndex >= total) {
         return;
     }
-    playback_.PlayQueue({t.id}, 0U, /*shuffle=*/false);
+    static constexpr uint32_t kMaxWindowQueue = 500U;
+    uint32_t start = 0U;
+    uint32_t count = total;
+    if (total > kMaxWindowQueue) {
+        const uint32_t half = kMaxWindowQueue / 2U;
+        start = (sortedIndex > half) ? (sortedIndex - half) : 0U;
+        if (start + kMaxWindowQueue > total) {
+            start = total - kMaxWindowQueue;
+        }
+        count = kMaxWindowQueue;
+    }
+    std::vector<uint32_t> ids;
+    ids.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        core::Track t{};
+        if (library_.ReadSortedTrackAt(core::SortOrder::Title, start + i, t)) {
+            ids.push_back(t.id);
+        }
+    }
+    if (ids.empty()) {
+        return;
+    }
+    const std::size_t cursor = std::min<std::size_t>(sortedIndex - start, ids.size() - 1U);
+    playback_.PlayQueue(ids, cursor, /*shuffle=*/false);
     SyncFromPlayback();
 }
 
@@ -277,11 +300,35 @@ void MusicPresenter::PlayPagedGroupTrackAt(MusicCategory category, uint32_t grou
     if (!SortOrderForCategory(category, order)) {
         return;
     }
-    core::Track t{};
-    if (!library_.ReadGroupTrackAt(order, groupIndex, trackOffset, t)) {
+    core::GroupEntry g{};
+    if (!library_.ReadGroupAt(order, groupIndex, g) || trackOffset >= g.trackCount) {
         return;
     }
-    playback_.PlayQueue({t.id}, 0U, /*shuffle=*/false);
+    static constexpr uint32_t kMaxWindowQueue = 500U;
+    const uint32_t total = g.trackCount;
+    uint32_t start = 0U;
+    uint32_t count = total;
+    if (total > kMaxWindowQueue) {
+        const uint32_t half = kMaxWindowQueue / 2U;
+        start = (trackOffset > half) ? (trackOffset - half) : 0U;
+        if (start + kMaxWindowQueue > total) {
+            start = total - kMaxWindowQueue;
+        }
+        count = kMaxWindowQueue;
+    }
+    std::vector<uint32_t> ids;
+    ids.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        core::Track t{};
+        if (library_.ReadGroupTrackAt(order, groupIndex, start + i, t)) {
+            ids.push_back(t.id);
+        }
+    }
+    if (ids.empty()) {
+        return;
+    }
+    const std::size_t cursor = std::min<std::size_t>(trackOffset - start, ids.size() - 1U);
+    playback_.PlayQueue(ids, cursor, /*shuffle=*/false);
     SyncFromPlayback();
 }
 

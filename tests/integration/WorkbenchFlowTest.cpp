@@ -1472,4 +1472,91 @@ TEST(WorkbenchFlowTest, NavigatorIsolatesThrowingScreenAndRecoversWithoutBlackSc
     EXPECT_EQ(nav.Current()->Title(), "Safe");
 }
 
+TEST(WorkbenchFlowTest, UnifiedDiskIndexSortsAlphabeticallyAndWindowsAllLists) {
+    HeadlessHarness h(320, 240);  // QVGA: prefetch +-5, maxVisibleRows 5
+    ASSERT_TRUE(h.display.IsInitialized());
+    constexpr uint32_t kCount = 40U;
+    core::LibraryIndexWriter writer(h.sd);
+    ASSERT_EQ(writer.Begin(), platform::StorageError::Ok);
+    for (uint32_t i = 0; i < kCount; ++i) {
+        core::Track t{};
+        t.id = 100U + i;
+        t.relative_path = "Music/S" + std::to_string(i) + ".mp3";
+        char titleBuf[32]{};
+        char albBuf[32]{};
+        std::snprintf(titleBuf, sizeof(titleBuf), "Song %02u", kCount - 1U - i);
+        std::snprintf(albBuf, sizeof(albBuf), "Album %02u", kCount - 1U - i);
+        t.title = titleBuf;
+        t.artist = "Artist";
+        t.album = albBuf;
+        t.genre = "Indie";
+        t.duration_ms = 120000U;
+        ASSERT_EQ(writer.Append(t), platform::StorageError::Ok);
+    }
+    ASSERT_EQ(writer.Commit(), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::BuildSortedIndices(h.sd, kCount),
+              platform::StorageError::Ok);
+    core::LibraryDirStamp stamp{};
+    ASSERT_EQ(core::ComputeDirFingerprint(h.sd, "Music", stamp), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::SaveStamp(h.sd, stamp), platform::StorageError::Ok);
+
+    core::MusicLibraryService lib(h.sd, h.internal);
+    NullAudioDecoder dec;
+    NullAudioOutput out;
+    core::PlaybackService playback(h.sd, lib, dec, out, h.clock);
+    MusicViewState musicState{};
+    MusicPresenter presenter(lib, playback, h.sd, musicState);
+    EXPECT_EQ(presenter.Initialize(), core::LibraryStatus::LoadedFromCache);
+    EXPECT_TRUE(presenter.UseDiskIndex());
+
+    // All Songs & Albums follow real iPod A-Z order even for small (40-track) libraries.
+    TrackInfo firstSong{};
+    ASSERT_TRUE(presenter.FetchPagedTrackAt(0U, firstSong));
+    EXPECT_EQ(firstSong.title, "Song 00");
+    PagedGroupInfo firstAlbum{};
+    ASSERT_TRUE(presenter.FetchPagedGroupAt(MusicCategory::Albums, 0U, firstAlbum));
+    EXPECT_EQ(firstAlbum.name, "Album 00");
+
+    // 1. Modern Playlist Picker is strictly windowed on QVGA (<= 5 pooled rows, fits viewport).
+    WorkbenchPlaylistPickerScreen picker(h.wbTheme, musicState, presenter, nullptr, {});
+    picker.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_GE(picker.PooledRowWidgetCount(), 3U);
+    EXPECT_LE(picker.PooledRowWidgetCount(), 5U);
+    picker.SetFocusIndex(25U);
+    EXPECT_EQ(picker.FocusIndex(), 25U);
+    picker.DestroyView();
+    lv_obj_clean(h.host);
+
+    // 2. Modern Now Playing Flip Queue Overlay is strictly windowed on QVGA (<= 5 pooled rows).
+    musicState.tracks.clear();
+    musicState.queue.clear();
+    for (uint32_t i = 0; i < kCount; ++i) {
+        musicState.tracks.push_back(TrackInfo{100U + i, "T" + std::to_string(i), "A", "B", "G", 60});
+        musicState.queue.push_back(i);
+    }
+    WorkbenchNowPlayingScreen np(h.wbTheme, musicState, &presenter);
+    np.BuildView(h.host, h.app.State().displayProfile);
+    np.HandleAction(1);  // kActFlip
+    np.SyncFromState();
+    EXPECT_GE(np.FlipQueuePooledRowCount(), 3U);
+    EXPECT_LE(np.FlipQueuePooledRowCount(), 5U);
+    np.DestroyView();
+    lv_obj_clean(h.host);
+
+    // 3. Classic FocusList is strictly windowed on QVGA (<= 5 pooled widgets, 40 logical items).
+    lv_group_t* grp = lv_group_create();
+    FocusList classicList(h.host, h.classicTheme, grp);
+    classicList.ApplyProfile(h.app.State().displayProfile);
+    std::vector<FocusListItem> items;
+    for (uint32_t i = 0; i < kCount; ++i) {
+        items.push_back(FocusListItem{"", "Item " + std::to_string(i), ""});
+    }
+    classicList.SetItems(items);
+    EXPECT_EQ(classicList.ItemCount(), kCount);
+    EXPECT_EQ(classicList.WidgetPoolCount(), 5U);
+    classicList.FocusIndex(30U);
+    EXPECT_EQ(classicList.FocusedIndex(), 30U);
+    lv_group_delete(grp);
+}
+
 }  // namespace

@@ -15,6 +15,8 @@ class WindowsAudio final : public IAudioOutput {
 public:
     static constexpr std::size_t kDefaultRingSamples = 96000U;  // ~1s stereo @ 48 kHz
     static constexpr uint16_t kDefaultCallbackFrames = 1024U;
+    static constexpr uint32_t kDefaultSfxSampleRateHz = 44100U;
+    static constexpr uint8_t kDefaultSfxChannels = 2U;
 
     explicit WindowsAudio(std::size_t ring_capacity_samples = kDefaultRingSamples);
     ~WindowsAudio() override;
@@ -40,6 +42,11 @@ public:
     bool IsMuted() const override;
     void PlayKeyClick(uint8_t intensity) override;
 
+    // Keeps the SDL audio callback running silently while music is paused/stopped
+    // so UI key clicks (and future SFX) play regardless of playback state.
+    void SetSfxEnabled(bool enabled);
+    bool IsSfxEnabled() const;
+
     bool IsOpen() const { return device_id_ != 0U; }
     uint32_t SampleRateHz() const { return sample_rate_hz_; }
     uint8_t Channels() const { return channels_; }
@@ -56,6 +63,8 @@ private:
     bool owns_audio_subsystem_ = false;
     std::atomic<uint8_t> volume_percent_{65U};
     std::atomic<bool> muted_{false};
+    std::atomic<bool> sfx_enabled_{false};
+    std::atomic<bool> music_paused_{true};
     std::atomic<uint32_t> click_samples_left_{0U};
     std::atomic<uint8_t> click_intensity_{0U};
     int32_t current_gain_q15_ = 0;  // Accessed exclusively inside audio callback / closed state.

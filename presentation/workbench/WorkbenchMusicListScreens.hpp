@@ -5,9 +5,12 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "common/navigation/IScreen.hpp"
+#include "music/ListWindowMetrics.hpp"
 #include "music/MusicLibraryScreen.hpp"
 #include "music/MusicMenuScreen.hpp"
 #include "music/MusicPresenter.hpp"
@@ -143,6 +146,7 @@ private:
         bool isShuffle = false;
         bool hasTrack = false;
         uint32_t boundTrackId = 0;
+        int32_t boundLogicalRow = -1;
         bool thumbLoaded = false;
         std::string boundCoverKey;
     };
@@ -152,6 +156,7 @@ private:
     void BuildPlaylistRows(lv_obj_t* scroll, bool isQvga);
     void BuildTrackRows(lv_obj_t* root, bool isQvga);
     void BindVirtualWindow(int decodeBudget);
+    void RefreshMetaWindow() const;
     void UpdateVirtualScrollbar();
     void UpdateVirtualRowVisual(PooledRow& row, uint32_t logicalRow, bool isSelected,
                                 int& decodeBudget);
@@ -201,6 +206,7 @@ private:
     lv_obj_t* vScrollTrack_ = nullptr;
     lv_obj_t* vScrollThumb_ = nullptr;
     std::vector<PooledRow> pool_;
+    mutable std::unordered_map<uint32_t, TrackInfo> metaWindow_;
     ThumbnailCache thumbCache_;
     bool pendingThumbDecode_ = false;
 
@@ -242,10 +248,25 @@ public:
     void TriggerSave();
     void TriggerBack();
     void ToggleTrack(std::size_t trackIndex);
+    void HandleSentinelFocus(int direction);
+    void ClickPoolSlot(std::size_t slotIndex);
+    std::size_t PooledRowWidgetCount() const { return pickerPool_.size(); }
 
 private:
+    struct PickerRow {
+        lv_obj_t* btn = nullptr;
+        lv_obj_t* label = nullptr;
+        lv_obj_t* badge = nullptr;
+        lv_obj_t* badgeLbl = nullptr;
+        int32_t boundLogicalRow = -1;
+    };
+
     std::size_t SelectedCount() const;
     std::vector<uint32_t> SelectedTrackIds() const;
+    uint32_t TotalTrackCount() const;
+    bool FetchTrackAt(uint32_t idx, TrackInfo& out) const;
+    void RefreshMetaWindow() const;
+    void BindPickerWindow();
     void RebuildTrackList();
 
     WorkbenchTheme& theme_;
@@ -259,12 +280,19 @@ private:
     lv_group_t* group_ = nullptr;
     bool builtSdAvailable_ = true;
     bool lastLightMode_ = false;
+    lv_obj_t* saveBtn_ = nullptr;
     lv_obj_t* saveBtnLabel_ = nullptr;
     lv_obj_t* scroll_ = nullptr;
-    std::vector<lv_obj_t*> focusables_;
-    std::vector<lv_obj_t*> rowBtns_;
-    std::vector<lv_obj_t*> rowLabels_;
-    std::vector<bool> selected_;
+    lv_obj_t* prevSentinel_ = nullptr;
+    lv_obj_t* anchorSentinel_ = nullptr;
+    lv_obj_t* nextSentinel_ = nullptr;
+    std::vector<PickerRow> pickerPool_;
+    mutable std::unordered_map<uint32_t, TrackInfo> metaWindow_;
+    std::unordered_set<uint32_t> selectedIds_;
+    uint32_t totalRows_ = 0;
+    int32_t selectedRow_ = 0;  // 0 = Save button, 1..totalRows_ = track rows
+    int32_t topRow_ = 0;
+    bool suppressSentinel_ = false;
     std::string draftName_;
     std::size_t savedFocusIndex_ = 0;
 };

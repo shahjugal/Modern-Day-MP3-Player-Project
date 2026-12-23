@@ -267,10 +267,6 @@ void PickerSaveDispatch(void* screen, std::size_t) {
     static_cast<WorkbenchPlaylistPickerScreen*>(screen)->TriggerSave();
 }
 
-void PickerToggleDispatch(void* screen, std::size_t index) {
-    static_cast<WorkbenchPlaylistPickerScreen*>(screen)->ToggleTrack(index);
-}
-
 void PickerBackDispatch(void* screen, std::size_t) {
     static_cast<WorkbenchPlaylistPickerScreen*>(screen)->TriggerBack();
 }
@@ -548,6 +544,7 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
     hasShuffleRow_ = false;
     totalVirtualRows_ = 0;
     pool_.clear();
+    metaWindow_.clear();
     prevSentinel_ = nullptr;
     anchorSentinel_ = nullptr;
     nextSentinel_ = nullptr;
@@ -579,7 +576,8 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
          category_ == MusicCategory::Genres);
     const bool showPlaylists =
         !hasVirtualSource_ && filter_.empty() && (category_ == MusicCategory::Playlists);
-    if (showGroups && state_.isPagedLibrary && presenter_ != nullptr) {
+    const bool useDisk = (presenter_ != nullptr && presenter_->UseDiskIndex());
+    if (showGroups && useDisk) {
         VirtualTrackSource src{};
         src.isGroupRows = true;
         src.totalCount = presenter_->GroupCount(category_);
@@ -660,6 +658,42 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
         return;
     }
     if (showPlaylists) {
+        const std::size_t visCap = ListWindowMetrics::ForLayout(profile_.layoutClass).maxVisibleRows;
+        if (state_.playlists.size() > visCap) {
+            VirtualTrackSource src{};
+            src.isGroupRows = true;
+            src.totalCount = static_cast<uint32_t>(state_.playlists.size() + 1U);
+            src.fetchAt = [this](uint32_t i, TrackInfo& out) {
+                if (i == 0U) {
+                    out.title = LV_SYMBOL_PLUS " Create New Playlist";
+                    out.artist = "On-The-Go";
+                    return true;
+                }
+                const std::size_t pIdx = static_cast<std::size_t>(i - 1U);
+                if (pIdx >= state_.playlists.size()) {
+                    return false;
+                }
+                const PlaylistInfo& pl = state_.playlists[pIdx];
+                out.title = pl.name;
+                out.artist = std::to_string(pl.trackIndices.size()) + " songs";
+                return true;
+            };
+            src.onPlayAt = [this](uint32_t i) {
+                if (i == 0U) {
+                    if (onNewPlaylist_) {
+                        onNewPlaylist_();
+                    }
+                    return;
+                }
+                const std::size_t pIdx = static_cast<std::size_t>(i - 1U);
+                if (onOpenSubList_ && pIdx < state_.playlists.size()) {
+                    onOpenSubList_(state_.playlists[pIdx].name);
+                }
+            };
+            SetVirtualTrackSource(std::move(src));
+            BuildTrackRows(root, isQvga_);
+            return;
+        }
         lv_obj_t* scroll =
             MakeScrollColumn(root, isQvga_ ? 6 : 8, isQvga_ ? 4 : 5, lastLightMode_);
         BuildPlaylistRows(scroll, isQvga_);
@@ -674,6 +708,7 @@ void WorkbenchMusicLibraryScreen::DestroyView() {
     StopEqTimer();
     eqBars_.fill(nullptr);
     pool_.clear();
+    metaWindow_.clear();
     thumbCache_.Clear();
     prevSentinel_ = nullptr;
     anchorSentinel_ = nullptr;
@@ -1024,6 +1059,11 @@ void WorkbenchMusicLibraryScreen::BuildGroupRows(lv_obj_t* scroll, bool isQvga) 
 bool WorkbenchMusicLibraryScreen::FetchTrackForLogicalRow(uint32_t logicalRow,
                                                           TrackInfo& out) const {
     const uint32_t trackPos = hasShuffleRow_ ? (logicalRow - 1U) : logicalRow;
+    const auto cached = metaWindow_.find(trackPos);
+    if (cached != metaWindow_.end()) {
+        out = cached->second;
+        return true;
+    }
     if (hasVirtualSource_) {
         return virtualSource_.fetchAt && virtualSource_.fetchAt(trackPos, out);
     }
@@ -1038,11 +1078,50 @@ bool WorkbenchMusicLibraryScreen::FetchTrackForLogicalRow(uint32_t logicalRow,
     return true;
 }
 
+void WorkbenchMusicLibraryScreen::RefreshMetaWindow() const {
+    const uint32_t trackCount =
+        hasShuffleRow_ ? (totalVirtualRows_ > 0U ? totalVirtualRows_ - 1U : 0U) : totalVirtualRows_;
+    if (trackCount == 0U) {
+        metaWindow_.clear();
+        return;
+    }
+    const int32_t radius = ListWindowMetrics::ForLayout(profile_.layoutClass).prefetchRadius;
+    const int32_t focusTrack = hasShuffleRow_ ? std::max<int32_t>(0, selectedRow_ - 1)
+                                              : std::max<int32_t>(0, selectedRow_);
+    const uint32_t lo = static_cast<uint32_t>(std::max<int32_t>(0, focusTrack - radius));
+    const uint32_t hi =
+        std::min<uint32_t>(trackCount - 1U, static_cast<uint32_t>(focusTrack + radius));
+
+    for (auto it = metaWindow_.begin(); it != metaWindow_.end();) {
+        if (it->first < lo || it->first > hi) {
+            it = metaWindow_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (uint32_t pos = lo; pos <= hi; ++pos) {
+        if (metaWindow_.find(pos) != metaWindow_.end()) {
+            continue;
+        }
+        TrackInfo tr{};
+        bool ok = false;
+        if (hasVirtualSource_) {
+            ok = virtualSource_.fetchAt && virtualSource_.fetchAt(pos, tr);
+        } else if (pos < subsetIndices_.size() && subsetIndices_[pos] < state_.tracks.size()) {
+            tr = state_.tracks[subsetIndices_[pos]];
+            ok = true;
+        }
+        if (ok) {
+            metaWindow_.emplace(pos, std::move(tr));
+        }
+    }
+}
+
 void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
     uint32_t grpIdx = 0;
     std::string grpName;
-    if (!hasVirtualSource_ && state_.isPagedLibrary && presenter_ != nullptr &&
-        ParsePagedGroupFilter(filter_, grpIdx, grpName)) {
+    const bool useDisk = (presenter_ != nullptr && presenter_->UseDiskIndex());
+    if (!hasVirtualSource_ && useDisk && ParsePagedGroupFilter(filter_, grpIdx, grpName)) {
         PagedGroupInfo g{};
         const uint32_t grpCount =
             presenter_->FetchPagedGroupAt(category_, grpIdx, g) ? g.trackCount : 0U;
@@ -1058,8 +1137,8 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
             }
         };
         SetVirtualTrackSource(std::move(src));
-    } else if (!hasVirtualSource_ && state_.isPagedLibrary && category_ == MusicCategory::AllSongs &&
-               filter_.empty() && presenter_ != nullptr) {
+    } else if (!hasVirtualSource_ && useDisk && category_ == MusicCategory::AllSongs &&
+               filter_.empty()) {
         VirtualTrackSource src{};
         src.totalCount = presenter_->TotalTrackCount();
         src.fetchAt = [this](uint32_t i, TrackInfo& out) {
@@ -1283,8 +1362,10 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
         lv_obj_add_style(row.btn, theme_.FocusState(), LV_PART_MAIN);
     }
 
-    lv_label_set_text(row.titleLbl, tr.title.c_str());
-    lv_label_set_text(row.artistLbl, tr.artist.c_str());
+    if (row.boundLogicalRow != static_cast<int32_t>(logicalRow)) {
+        lv_label_set_text(row.titleLbl, tr.title.c_str());
+        lv_label_set_text(row.artistLbl, tr.artist.c_str());
+    }
     if (hasVirtualSource_ && virtualSource_.isGroupRows) {
         lv_obj_set_hidden(row.badge, true);
         lv_label_set_text(row.durLbl, LV_SYMBOL_RIGHT);
@@ -1357,17 +1438,20 @@ void WorkbenchMusicLibraryScreen::BindVirtualWindow(int decodeBudget) {
     if (!isTrackListMode_) {
         return;
     }
+    RefreshMetaWindow();
     pendingThumbDecode_ = false;
     bool anyCurrent = false;
     for (std::size_t s = 0; s < pool_.size(); ++s) {
         const uint32_t logicalRow = static_cast<uint32_t>(topRow_) + static_cast<uint32_t>(s);
         if (logicalRow >= totalVirtualRows_) {
             lv_obj_set_hidden(pool_[s].btn, true);
+            pool_[s].boundLogicalRow = -1;
             continue;
         }
         lv_obj_set_hidden(pool_[s].btn, false);
         UpdateVirtualRowVisual(pool_[s], logicalRow,
                                static_cast<int32_t>(logicalRow) == selectedRow_, decodeBudget);
+        pool_[s].boundLogicalRow = static_cast<int32_t>(logicalRow);
         anyCurrent = anyCurrent || pool_[s].isCurrent;
     }
     UpdateVirtualScrollbar();
@@ -1470,14 +1554,88 @@ WorkbenchPlaylistPickerScreen::~WorkbenchPlaylistPickerScreen() {
     DestroyView();
 }
 
+namespace {
+
+struct PickerSentinelBinding {
+    WorkbenchPlaylistPickerScreen* screen = nullptr;
+    int direction = 0;
+};
+
+void PickerSentinelFocusCb(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_FOCUSED) {
+        return;
+    }
+    auto* b = static_cast<PickerSentinelBinding*>(lv_event_get_user_data(e));
+    if (b != nullptr && b->screen != nullptr) {
+        b->screen->HandleSentinelFocus(b->direction);
+    }
+}
+
+void PickerSentinelDeleteCb(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_DELETE) {
+        return;
+    }
+    delete static_cast<PickerSentinelBinding*>(lv_event_get_user_data(e));
+}
+
+void PickerPoolClickDispatch(void* screen, std::size_t slotIndex) {
+    static_cast<WorkbenchPlaylistPickerScreen*>(screen)->ClickPoolSlot(slotIndex);
+}
+
+lv_obj_t* MakePickerSentinel(lv_obj_t* parent, WorkbenchPlaylistPickerScreen* screen,
+                             int direction) {
+    lv_obj_t* s = lv_obj_create(parent);
+    lv_obj_set_size(s, 1, 1);
+    lv_obj_set_ignore_layout(s, true);
+    lv_obj_set_pos(s, -10, -10);
+    lv_obj_set_style_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(s, false);
+    if (direction != 0) {
+        auto* b = new PickerSentinelBinding{screen, direction};
+        lv_obj_add_event_cb(s, &PickerSentinelFocusCb, LV_EVENT_FOCUSED, b);
+        lv_obj_add_event_cb(s, &PickerSentinelDeleteCb, LV_EVENT_DELETE, b);
+    }
+    return s;
+}
+
+void UpdatePickerBadge(lv_obj_t* badge, lv_obj_t* lbl, const WorkbenchTheme& theme,
+                       const TrackInfo& track, bool animEnabled) {
+    lv_obj_remove_style(badge, theme.BadgeGif(), LV_PART_MAIN);
+    lv_obj_remove_style(badge, theme.BadgeArt(), LV_PART_MAIN);
+    lv_obj_remove_style(badge, theme.BadgeNone(), LV_PART_MAIN);
+    if (track.hasGif && animEnabled) {
+        lv_obj_add_style(badge, theme.BadgeGif(), LV_PART_MAIN);
+        lv_label_set_text(lbl, "GIF");
+        return;
+    }
+    if (track.hasCoverColor || track.hasEmbeddedArt || !track.coverPath.empty()) {
+        lv_obj_add_style(badge, theme.BadgeArt(), LV_PART_MAIN);
+        lv_label_set_text(lbl, "ART");
+        return;
+    }
+    lv_obj_add_style(badge, theme.BadgeNone(), LV_PART_MAIN);
+    lv_label_set_text(lbl, "NO ART");
+}
+
+}  // namespace
+
 void WorkbenchPlaylistPickerScreen::BuildView(lv_obj_t* root, const core::DisplayProfile& profile) {
     root_ = root;
     profile_ = profile;
     builtSdAvailable_ = state_.sdAvailable;
     lastLightMode_ = theme_.IsLightMode();
-    selected_.assign(state_.tracks.size(), false);
+    selectedIds_.clear();
+    metaWindow_.clear();
+    pickerPool_.clear();
+    totalRows_ = TotalTrackCount();
     draftName_ = presenter_.NextAutoPlaylistName();
-    focusables_.clear();
+    saveBtn_ = nullptr;
+    saveBtnLabel_ = nullptr;
+    prevSentinel_ = nullptr;
+    anchorSentinel_ = nullptr;
+    nextSentinel_ = nullptr;
 
     lv_obj_add_style(root, theme_.ScreenRoot(), LV_PART_MAIN);
     lv_obj_set_scrollable(root, false);
@@ -1486,9 +1644,12 @@ void WorkbenchPlaylistPickerScreen::BuildView(lv_obj_t* root, const core::Displa
     lv_group_set_wrap(group_, true);
 
     if (!state_.sdAvailable) {
-        BuildSdCardRemovedPane(root, theme_, group_, focusables_, this, &PickerBackDispatch,
+        std::vector<lv_obj_t*> sdBtns;
+        BuildSdCardRemovedPane(root, theme_, group_, sdBtns, this, &PickerBackDispatch,
                                static_cast<bool>(onSaved_));
-        SetFocusIndex(0);
+        if (!sdBtns.empty()) {
+            lv_group_focus_obj(sdBtns[0]);
+        }
         return;
     }
 
@@ -1522,28 +1683,38 @@ void WorkbenchPlaylistPickerScreen::BuildView(lv_obj_t* root, const core::Displa
     lv_obj_add_style(nameLbl, theme_.LabelPrimary(), LV_PART_MAIN);
     lv_obj_set_style_text_font(nameLbl, &lv_font_montserrat_12, LV_PART_MAIN);
 
-    lv_obj_t* saveBtn = lv_button_create(header);
-    theme_.ApplyPrimaryFocusable(saveBtn);
-    lv_obj_set_height(saveBtn, 30);
-    lv_obj_set_style_pad_hor(saveBtn, 12, LV_PART_MAIN);
-    saveBtnLabel_ = lv_label_create(saveBtn);
+    saveBtn_ = lv_button_create(header);
+    theme_.ApplyPrimaryFocusable(saveBtn_);
+    lv_obj_set_height(saveBtn_, 30);
+    lv_obj_set_style_pad_hor(saveBtn_, 12, LV_PART_MAIN);
+    saveBtnLabel_ = lv_label_create(saveBtn_);
     lv_label_set_text(saveBtnLabel_, "Save (0)");
     lv_obj_set_style_text_font(saveBtnLabel_, &lv_font_montserrat_12, LV_PART_MAIN);
     lv_obj_center(saveBtnLabel_);
-    AttachClick(saveBtn, this, 0, &PickerSaveDispatch);
+    AttachClick(saveBtn_, this, 0, &PickerSaveDispatch);
 
-    scroll_ = MakeScrollColumn(root, 0, 4, lastLightMode_);
+    scroll_ = lv_obj_create(root);
+    lv_obj_set_width(scroll_, LV_PCT(100));
     lv_obj_set_flex_grow(scroll_, 1);
     lv_obj_set_height(scroll_, 0);
+    lv_obj_set_style_bg_opa(scroll_, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(scroll_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(scroll_, 3, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(scroll_, 4, LV_PART_MAIN);
+    lv_obj_set_flex_flow(scroll_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scroll_dir(scroll_, LV_DIR_NONE);
     RebuildTrackList();
     SetFocusIndex(savedFocusIndex_);
 }
 
 void WorkbenchPlaylistPickerScreen::DestroyView() {
     savedFocusIndex_ = FocusIndex();
-    focusables_.clear();
-    rowBtns_.clear();
-    rowLabels_.clear();
+    pickerPool_.clear();
+    metaWindow_.clear();
+    prevSentinel_ = nullptr;
+    anchorSentinel_ = nullptr;
+    nextSentinel_ = nullptr;
+    saveBtn_ = nullptr;
     saveBtnLabel_ = nullptr;
     scroll_ = nullptr;
     root_ = nullptr;
@@ -1572,110 +1743,243 @@ void WorkbenchPlaylistPickerScreen::TriggerBack() {
 }
 
 std::size_t WorkbenchPlaylistPickerScreen::FocusIndex() const {
-    return FindFocused(group_, focusables_, savedFocusIndex_);
+    return static_cast<std::size_t>(std::max<int32_t>(0, selectedRow_));
 }
 
 void WorkbenchPlaylistPickerScreen::SetFocusIndex(std::size_t index) {
-    if (focusables_.empty()) {
-        savedFocusIndex_ = 0;
+    const std::size_t maxIdx = static_cast<std::size_t>(totalRows_);
+    selectedRow_ = static_cast<int32_t>(std::min(index, maxIdx));
+    savedFocusIndex_ = static_cast<std::size_t>(selectedRow_);
+    if (selectedRow_ > 0 && !pickerPool_.empty()) {
+        const int32_t trackRow = selectedRow_ - 1;
+        const int32_t poolSz = static_cast<int32_t>(pickerPool_.size());
+        const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(totalRows_) - poolSz);
+        if (trackRow < topRow_) {
+            topRow_ = trackRow;
+        } else if (trackRow >= topRow_ + poolSz) {
+            topRow_ = trackRow - poolSz + 1;
+        }
+        topRow_ = std::clamp<int32_t>(topRow_, 0, maxTop);
+    }
+    BindPickerWindow();
+    if (group_ == nullptr) {
         return;
     }
-    savedFocusIndex_ = std::min(index, focusables_.size() - 1);
-    if (group_ != nullptr) {
-        lv_group_focus_obj(focusables_[savedFocusIndex_]);
+    suppressSentinel_ = true;
+    if (selectedRow_ == 0 && saveBtn_ != nullptr) {
+        lv_group_focus_obj(saveBtn_);
+    } else if (anchorSentinel_ != nullptr) {
+        lv_group_focus_obj(anchorSentinel_);
     }
+    suppressSentinel_ = false;
+}
+
+void WorkbenchPlaylistPickerScreen::HandleSentinelFocus(int direction) {
+    if (suppressSentinel_) {
+        return;
+    }
+    const int32_t next = std::clamp<int32_t>(selectedRow_ + direction, 0,
+                                             static_cast<int32_t>(totalRows_));
+    SetFocusIndex(static_cast<std::size_t>(next));
+}
+
+void WorkbenchPlaylistPickerScreen::ClickPoolSlot(std::size_t slotIndex) {
+    if (slotIndex >= pickerPool_.size()) {
+        return;
+    }
+    const uint32_t trackIdx = static_cast<uint32_t>(std::max<int32_t>(0, topRow_)) +
+                              static_cast<uint32_t>(slotIndex);
+    if (trackIdx >= totalRows_) {
+        return;
+    }
+    selectedRow_ = static_cast<int32_t>(trackIdx + 1U);
+    savedFocusIndex_ = static_cast<std::size_t>(selectedRow_);
+    ToggleTrack(trackIdx);
 }
 
 void WorkbenchPlaylistPickerScreen::OnResize(const core::DisplayProfile& profile) {
     profile_ = profile;
 }
 
+uint32_t WorkbenchPlaylistPickerScreen::TotalTrackCount() const {
+    if (presenter_.UseDiskIndex()) {
+        return presenter_.TotalTrackCount();
+    }
+    return static_cast<uint32_t>(state_.tracks.size());
+}
+
+bool WorkbenchPlaylistPickerScreen::FetchTrackAt(uint32_t idx, TrackInfo& out) const {
+    const auto it = metaWindow_.find(idx);
+    if (it != metaWindow_.end()) {
+        out = it->second;
+        return true;
+    }
+    if (presenter_.UseDiskIndex()) {
+        return presenter_.FetchPagedTrackAt(idx, out);
+    }
+    if (idx < state_.tracks.size()) {
+        out = state_.tracks[idx];
+        return true;
+    }
+    return false;
+}
+
+void WorkbenchPlaylistPickerScreen::RefreshMetaWindow() const {
+    if (totalRows_ == 0U) {
+        metaWindow_.clear();
+        return;
+    }
+    const int32_t radius = ListWindowMetrics::ForLayout(profile_.layoutClass).prefetchRadius;
+    const int32_t focusTrack = std::max<int32_t>(0, selectedRow_ - 1);
+    const uint32_t lo = static_cast<uint32_t>(std::max<int32_t>(0, focusTrack - radius));
+    const uint32_t hi =
+        std::min<uint32_t>(totalRows_ - 1U, static_cast<uint32_t>(focusTrack + radius));
+    for (auto it = metaWindow_.begin(); it != metaWindow_.end();) {
+        if (it->first < lo || it->first > hi) {
+            it = metaWindow_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (uint32_t pos = lo; pos <= hi; ++pos) {
+        if (metaWindow_.find(pos) != metaWindow_.end()) {
+            continue;
+        }
+        TrackInfo tr{};
+        const bool ok = presenter_.UseDiskIndex()
+                            ? presenter_.FetchPagedTrackAt(pos, tr)
+                            : (pos < state_.tracks.size() && ((tr = state_.tracks[pos]), true));
+        if (ok) {
+            metaWindow_.emplace(pos, std::move(tr));
+        }
+    }
+}
+
 void WorkbenchPlaylistPickerScreen::RebuildTrackList() {
     if (scroll_ == nullptr) {
         return;
     }
-    const std::size_t keepFocus = FocusIndex();
-    lv_obj_t* saveBtn = lv_obj_get_parent(saveBtnLabel_);
     lv_obj_clean(scroll_);
     lv_group_remove_all_objs(group_);
-    focusables_.clear();
-    rowBtns_.clear();
-    rowLabels_.clear();
-    lv_group_add_obj(group_, saveBtn);
-    focusables_.push_back(saveBtn);
+    pickerPool_.clear();
+    metaWindow_.clear();
+    totalRows_ = TotalTrackCount();
 
+    if (saveBtn_ != nullptr) {
+        lv_group_add_obj(group_, saveBtn_);
+    }
     if (saveBtnLabel_ != nullptr) {
         lv_label_set_text(saveBtnLabel_,
                           ("Save (" + std::to_string(SelectedCount()) + ")").c_str());
     }
-
-    if (state_.tracks.empty()) {
+    if (totalRows_ == 0U) {
         lv_obj_t* empty = lv_label_create(scroll_);
         lv_label_set_text(empty, "No audio files to add.");
         lv_obj_add_style(empty, theme_.LabelMuted(), LV_PART_MAIN);
         lv_obj_set_style_text_font(empty, &lv_font_montserrat_12, LV_PART_MAIN);
         lv_obj_set_style_pad_all(empty, 8, LV_PART_MAIN);
-        SetFocusIndex(0);
         return;
     }
 
-    for (std::size_t i = 0; i < state_.tracks.size(); ++i) {
-        const TrackInfo& t = state_.tracks[i];
-        const bool on = i < selected_.size() && selected_[i];
+    prevSentinel_ = MakePickerSentinel(scroll_, this, -1);
+    anchorSentinel_ = MakePickerSentinel(scroll_, this, 0);
+    nextSentinel_ = MakePickerSentinel(scroll_, this, +1);
+    lv_group_add_obj(group_, prevSentinel_);
+    lv_group_add_obj(group_, anchorSentinel_);
+    lv_group_add_obj(group_, nextSentinel_);
 
-        lv_obj_t* btn = lv_button_create(scroll_);
-        theme_.ApplyContentRowButton(btn, /*compact=*/true);
-        if (on) {
-            lv_obj_add_style(btn, theme_.AccentTintRow(), LV_PART_MAIN);
-        }
-        lv_obj_set_size(btn, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+    const int32_t rowH = 34;
+    const int32_t rowGap = 4;
+    const int32_t barH = (profile_.layoutClass == core::LayoutClass::Qvga) ? 20 : 26;
+    const int32_t availH =
+        std::max<int32_t>(rowH, static_cast<int32_t>(profile_.height) - barH - 58);
+    const std::size_t fitRows =
+        std::max<std::size_t>(1U, static_cast<std::size_t>(availH / (rowH + rowGap)));
+    const std::size_t cap = std::min<std::size_t>(
+        static_cast<std::size_t>(totalRows_),
+        std::min(fitRows, ListWindowMetrics::ForLayout(profile_.layoutClass).maxVisibleRows));
+    pickerPool_.reserve(cap);
+    for (std::size_t s = 0; s < cap; ++s) {
+        PickerRow r{};
+        r.btn = lv_button_create(scroll_);
+        theme_.ApplyContentRowButton(r.btn, /*compact=*/true);
+        lv_obj_set_size(r.btn, LV_PCT(100), 34);
+        lv_obj_set_flex_flow(r.btn, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(r.btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
 
-        lv_obj_t* lbl = lv_label_create(btn);
-        const std::string text = (on ? std::string(LV_SYMBOL_OK " ") : std::string()) + t.title;
-        lv_label_set_text(lbl, text.c_str());
-        lv_obj_add_style(lbl, on ? theme_.LabelAccent() : theme_.LabelPrimary(), LV_PART_MAIN);
-        lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
-        lv_obj_set_flex_grow(lbl, 1);
-        lv_obj_set_height(lbl, lv_font_get_line_height(&lv_font_montserrat_12));
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, LV_PART_MAIN);
+        r.label = lv_label_create(r.btn);
+        lv_obj_add_style(r.label, theme_.LabelPrimary(), LV_PART_MAIN);
+        lv_label_set_long_mode(r.label, LV_LABEL_LONG_DOT);
+        lv_obj_set_flex_grow(r.label, 1);
+        lv_obj_set_height(r.label, lv_font_get_line_height(&lv_font_montserrat_12));
+        lv_obj_set_style_text_font(r.label, &lv_font_montserrat_12, LV_PART_MAIN);
 
-        AddTierBadge(btn, theme_, t, state_.animatedArtworkEnabled);
+        r.badge = lv_obj_create(r.btn);
+        lv_obj_set_size(r.badge, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_scrollable(r.badge, false);
+        lv_obj_set_clickable(r.badge, false);
+        r.badgeLbl = lv_label_create(r.badge);
+        lv_obj_set_style_text_font(r.badgeLbl, &lv_font_montserrat_10, LV_PART_MAIN);
 
-        AttachClick(btn, this, i, &PickerToggleDispatch);
-        lv_group_add_obj(group_, btn);
-        focusables_.push_back(btn);
-        rowBtns_.push_back(btn);
-        rowLabels_.push_back(lbl);
+        AttachClick(r.btn, this, s, &PickerPoolClickDispatch);
+        pickerPool_.push_back(r);
     }
-    SetFocusIndex(keepFocus);
+    BindPickerWindow();
+}
+
+void WorkbenchPlaylistPickerScreen::BindPickerWindow() {
+    RefreshMetaWindow();
+    const int32_t focusTrack = selectedRow_ - 1;
+    for (std::size_t s = 0; s < pickerPool_.size(); ++s) {
+        PickerRow& r = pickerPool_[s];
+        const int32_t logical = topRow_ + static_cast<int32_t>(s);
+        if (logical < 0 || static_cast<uint32_t>(logical) >= totalRows_) {
+            lv_obj_set_hidden(r.btn, true);
+            r.boundLogicalRow = -1;
+            continue;
+        }
+        lv_obj_set_hidden(r.btn, false);
+        TrackInfo t{};
+        if (!FetchTrackAt(static_cast<uint32_t>(logical), t)) {
+            continue;
+        }
+        const bool on = (selectedIds_.find(t.id) != selectedIds_.end());
+        if (on) {
+            lv_obj_add_style(r.btn, theme_.AccentTintRow(), LV_PART_MAIN);
+            lv_obj_remove_style(r.label, theme_.LabelPrimary(), LV_PART_MAIN);
+            lv_obj_add_style(r.label, theme_.LabelAccent(), LV_PART_MAIN);
+        } else {
+            lv_obj_remove_style(r.btn, theme_.AccentTintRow(), LV_PART_MAIN);
+            lv_obj_remove_style(r.label, theme_.LabelAccent(), LV_PART_MAIN);
+            lv_obj_add_style(r.label, theme_.LabelPrimary(), LV_PART_MAIN);
+        }
+        if (logical == focusTrack) {
+            lv_obj_add_state(r.btn, LV_STATE_FOCUSED);
+        } else {
+            lv_obj_clear_state(r.btn, LV_STATE_FOCUSED);
+        }
+        const std::string text = (on ? std::string(LV_SYMBOL_OK " ") : std::string()) + t.title;
+        lv_label_set_text(r.label, text.c_str());
+        if (r.boundLogicalRow != logical) {
+            UpdatePickerBadge(r.badge, r.badgeLbl, theme_, t, state_.animatedArtworkEnabled);
+            r.boundLogicalRow = logical;
+        }
+    }
 }
 
 void WorkbenchPlaylistPickerScreen::ToggleTrack(std::size_t trackIndex) {
-    if (trackIndex >= selected_.size() || trackIndex >= rowBtns_.size() ||
-        trackIndex >= rowLabels_.size() || trackIndex >= state_.tracks.size()) {
+    TrackInfo t{};
+    if (!FetchTrackAt(static_cast<uint32_t>(trackIndex), t) || t.id == 0U) {
         return;
     }
-    const bool on = !selected_[trackIndex];
-    selected_[trackIndex] = on;
-
-    // Update only the toggled row in-place (preserves scroll and focus without rebuilding).
-    lv_obj_t* btn = rowBtns_[trackIndex];
-    lv_obj_t* lbl = rowLabels_[trackIndex];
-    if (on) {
-        lv_obj_add_style(btn, theme_.AccentTintRow(), LV_PART_MAIN);
-        lv_obj_remove_style(lbl, theme_.LabelPrimary(), LV_PART_MAIN);
-        lv_obj_add_style(lbl, theme_.LabelAccent(), LV_PART_MAIN);
+    const auto it = selectedIds_.find(t.id);
+    if (it != selectedIds_.end()) {
+        selectedIds_.erase(it);
     } else {
-        lv_obj_remove_style(btn, theme_.AccentTintRow(), LV_PART_MAIN);
-        lv_obj_remove_style(lbl, theme_.LabelAccent(), LV_PART_MAIN);
-        lv_obj_add_style(lbl, theme_.LabelPrimary(), LV_PART_MAIN);
+        selectedIds_.insert(t.id);
     }
-    const std::string text =
-        (on ? std::string(LV_SYMBOL_OK " ") : std::string()) + state_.tracks[trackIndex].title;
-    lv_label_set_text(lbl, text.c_str());
+    BindPickerWindow();
     if (saveBtnLabel_ != nullptr) {
         lv_label_set_text(saveBtnLabel_,
                           ("Save (" + std::to_string(SelectedCount()) + ")").c_str());
@@ -1707,17 +2011,11 @@ void WorkbenchPlaylistPickerScreen::TriggerSave() {
 }
 
 std::size_t WorkbenchPlaylistPickerScreen::SelectedCount() const {
-    return static_cast<std::size_t>(std::count(selected_.begin(), selected_.end(), true));
+    return selectedIds_.size();
 }
 
 std::vector<uint32_t> WorkbenchPlaylistPickerScreen::SelectedTrackIds() const {
-    std::vector<uint32_t> out;
-    for (std::size_t i = 0; i < selected_.size() && i < state_.tracks.size(); ++i) {
-        if (selected_[i]) {
-            out.push_back(state_.tracks[i].id);
-        }
-    }
-    return out;
+    return std::vector<uint32_t>(selectedIds_.begin(), selectedIds_.end());
 }
 
 }  // namespace player::presentation

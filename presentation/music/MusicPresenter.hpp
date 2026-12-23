@@ -74,6 +74,7 @@ public:
     bool HasLoadedTrack() const { return hasLoadedTrack_; }
     core::PlaybackState PlaybackState() const { return playbackState_; }
     bool IsPagedLibrary() const { return library_.IsUsingPagedIndex(); }
+    bool UseDiskIndex() const { return library_.HasOpenIndex(); }
     uint32_t TotalTrackCount() const { return library_.GetIndexedTrackCount(); }
 
 private:

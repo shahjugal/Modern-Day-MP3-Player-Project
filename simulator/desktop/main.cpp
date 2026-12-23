@@ -1117,8 +1117,10 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
             const bool lockedPocket =
                 !power.IsDisplayOn() && settingsManager.Get().pocket_key_lock;
             if (!lockedPocket) {
-                if (IsWakeNavigationKey(ev) &&
-                    settingsManager.Get().key_click_sound != player::core::KeyClickSound::Off) {
+                const bool sfxOn =
+                    settingsManager.Get().key_click_sound != player::core::KeyClickSound::Off;
+                audioOutput.SetSfxEnabled(sfxOn);
+                if (IsWakeNavigationKey(ev) && sfxOn) {
                     audioOutput.PlayKeyClick(
                         static_cast<uint8_t>(settingsManager.Get().key_click_sound));
                 }
@@ -1181,6 +1183,8 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
             QueueNowPlaying(navigator, uiCtx);
         }
     });
+    audioOutput.SetSfxEnabled(
+        settingsManager.Get().key_click_sound != player::core::KeyClickSound::Off);
 
     AnimateBootStage(boot.get(), clock, display, &input, "Preloading home screen...");
     navigator.Push(MakeHomeRootScreen(navigator, uiCtx));

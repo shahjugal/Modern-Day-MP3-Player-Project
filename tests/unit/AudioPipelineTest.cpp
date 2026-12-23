@@ -210,6 +210,30 @@ TEST(AudioPipelineTest, WindowsAudioVolumeMuteAndDummyDeviceLifecycle) {
     EXPECT_FALSE(audio.IsOpen());
 }
 
+TEST(AudioPipelineTest, WindowsAudioKeyClicksOpenDeviceAndSurvivePauseStop) {
+#ifdef _WIN32
+    _putenv_s("SDL_AUDIODRIVER", "dummy");
+#else
+    setenv("SDL_AUDIODRIVER", "dummy", 1);
+#endif
+    platform::WindowsAudio audio(1024);
+    EXPECT_FALSE(audio.IsOpen());
+    audio.PlayKeyClick(1U);
+    EXPECT_TRUE(audio.IsOpen());
+    EXPECT_TRUE(audio.IsSfxEnabled());
+    EXPECT_EQ(audio.SampleRateHz(), platform::WindowsAudio::kDefaultSfxSampleRateHz);
+
+    audio.Start();
+    audio.Pause();
+    EXPECT_TRUE(audio.IsOpen());
+    audio.Stop();
+    EXPECT_TRUE(audio.IsOpen());
+    audio.SetSfxEnabled(false);
+    EXPECT_FALSE(audio.IsSfxEnabled());
+    audio.Close();
+    EXPECT_FALSE(audio.IsOpen());
+}
+
 namespace {
 
 void PushBe24(std::vector<uint8_t>& out, uint32_t v) {

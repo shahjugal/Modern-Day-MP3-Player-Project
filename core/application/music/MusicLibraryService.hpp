@@ -99,6 +99,7 @@ public:
                           Track& out) const;
     bool ReadIndexedTrackSlice(uint32_t startIndex, uint32_t count, std::vector<Track>& out);
     bool IsUsingPagedIndex() const { return using_paged_index_; }
+    bool HasOpenIndex() const { return index_store_.IsOpen(); }
     bool IsScanCapped() const { return scan_capped_; }
     platform::StorageError IndexPersistError() const { return index_persist_error_; }
     bool FindTrackCopy(uint32_t track_id, Track& out) const;

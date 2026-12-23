@@ -1,11 +1,24 @@
 #include "music/MusicViewState.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 namespace player::presentation {
 
 namespace {
+
+bool LessAsciiCi(const std::string& a, const std::string& b) {
+    const std::size_t n = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned char ca = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a[i])));
+        const unsigned char cb = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b[i])));
+        if (ca != cb) {
+            return ca < cb;
+        }
+    }
+    return a.size() < b.size();
+}
 
 void AppendUnique(std::vector<std::string>& out, const std::string& value) {
     if (std::find(out.begin(), out.end(), value) == out.end()) {
@@ -266,6 +279,7 @@ std::vector<std::string> MusicViewState::UniqueAlbums() const {
     for (const auto& t : tracks) {
         AppendUnique(out, t.album);
     }
+    std::sort(out.begin(), out.end(), LessAsciiCi);
     return out;
 }
 
@@ -274,6 +288,7 @@ std::vector<std::string> MusicViewState::UniqueArtists() const {
     for (const auto& t : tracks) {
         AppendUnique(out, t.artist);
     }
+    std::sort(out.begin(), out.end(), LessAsciiCi);
     return out;
 }
 
@@ -282,6 +297,7 @@ std::vector<std::string> MusicViewState::UniqueGenres() const {
     for (const auto& t : tracks) {
         AppendUnique(out, t.genre);
     }
+    std::sort(out.begin(), out.end(), LessAsciiCi);
     return out;
 }
 
@@ -308,6 +324,14 @@ std::vector<std::size_t> MusicViewState::TracksMatching(MusicCategory category,
         if (match) {
             out.push_back(i);
         }
+    }
+    if (category == MusicCategory::AllSongs) {
+        std::sort(out.begin(), out.end(), [this](std::size_t a, std::size_t b) {
+            if (tracks[a].title != tracks[b].title) {
+                return LessAsciiCi(tracks[a].title, tracks[b].title);
+            }
+            return a < b;
+        });
     }
     return out;
 }

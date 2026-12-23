@@ -1,3 +1,4 @@
+#include "music/ListWindowMetrics.hpp"
 #include "workbench/WorkbenchNowPlayingInternal.hpp"
 
 #include <lvgl.h>
@@ -200,6 +201,10 @@ void WorkbenchNowPlayingScreen::DestroyView() {
     StopQueueEqTimer();
     ClearArtwork();
     focusables_.clear();
+    flipPool_.clear();
+    flipPrevSentinel_ = nullptr;
+    flipAnchorSentinel_ = nullptr;
+    flipNextSentinel_ = nullptr;
     queueEqBars_.fill(nullptr);
     bgHost_ = nullptr;
     bgGif_ = nullptr;
@@ -245,6 +250,9 @@ std::size_t WorkbenchNowPlayingScreen::FocusIndex() const {
         return savedFocusIndex_;
     }
     lv_obj_t* focused = lv_group_get_focused(group_);
+    if (flipped_ && flipAnchorSentinel_ != nullptr && focused == flipAnchorSentinel_) {
+        return focusables_.size() + static_cast<std::size_t>(std::max<int32_t>(0, flipSelectedRow_));
+    }
     for (std::size_t i = 0; i < focusables_.size(); ++i) {
         if (focusables_[i] == focused) {
             return i;
@@ -254,6 +262,28 @@ std::size_t WorkbenchNowPlayingScreen::FocusIndex() const {
 }
 
 void WorkbenchNowPlayingScreen::SetFocusIndex(std::size_t index) {
+    if (flipped_ && !flipPool_.empty() && index >= focusables_.size()) {
+        const std::size_t qSize = state_.queue.size();
+        const std::size_t rel = std::min<std::size_t>(index - focusables_.size(),
+                                                      qSize > 0U ? qSize - 1U : 0U);
+        flipSelectedRow_ = static_cast<int32_t>(rel);
+        const int32_t poolSz = static_cast<int32_t>(flipPool_.size());
+        const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(qSize) - poolSz);
+        if (flipSelectedRow_ < flipTopRow_) {
+            flipTopRow_ = flipSelectedRow_;
+        } else if (flipSelectedRow_ >= flipTopRow_ + poolSz) {
+            flipTopRow_ = flipSelectedRow_ - poolSz + 1;
+        }
+        flipTopRow_ = std::clamp<int32_t>(flipTopRow_, 0, maxTop);
+        savedFocusIndex_ = focusables_.size() + rel;
+        if (group_ != nullptr && flipAnchorSentinel_ != nullptr) {
+            flipSuppressSentinel_ = true;
+            lv_group_focus_obj(flipAnchorSentinel_);
+            flipSuppressSentinel_ = false;
+        }
+        BindFlipQueueWindow();
+        return;
+    }
     if (focusables_.empty()) {
         savedFocusIndex_ = 0;
         return;
@@ -261,6 +291,9 @@ void WorkbenchNowPlayingScreen::SetFocusIndex(std::size_t index) {
     savedFocusIndex_ = std::min(index, focusables_.size() - 1);
     if (group_ != nullptr) {
         lv_group_focus_obj(focusables_[savedFocusIndex_]);
+    }
+    if (flipped_ && !flipPool_.empty()) {
+        BindFlipQueueWindow();
     }
 }
 
@@ -585,8 +618,7 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
     lv_obj_set_style_pad_ver(scroll, 4, LV_PART_MAIN);
     lv_obj_set_style_pad_row(scroll, 4, LV_PART_MAIN);
     lv_obj_set_flex_flow(scroll, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scroll_dir(scroll, LV_DIR_VER);
-    EnableAutoFadeScrollbar(scroll, false);
+    lv_obj_set_scroll_dir(scroll, LV_DIR_NONE);
 
     if (state_.queue.empty()) {
         lv_obj_t* empty = lv_label_create(scroll);
@@ -597,64 +629,201 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
         return;
     }
 
-    lv_obj_t* currentRow = nullptr;
-    for (std::size_t q = 0; q < state_.queue.size(); ++q) {
-        const std::size_t tIdx = state_.queue[q];
-        if (tIdx >= state_.tracks.size()) {
-            continue;
+    struct FlipSentinelBinding {
+        WorkbenchNowPlayingScreen* screen;
+        int dir;
+    };
+    auto makeSentinel = [&](int dir) {
+        lv_obj_t* s = lv_obj_create(scroll);
+        lv_obj_set_size(s, 1, 1);
+        lv_obj_set_ignore_layout(s, true);
+        lv_obj_set_pos(s, -10, -10);
+        lv_obj_set_style_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(s, 0, LV_PART_MAIN);
+        lv_obj_set_scrollable(s, false);
+        if (dir != 0) {
+            auto* b = new FlipSentinelBinding{this, dir};
+            lv_obj_add_event_cb(
+                s,
+                [](lv_event_t* e) {
+                    if (lv_event_get_code(e) == LV_EVENT_FOCUSED) {
+                        auto* d = static_cast<FlipSentinelBinding*>(lv_event_get_user_data(e));
+                        if (d != nullptr && d->screen != nullptr) {
+                            d->screen->HandleFlipSentinel(d->dir);
+                        }
+                    }
+                },
+                LV_EVENT_FOCUSED, b);
+            lv_obj_add_event_cb(
+                s,
+                [](lv_event_t* e) {
+                    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+                        delete static_cast<FlipSentinelBinding*>(lv_event_get_user_data(e));
+                    }
+                },
+                LV_EVENT_DELETE, b);
         }
-        const TrackInfo& qt = state_.tracks[tIdx];
-        const bool isCur = (q == state_.queueCursor);
+        return s;
+    };
 
-        lv_obj_t* row = lv_button_create(scroll);
-        lv_obj_set_style_radius(row, 8, LV_PART_MAIN);
-        lv_obj_set_style_pad_hor(row, 10, LV_PART_MAIN);
-        lv_obj_set_style_pad_ver(row, 6, LV_PART_MAIN);
-        lv_obj_set_style_pad_column(row, 6, LV_PART_MAIN);
-        lv_obj_set_style_shadow_width(row, 0, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(
-            row, lv_color_hex(isCur ? DarkAccentTintHex(theme_.AccentHex()) : 0x0F121AU),
-            LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(row, isCur ? LV_OPA_COVER : 175U, LV_PART_MAIN);
-        lv_obj_set_style_border_color(row, lv_color_hex(isCur ? theme_.AccentHex() : 0xFFFFFFU),
-                                      LV_PART_MAIN);
-        lv_obj_set_style_border_opa(row, isCur ? LV_OPA_COVER : 28U, LV_PART_MAIN);
-        ApplyDarkStageFocusable(row, theme_.AccentHex(), 1);
-        lv_obj_set_scroll_on_focus(row, true);
-        lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+    flipPrevSentinel_ = makeSentinel(-1);
+    flipAnchorSentinel_ = makeSentinel(0);
+    flipNextSentinel_ = makeSentinel(+1);
+    lv_group_add_obj(group_, flipPrevSentinel_);
+    lv_group_add_obj(group_, flipAnchorSentinel_);
+    lv_group_add_obj(group_, flipNextSentinel_);
+
+    const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
+    const int32_t rowH = isQvga ? 28 : 32;
+    const int32_t rowGap = 4;
+    const int32_t barH = isQvga ? 20 : 26;
+    const int32_t fgPad = isQvga ? 16 : 28;
+    const int32_t availH =
+        std::max<int32_t>(rowH, static_cast<int32_t>(profile_.height) - barH - fgPad - 88);
+    const std::size_t fitRows =
+        std::max<std::size_t>(1U, static_cast<std::size_t>(availH / (rowH + rowGap)));
+    const std::size_t cap = std::min<std::size_t>(
+        state_.queue.size(),
+        std::min(fitRows, ListWindowMetrics::ForLayout(profile_.layoutClass).maxVisibleRows));
+    flipPool_.clear();
+    flipPool_.reserve(cap);
+    for (std::size_t s = 0; s < cap; ++s) {
+        FlipQueueRow r{};
+        r.btn = lv_button_create(scroll);
+        lv_obj_set_style_radius(r.btn, 8, LV_PART_MAIN);
+        lv_obj_set_style_pad_hor(r.btn, 10, LV_PART_MAIN);
+        lv_obj_set_style_pad_ver(r.btn, isQvga ? 4 : 6, LV_PART_MAIN);
+        lv_obj_set_style_pad_column(r.btn, 6, LV_PART_MAIN);
+        lv_obj_set_style_shadow_width(r.btn, 0, LV_PART_MAIN);
+        ApplyDarkStageFocusable(r.btn, theme_.AccentHex(), 1);
+        lv_obj_set_size(r.btn, LV_PCT(100), rowH);
+        lv_obj_set_flex_flow(r.btn, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(r.btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
 
-        lv_obj_t* title = lv_label_create(row);
-        lv_label_set_text(title, (std::to_string(q + 1) + ". " + qt.title).c_str());
-        lv_obj_set_style_text_color(title, lv_color_hex(isCur ? theme_.AccentHex() : kNpText),
-                                    LV_PART_MAIN);
-        lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-        lv_obj_set_flex_grow(title, 1);
-        lv_obj_set_height(title, lv_font_get_line_height(&lv_font_montserrat_12) + 2);
-        lv_obj_set_style_text_font(title, &lv_font_montserrat_12, LV_PART_MAIN);
+        r.titleLbl = lv_label_create(r.btn);
+        lv_label_set_long_mode(r.titleLbl, LV_LABEL_LONG_DOT);
+        lv_obj_set_flex_grow(r.titleLbl, 1);
+        lv_obj_set_height(r.titleLbl, lv_font_get_line_height(&lv_font_montserrat_12) + 2);
+        lv_obj_set_style_text_font(r.titleLbl, &lv_font_montserrat_12, LV_PART_MAIN);
 
-        if (isCur) {
-            CreateMiniEqBars(row, queueEqBars_, theme_.AccentHex(), /*wrapHeight=*/10);
-            currentRow = row;
-        }
+        r.eqWrap = CreateMiniEqBars(r.btn, r.eqBars, theme_.AccentHex(), /*wrapHeight=*/10);
+        lv_obj_set_hidden(r.eqWrap, true);
 
-        lv_obj_t* dur = lv_label_create(row);
-        lv_label_set_text(dur, MusicViewState::FormatDuration(qt.durationSec).c_str());
-        lv_obj_set_style_text_color(dur, lv_color_hex(kNpMuted), LV_PART_MAIN);
-        lv_obj_set_style_text_font(dur, &lv_font_montserrat_12, LV_PART_MAIN);
+        r.durLbl = lv_label_create(r.btn);
+        lv_obj_set_style_text_color(r.durLbl, lv_color_hex(kNpMuted), LV_PART_MAIN);
+        lv_obj_set_style_text_font(r.durLbl, &lv_font_montserrat_12, LV_PART_MAIN);
 
-        AttachNpClick(row, this, static_cast<int>(q), /*kind=*/2);
-        lv_group_add_obj(group_, row);
-        focusables_.push_back(row);
+        struct SlotBinding {
+            WorkbenchNowPlayingScreen* screen;
+            std::size_t slot;
+        };
+        auto* sb = new SlotBinding{this, s};
+        lv_obj_add_event_cb(
+            r.btn,
+            [](lv_event_t* e) {
+                if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+                    auto* d = static_cast<SlotBinding*>(lv_event_get_user_data(e));
+                    if (d != nullptr && d->screen != nullptr) {
+                        d->screen->ClickFlipSlot(d->slot);
+                    }
+                }
+            },
+            LV_EVENT_CLICKED, sb);
+        lv_obj_add_event_cb(
+            r.btn,
+            [](lv_event_t* e) {
+                if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+                    delete static_cast<SlotBinding*>(lv_event_get_user_data(e));
+                }
+            },
+            LV_EVENT_DELETE, sb);
+
+        flipPool_.push_back(r);
     }
-    if (currentRow != nullptr) {
-        lv_obj_update_layout(scroll);
-        lv_obj_scroll_to_view(currentRow, LV_ANIM_OFF);
-        if (state_.isPlaying) {
-            StartQueueEqTimer();
+
+    flipSelectedRow_ = static_cast<int32_t>(std::min(state_.queueCursor, state_.queue.size() - 1U));
+    const int32_t poolSz = static_cast<int32_t>(flipPool_.size());
+    const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(state_.queue.size()) - poolSz);
+    flipTopRow_ = std::clamp<int32_t>(flipSelectedRow_ - poolSz / 2, 0, maxTop);
+    BindFlipQueueWindow();
+    if (state_.isPlaying) {
+        StartQueueEqTimer();
+    }
+}
+
+void WorkbenchNowPlayingScreen::BindFlipQueueWindow() {
+    queueEqBars_.fill(nullptr);
+    const bool queueHasFocus = (group_ != nullptr && flipAnchorSentinel_ != nullptr &&
+                                lv_group_get_focused(group_) == flipAnchorSentinel_);
+    for (std::size_t s = 0; s < flipPool_.size(); ++s) {
+        FlipQueueRow& r = flipPool_[s];
+        const int32_t qPos = flipTopRow_ + static_cast<int32_t>(s);
+        if (qPos < 0 || static_cast<std::size_t>(qPos) >= state_.queue.size()) {
+            lv_obj_set_hidden(r.btn, true);
+            r.boundQueuePos = -1;
+            continue;
         }
+        const std::size_t tIdx = state_.queue[static_cast<std::size_t>(qPos)];
+        if (tIdx >= state_.tracks.size()) {
+            lv_obj_set_hidden(r.btn, true);
+            continue;
+        }
+        lv_obj_set_hidden(r.btn, false);
+        const TrackInfo& qt = state_.tracks[tIdx];
+        const bool isCur = (static_cast<std::size_t>(qPos) == state_.queueCursor);
+        const bool isFocused = queueHasFocus && (qPos == flipSelectedRow_);
+
+        lv_obj_set_style_bg_color(
+            r.btn, lv_color_hex(isCur ? DarkAccentTintHex(theme_.AccentHex()) : 0x0F121AU),
+            LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(r.btn, isCur ? LV_OPA_COVER : 175U, LV_PART_MAIN);
+        lv_obj_set_style_border_color(r.btn, lv_color_hex(isCur ? theme_.AccentHex() : 0xFFFFFFU),
+                                      LV_PART_MAIN);
+        lv_obj_set_style_border_opa(r.btn, isCur ? LV_OPA_COVER : 28U, LV_PART_MAIN);
+        lv_obj_set_style_text_color(r.titleLbl,
+                                    lv_color_hex(isCur ? theme_.AccentHex() : kNpText),
+                                    LV_PART_MAIN);
+        if (r.boundQueuePos != qPos) {
+            lv_label_set_text(r.titleLbl, (std::to_string(qPos + 1) + ". " + qt.title).c_str());
+            lv_label_set_text(r.durLbl, MusicViewState::FormatDuration(qt.durationSec).c_str());
+            r.boundQueuePos = qPos;
+        }
+        lv_obj_set_hidden(r.eqWrap, !isCur);
+        if (isCur) {
+            queueEqBars_ = r.eqBars;
+        }
+        if (isFocused) {
+            lv_obj_add_state(r.btn, LV_STATE_FOCUSED);
+        } else {
+            lv_obj_clear_state(r.btn, LV_STATE_FOCUSED);
+        }
+    }
+}
+
+void WorkbenchNowPlayingScreen::HandleFlipSentinel(int direction) {
+    if (flipSuppressSentinel_ || state_.queue.empty()) {
+        return;
+    }
+    const int32_t next = flipSelectedRow_ + direction;
+    if (next < 0) {
+        if (!focusables_.empty()) {
+            SetFocusIndex(focusables_.size() - 1U);
+        }
+        return;
+    }
+    const int32_t clamped = std::min<int32_t>(next, static_cast<int32_t>(state_.queue.size()) - 1);
+    SetFocusIndex(focusables_.size() + static_cast<std::size_t>(clamped));
+}
+
+void WorkbenchNowPlayingScreen::ClickFlipSlot(std::size_t slotIndex) {
+    if (slotIndex >= flipPool_.size()) {
+        return;
+    }
+    const std::size_t qPos = static_cast<std::size_t>(std::max<int32_t>(0, flipTopRow_)) + slotIndex;
+    if (qPos < state_.queue.size()) {
+        HandleQueueJump(qPos);
     }
 }
 

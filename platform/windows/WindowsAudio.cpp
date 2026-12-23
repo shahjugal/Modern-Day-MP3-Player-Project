@@ -65,18 +65,24 @@ bool WindowsAudio::Configure(uint32_t sample_rate_hz, uint8_t channels) {
     current_gain_q15_ =
         ComputeTargetGainQ15(volume_percent_.load(std::memory_order_relaxed),
                              muted_.load(std::memory_order_relaxed));
+    music_paused_.store(true, std::memory_order_release);
     ring_.Reset();
+    if (sfx_enabled_.load(std::memory_order_relaxed)) {
+        SDL_PauseAudioDevice(id, 0);
+    }
     return true;
 }
 
 void WindowsAudio::Start() {
+    music_paused_.store(false, std::memory_order_release);
     if (device_id_ != 0U) {
         SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 0);
     }
 }
 
 void WindowsAudio::Pause() {
-    if (device_id_ != 0U) {
+    music_paused_.store(true, std::memory_order_release);
+    if (device_id_ != 0U && !sfx_enabled_.load(std::memory_order_relaxed)) {
         SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 1);
     }
 }
@@ -102,6 +108,7 @@ void WindowsAudio::ClearBuffer() {
 }
 
 void WindowsAudio::Close() {
+    music_paused_.store(true, std::memory_order_release);
     if (device_id_ != 0U) {
         SDL_CloseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_));
         device_id_ = 0U;
@@ -140,11 +147,40 @@ bool WindowsAudio::IsMuted() const {
     return muted_.load(std::memory_order_relaxed);
 }
 
-void WindowsAudio::PlayKeyClick(uint8_t intensity) {
-    if (intensity == 0U || device_id_ == 0U || sample_rate_hz_ == 0U) {
+void WindowsAudio::SetSfxEnabled(bool enabled) {
+    sfx_enabled_.store(enabled, std::memory_order_relaxed);
+    if (enabled) {
+        if (device_id_ == 0U) {
+            Configure(kDefaultSfxSampleRateHz, kDefaultSfxChannels);
+        }
+        if (device_id_ != 0U) {
+            SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 0);
+        }
         return;
     }
-    const uint32_t clickFrames = std::max<uint32_t>(32U, sample_rate_hz_ / 200U);  // ~5 ms tick
+    if (device_id_ != 0U && music_paused_.load(std::memory_order_acquire)) {
+        SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 1);
+    }
+}
+
+bool WindowsAudio::IsSfxEnabled() const {
+    return sfx_enabled_.load(std::memory_order_relaxed);
+}
+
+void WindowsAudio::PlayKeyClick(uint8_t intensity) {
+    if (intensity == 0U) {
+        return;
+    }
+    if (device_id_ == 0U) {
+        SetSfxEnabled(true);
+    } else if (music_paused_.load(std::memory_order_acquire)) {
+        sfx_enabled_.store(true, std::memory_order_relaxed);
+        SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 0);
+    }
+    if (device_id_ == 0U || sample_rate_hz_ == 0U) {
+        return;
+    }
+    const uint32_t clickFrames = std::max<uint32_t>(48U, sample_rate_hz_ / 160U);  // ~6 ms tick
     click_intensity_.store(std::min<uint8_t>(intensity, 2U), std::memory_order_relaxed);
     click_samples_left_.store(clickFrames * std::max<uint8_t>(1U, channels_),
                               std::memory_order_release);
@@ -161,23 +197,27 @@ void WindowsAudio::AudioCallback(void* userdata, uint8_t* stream, int len) {
 }
 
 void WindowsAudio::FillCallbackBuffer(int16_t* out, std::size_t sample_count) {
-    const std::size_t read_count = ring_.Read(out, sample_count);
-    if (read_count < sample_count) {
-        std::fill(out + read_count, out + sample_count, int16_t{0});
+    if (music_paused_.load(std::memory_order_acquire)) {
+        std::fill(out, out + sample_count, int16_t{0});
+    } else {
+        const std::size_t read_count = ring_.Read(out, sample_count);
+        if (read_count < sample_count) {
+            std::fill(out + read_count, out + sample_count, int16_t{0});
+        }
+        ApplyGainInPlace(out, read_count);
     }
-    ApplyGainInPlace(out, read_count);
     uint32_t left = click_samples_left_.load(std::memory_order_acquire);
     if (left == 0U) {
         return;
     }
     const uint8_t intensity = click_intensity_.load(std::memory_order_relaxed);
-    const int32_t amp = (intensity >= 2U) ? 2600 : 1100;
+    const int32_t amp = (intensity >= 2U) ? 4200 : 1800;
     const std::size_t ch = std::max<std::size_t>(1U, channels_);
     for (std::size_t i = 0; i < sample_count && left > 0U; ++i, --left) {
         const std::size_t frame = i / ch;
-        const int32_t env = static_cast<int32_t>(std::min<uint32_t>(left, 160U));
+        const int32_t env = static_cast<int32_t>(std::min<uint32_t>(left, 200U));
         const int32_t sign = ((frame & 8U) == 0U) ? 1 : -1;
-        const int32_t tick = (sign * amp * env) / 160;
+        const int32_t tick = (sign * amp * env) / 200;
         out[i] = static_cast<int16_t>(std::clamp(static_cast<int32_t>(out[i]) + tick, -32768, 32767));
     }
     click_samples_left_.store(left, std::memory_order_release);

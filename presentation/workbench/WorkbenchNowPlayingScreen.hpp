@@ -51,6 +51,9 @@ public:
     void HandleQueueJump(std::size_t queuePos);
     void HandlePickPlaylist(uint32_t playlistId);
     void HandleSeekRatio(float ratio);
+    void HandleFlipSentinel(int direction);
+    void ClickFlipSlot(std::size_t slotIndex);
+    std::size_t FlipQueuePooledRowCount() const { return flipPool_.size(); }
 
 private:
     struct CoverStorage;
@@ -157,6 +160,22 @@ private:
 
     lv_timer_t* ambientTimer_ = nullptr;
     lv_timer_t* queueEqTimer_ = nullptr;
+    struct FlipQueueRow {
+        lv_obj_t* btn = nullptr;
+        lv_obj_t* titleLbl = nullptr;
+        lv_obj_t* eqWrap = nullptr;
+        std::array<lv_obj_t*, 3> eqBars{};
+        lv_obj_t* durLbl = nullptr;
+        int32_t boundQueuePos = -1;
+    };
+    std::vector<FlipQueueRow> flipPool_;
+    lv_obj_t* flipPrevSentinel_ = nullptr;
+    lv_obj_t* flipAnchorSentinel_ = nullptr;
+    lv_obj_t* flipNextSentinel_ = nullptr;
+    int32_t flipSelectedRow_ = 0;
+    int32_t flipTopRow_ = 0;
+    bool flipSuppressSentinel_ = false;
+    void BindFlipQueueWindow();
     std::array<lv_obj_t*, 3> queueEqBars_{};
     uint8_t queueEqPhase_ = 0;
     uint32_t ambientPhase_ = 0;
