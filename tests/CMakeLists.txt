@@ -12,6 +12,7 @@ add_executable(player_unit_tests
     unit/SettingsManagerTest.cpp
     unit/SettingsViewStateTest.cpp
     unit/ThemeTokensTest.cpp
+    unit/WorkoutCoreTest.cpp
     unit/WorkoutViewStateTest.cpp
 )
 

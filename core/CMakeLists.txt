@@ -11,6 +11,8 @@ add_library(player_core STATIC
     application/music/MusicLibraryService.cpp
     application/music/PlaybackService.cpp
     application/settings/SettingsManager.cpp
+    application/workout/WorkoutDefaults.cpp
+    application/workout/WorkoutJson.cpp
     src/App.cpp
     src/DisplayProfile.cpp
 )
