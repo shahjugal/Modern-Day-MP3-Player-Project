@@ -97,8 +97,7 @@ bool HasMp3ExtensionCi(const std::string& name) {
     if (name.size() <= 4U) {
         return false;
     }
-    const std::string tail = ToLowerAscii(name.substr(name.size() - 4U));
-    return tail == ".mp3";
+    return ToLowerAscii(name.substr(name.size() - 4U)) == ".mp3";
 }
 
 platform::StorageError FingerprintDirRecursive(const platform::IRemovableStorage& sd,
@@ -264,7 +263,7 @@ bool ReadRecordFieldSpan(platform::IByteStream& recStream, uint32_t recIdx, std:
     return true;
 }
 
-platform::StorageError BuildSingleSortedIndex(platform::IInternalStorage& storage,
+platform::StorageError BuildSingleSortedIndex(const IndexStorageRef& storage,
                                               platform::IByteStream& recStream,
                                               platform::IByteStream& strStream,
                                               uint32_t trackCount, SortOrder order) {
@@ -343,14 +342,65 @@ platform::StorageError BuildSingleSortedIndex(platform::IInternalStorage& storag
         }
         fill = 0;
     }
-    if (fill > 0U && out->Write(chunk, fill) != platform::StorageError::Ok) {
-        out->Abort();
-        return platform::StorageError::IoError;
+    if (fill > 0U) {
+        const platform::StorageError wErr = out->Write(chunk, fill);
+        if (wErr != platform::StorageError::Ok) {
+            out->Abort();
+            return wErr;
+        }
     }
     return out->Commit();
 }
 
 }  // namespace
+
+// ---------------------------------------------------------------------------
+// IndexStorageRef
+// ---------------------------------------------------------------------------
+
+platform::StorageError IndexStorageRef::ReadFile(const std::string& path, std::vector<uint8_t>& out,
+                                                 std::size_t maxBytes) const {
+    return internal_ != nullptr ? internal_->ReadFile(path, out, maxBytes)
+                                : removable_->ReadFile(path, out, maxBytes);
+}
+
+platform::StorageError IndexStorageRef::ReadFileRange(const std::string& path, uint64_t offset,
+                                                      std::vector<uint8_t>& out,
+                                                      std::size_t maxBytes) const {
+    return internal_ != nullptr ? internal_->ReadFileRange(path, offset, out, maxBytes)
+                                : removable_->ReadFileRange(path, offset, out, maxBytes);
+}
+
+platform::StorageError IndexStorageRef::OpenReadStream(
+    const std::string& path, std::unique_ptr<platform::IByteStream>& out) const {
+    return internal_ != nullptr ? internal_->OpenReadStream(path, out)
+                                : removable_->OpenReadStream(path, out);
+}
+
+platform::StorageError IndexStorageRef::WriteFileAtomic(
+    const std::string& path, const std::vector<uint8_t>& data) const {
+    return internal_ != nullptr ? internal_->WriteFileAtomic(path, data)
+                                : removable_->WriteFileAtomic(path, data);
+}
+
+platform::StorageError IndexStorageRef::OpenAtomicWriteStream(
+    const std::string& path, std::unique_ptr<platform::IAtomicWriteStream>& out) const {
+    return internal_ != nullptr ? internal_->OpenAtomicWriteStream(path, out)
+                                : removable_->OpenAtomicWriteStream(path, out);
+}
+
+platform::StorageError IndexStorageRef::RemoveFile(const std::string& path) const {
+    return internal_ != nullptr ? internal_->RemoveFile(path) : removable_->RemoveFile(path);
+}
+
+platform::StorageError IndexStorageRef::EnsureDirectory(const std::string& path) const {
+    return internal_ != nullptr ? internal_->EnsureDirectory(path)
+                                : removable_->EnsureDirectory(path);
+}
+
+platform::StorageInfo IndexStorageRef::GetInfo() const {
+    return internal_ != nullptr ? internal_->GetInfo() : removable_->GetInfo();
+}
 
 platform::StorageError ComputeDirFingerprint(const platform::IRemovableStorage& sd,
                                              const std::string& musicRoot,
@@ -365,6 +415,7 @@ platform::StorageError ComputeDirFingerprint(const platform::IRemovableStorage& 
 // ---------------------------------------------------------------------------
 
 LibraryIndexWriter::LibraryIndexWriter(platform::IInternalStorage& storage) : storage_(storage) {}
+LibraryIndexWriter::LibraryIndexWriter(platform::IRemovableStorage& storage) : storage_(storage) {}
 
 LibraryIndexWriter::~LibraryIndexWriter() {
     if (open_) {
@@ -376,7 +427,10 @@ platform::StorageError LibraryIndexWriter::Begin() {
     if (open_) {
         Abort();
     }
-    storage_.EnsureDirectory("cache");
+    const platform::StorageError dirErr = storage_.EnsureDirectory(kIndexDir);
+    if (dirErr != platform::StorageError::Ok) {
+        return dirErr;
+    }
     const platform::StorageError rErr = storage_.OpenAtomicWriteStream(kRecordsPath, recStream_);
     if (rErr != platform::StorageError::Ok || recStream_ == nullptr) {
         return rErr == platform::StorageError::Ok ? platform::StorageError::IoError : rErr;
@@ -563,9 +617,26 @@ LibraryIndexStore::LibraryIndexStore(platform::IInternalStorage& storage) : stor
     lru_.reserve(kLruCapacity);
 }
 
+LibraryIndexStore::LibraryIndexStore(platform::IRemovableStorage& storage) : storage_(storage) {
+    lru_.reserve(kLruCapacity);
+}
+
 platform::StorageError LibraryIndexStore::SaveStamp(platform::IInternalStorage& storage,
                                                     const LibraryDirStamp& stamp) {
-    storage.EnsureDirectory("cache");
+    return SaveStampImpl(IndexStorageRef(storage), stamp);
+}
+
+platform::StorageError LibraryIndexStore::SaveStamp(platform::IRemovableStorage& storage,
+                                                    const LibraryDirStamp& stamp) {
+    return SaveStampImpl(IndexStorageRef(storage), stamp);
+}
+
+platform::StorageError LibraryIndexStore::SaveStampImpl(const IndexStorageRef& storage,
+                                                        const LibraryDirStamp& stamp) {
+    const platform::StorageError dirErr = storage.EnsureDirectory(LibraryIndexWriter::kIndexDir);
+    if (dirErr != platform::StorageError::Ok) {
+        return dirErr;
+    }
     std::vector<uint8_t> buf(LibraryIndexWriter::kStampBytes, 0U);
     std::copy(kStampMagic.begin(), kStampMagic.end(), buf.begin());
     PutLe32(buf.data() + 4, LibraryIndexWriter::kStampVersion);
@@ -577,7 +648,7 @@ platform::StorageError LibraryIndexStore::SaveStamp(platform::IInternalStorage& 
     return storage.WriteFileAtomic(LibraryIndexWriter::kStampPath, buf);
 }
 
-bool LibraryIndexStore::LoadStamp(platform::IInternalStorage& storage, LibraryDirStamp& out) {
+bool LibraryIndexStore::LoadStamp(const IndexStorageRef& storage, LibraryDirStamp& out) {
     std::vector<uint8_t> buf;
     if (storage.ReadFile(LibraryIndexWriter::kStampPath, buf, LibraryIndexWriter::kStampBytes) !=
             platform::StorageError::Ok ||
@@ -598,6 +669,16 @@ bool LibraryIndexStore::LoadStamp(platform::IInternalStorage& storage, LibraryDi
 
 platform::StorageError LibraryIndexStore::BuildSortedIndices(platform::IInternalStorage& storage,
                                                              uint32_t trackCount) {
+    return BuildSortedIndicesImpl(IndexStorageRef(storage), trackCount);
+}
+
+platform::StorageError LibraryIndexStore::BuildSortedIndices(platform::IRemovableStorage& storage,
+                                                             uint32_t trackCount) {
+    return BuildSortedIndicesImpl(IndexStorageRef(storage), trackCount);
+}
+
+platform::StorageError LibraryIndexStore::BuildSortedIndicesImpl(const IndexStorageRef& storage,
+                                                                 uint32_t trackCount) {
     std::unique_ptr<platform::IByteStream> recStream;
     std::unique_ptr<platform::IByteStream> strStream;
     if (storage.OpenReadStream(LibraryIndexWriter::kRecordsPath, recStream) !=
@@ -620,10 +701,26 @@ platform::StorageError LibraryIndexStore::BuildSortedIndices(platform::IInternal
 }
 
 IndexStatus LibraryIndexStore::Open() {
-    Close();
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    recStream_.reset();
+    strStream_.reset();
+    for (auto& os : ordStreams_) {
+        os.reset();
+    }
+    lru_.clear();
+    hasStamp_ = false;
+    stamp_ = LibraryDirStamp{};
+    count_ = 0;
+    recordsBytes_ = 0;
+    stringsBytes_ = 0;
+    open_ = false;
+
     std::vector<uint8_t> hdr;
     const platform::StorageError err =
         storage_.ReadFile(LibraryIndexWriter::kHeaderPath, hdr, LibraryIndexWriter::kHeaderBytes);
+    if (err == platform::StorageError::NotPresent) {
+        return IndexStatus::NotPresent;
+    }
     if (err == platform::StorageError::NotFound) {
         return IndexStatus::NotFound;
     }
@@ -648,13 +745,14 @@ IndexStatus LibraryIndexStore::Open() {
     if (storage_.OpenReadStream(LibraryIndexWriter::kRecordsPath, recStream_) !=
             platform::StorageError::Ok ||
         recStream_ == nullptr || recStream_->Size() != recBytes) {
-        Close();
+        recStream_.reset();
         return IndexStatus::Corrupted;
     }
     if (storage_.OpenReadStream(LibraryIndexWriter::kStringsPath, strStream_) !=
             platform::StorageError::Ok ||
         strStream_ == nullptr || strStream_->Size() != strBytes) {
-        Close();
+        recStream_.reset();
+        strStream_.reset();
         return IndexStatus::Corrupted;
     }
     const uint64_t expectedOrdBytes = static_cast<uint64_t>(count) * sizeof(uint32_t);
@@ -675,6 +773,7 @@ IndexStatus LibraryIndexStore::Open() {
 }
 
 void LibraryIndexStore::Close() {
+    std::lock_guard<std::mutex> lock(ioMutex_);
     recStream_.reset();
     strStream_.reset();
     for (auto& os : ordStreams_) {
@@ -700,11 +799,28 @@ platform::StorageError LibraryIndexStore::Clear() {
     return storage_.RemoveFile(LibraryIndexWriter::kStringsPath);
 }
 
+bool LibraryIndexStore::IsOpen() const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    return open_;
+}
+
+uint32_t LibraryIndexStore::TrackCount() const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    return count_;
+}
+
+std::size_t LibraryIndexStore::CachedSlotCount() const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    return lru_.size();
+}
+
 bool LibraryIndexStore::HasSortedOrder(SortOrder order) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
     return open_ && ordStreams_[static_cast<std::size_t>(order)] != nullptr;
 }
 
 bool LibraryIndexStore::HasAllSortedOrders() const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
     if (!open_) {
         return false;
     }
@@ -717,6 +833,7 @@ bool LibraryIndexStore::HasAllSortedOrders() const {
 }
 
 bool LibraryIndexStore::IsStampValid(const LibraryDirStamp& liveStamp) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
     return open_ && hasStamp_ && stamp_ == liveStamp;
 }
 
@@ -777,7 +894,7 @@ bool LibraryIndexStore::DecodeTrackRecord(const uint8_t* rec, Track& out) const 
     return true;
 }
 
-const Track* LibraryIndexStore::LookupLru(uint32_t index) {
+const Track* LibraryIndexStore::LookupLruLocked(uint32_t index) const {
     for (LruSlot& slot : lru_) {
         if (slot.index == index) {
             slot.lastUseTick = ++lruTick_;
@@ -787,7 +904,7 @@ const Track* LibraryIndexStore::LookupLru(uint32_t index) {
     return nullptr;
 }
 
-void LibraryIndexStore::InsertLru(uint32_t index, const Track& track) {
+void LibraryIndexStore::InsertLruLocked(uint32_t index, const Track& track) const {
     if (lru_.size() < kLruCapacity) {
         lru_.push_back(LruSlot{index, ++lruTick_, track});
         return;
@@ -801,11 +918,11 @@ void LibraryIndexStore::InsertLru(uint32_t index, const Track& track) {
     lru_[victim] = LruSlot{index, ++lruTick_, track};
 }
 
-bool LibraryIndexStore::ReadTrackAt(uint32_t index, Track& out) {
+bool LibraryIndexStore::ReadTrackAtLocked(uint32_t index, Track& out) const {
     if (!open_ || index >= count_) {
         return false;
     }
-    if (const Track* hit = LookupLru(index)) {
+    if (const Track* hit = LookupLruLocked(index)) {
         out = *hit;
         return true;
     }
@@ -817,11 +934,17 @@ bool LibraryIndexStore::ReadTrackAt(uint32_t index, Track& out) {
     if (!DecodeTrackRecord(rec, out)) {
         return false;
     }
-    InsertLru(index, out);
+    InsertLruLocked(index, out);
     return true;
 }
 
-bool LibraryIndexStore::ReadSortedTrackAt(SortOrder order, uint32_t sortedPos, Track& out) {
+bool LibraryIndexStore::ReadTrackAt(uint32_t index, Track& out) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    return ReadTrackAtLocked(index, out);
+}
+
+bool LibraryIndexStore::ReadSortedTrackAt(SortOrder order, uint32_t sortedPos, Track& out) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
     if (!open_ || sortedPos >= count_) {
         return false;
     }
@@ -835,11 +958,12 @@ bool LibraryIndexStore::ReadSortedTrackAt(SortOrder order, uint32_t sortedPos, T
                      sizeof(raw))) {
         return false;
     }
-    return ReadTrackAt(GetLe32(raw), out);
+    return ReadTrackAtLocked(GetLe32(raw), out);
 }
 
 bool LibraryIndexStore::ReadTrackSlice(uint32_t startIndex, uint32_t maxCount,
-                                       std::vector<Track>& out) {
+                                       std::vector<Track>& out) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
     out.clear();
     if (!open_ || startIndex >= count_ || maxCount == 0U) {
         return open_ && startIndex >= count_;
@@ -849,7 +973,7 @@ bool LibraryIndexStore::ReadTrackSlice(uint32_t startIndex, uint32_t maxCount,
     out.reserve(n);
     for (uint32_t i = 0; i < n; ++i) {
         Track t{};
-        if (!ReadTrackAt(startIndex + i, t)) {
+        if (!ReadTrackAtLocked(startIndex + i, t)) {
             return false;
         }
         out.push_back(std::move(t));
@@ -857,7 +981,8 @@ bool LibraryIndexStore::ReadTrackSlice(uint32_t startIndex, uint32_t maxCount,
     return true;
 }
 
-bool LibraryIndexStore::FindTrackById(uint32_t trackId, Track& out, uint32_t* outIndex) {
+bool LibraryIndexStore::FindTrackById(uint32_t trackId, Track& out, uint32_t* outIndex) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
     if (!open_ || trackId == 0U) {
         return false;
     }
@@ -886,7 +1011,7 @@ bool LibraryIndexStore::FindTrackById(uint32_t trackId, Track& out, uint32_t* ou
                 if (!DecodeTrackRecord(rec, out)) {
                     return false;
                 }
-                InsertLru(base + i, out);
+                InsertLruLocked(base + i, out);
                 if (outIndex != nullptr) {
                     *outIndex = base + i;
                 }

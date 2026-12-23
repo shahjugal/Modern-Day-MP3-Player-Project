@@ -60,13 +60,19 @@ std::size_t MusicViewState::CurrentTrackIndex() const {
 const TrackInfo& MusicViewState::CurrentTrack() const {
     static const TrackInfo kEmptyTrack{0, "No Track", "Music Library", "", "", 0,
                                        0x1A1E28, false, false, 0, "", "", false};
+    if (hasActiveTrack && isPagedLibrary) {
+        return activeTrack;
+    }
     if (tracks.empty()) {
-        return kEmptyTrack;
+        return hasActiveTrack ? activeTrack : kEmptyTrack;
     }
     return tracks[CurrentTrackIndex()];
 }
 
 TrackInfo& MusicViewState::CurrentTrackMutable() {
+    if (hasActiveTrack && isPagedLibrary) {
+        return activeTrack;
+    }
     return tracks[CurrentTrackIndex()];
 }
 

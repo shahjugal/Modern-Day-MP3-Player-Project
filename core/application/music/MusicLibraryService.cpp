@@ -418,7 +418,7 @@ bool ApplyPlaylistKv(const std::string& key, const std::string& value, bool& sch
 
 MusicLibraryService::MusicLibraryService(platform::IRemovableStorage& sd_storage,
                                          platform::IInternalStorage& internal_storage)
-    : sd_storage_(sd_storage), internal_storage_(internal_storage), index_store_(internal_storage) {}
+    : sd_storage_(sd_storage), internal_storage_(internal_storage), index_store_(sd_storage) {}
 
 LibraryStatus MusicLibraryService::Load() {
     LoadUserState();
@@ -432,6 +432,7 @@ LibraryStatus MusicLibraryService::LoadOrRebuildIfChanged(
     const std::function<void(const char*)>& on_stage) {
     LoadUserState();
     LoadPlaylists();
+    index_persist_error_ = platform::StorageError::Ok;
 
     LibraryDirStamp live_stamp{};
     const platform::StorageError fp_err =
@@ -445,10 +446,20 @@ LibraryStatus MusicLibraryService::LoadOrRebuildIfChanged(
         return last_status_;
     }
 
+    const platform::StorageInfo sd_info = sd_storage_.GetInfo();
     if (fp_err == platform::StorageError::Ok) {
         const LibraryStatus cache_status = LoadCache();
         if (cache_status == LibraryStatus::LoadedFromCache && index_store_.IsOpen() &&
             index_store_.IsStampValid(live_stamp) && index_store_.HasAllSortedOrders()) {
+            scan_capped_ = (live_stamp.mp3Count > index_store_.TrackCount());
+            ApplyRatingsToTracks();
+            last_status_ = LibraryStatus::LoadedFromCache;
+            return last_status_;
+        }
+        if (cache_status == LibraryStatus::LoadedFromCache && index_store_.IsOpen() &&
+            (sd_info.read_only || sd_info.simulated_full)) {
+            index_persist_error_ = sd_info.read_only ? platform::StorageError::ReadOnly
+                                                     : platform::StorageError::StorageFull;
             ApplyRatingsToTracks();
             last_status_ = LibraryStatus::LoadedFromCache;
             return last_status_;
@@ -462,6 +473,8 @@ LibraryStatus MusicLibraryService::LoadOrRebuildIfChanged(
 }
 
 LibraryStatus MusicLibraryService::ScanAndRebuildCache() {
+    scan_capped_ = false;
+    index_persist_error_ = platform::StorageError::Ok;
     LibraryDirStamp live_stamp{};
     const platform::StorageError err =
         ComputeDirFingerprint(sd_storage_, kMusicRoot, live_stamp, kMaxScanDepth);
@@ -480,11 +493,20 @@ LibraryStatus MusicLibraryService::ScanAndRebuildCache() {
     tracks_ = std::move(scanned);
     ApplyRatingsToTracks();
 
-    if (SaveCache(&live_stamp) != platform::StorageError::Ok) {
+    const platform::StorageError save_err = SaveCache(&live_stamp);
+    if (save_err == platform::StorageError::ReadOnly ||
+        save_err == platform::StorageError::StorageFull) {
+        index_persist_error_ = save_err;
+        using_paged_index_ = false;
+        last_status_ = (tracks_.size() <= kPagedThreshold) ? LibraryStatus::Ok
+                                                           : LibraryStatus::IoError;
+        return last_status_;
+    }
+    if (save_err != platform::StorageError::Ok) {
         last_status_ = LibraryStatus::IoError;
         return last_status_;
     }
-    if (index_store_.Open() == IndexStatus::Ok && index_store_.TrackCount() > 2000U) {
+    if (index_store_.Open() == IndexStatus::Ok && index_store_.TrackCount() > kPagedThreshold) {
         tracks_.clear();
         using_paged_index_ = true;
     } else {
@@ -528,6 +550,7 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
 
     for (const platform::StorageEntry& mp3 : mp3_files) {
         if (out_tracks.size() >= kMaxTracks) {
+            scan_capped_ = true;
             return;
         }
         ParsedTrackTags tags;
@@ -617,7 +640,7 @@ LibraryStatus MusicLibraryService::LoadCache() {
     const IndexStatus v2Status = index_store_.Open();
     if (v2Status == IndexStatus::Ok) {
         const uint32_t total = index_store_.TrackCount();
-        if (total <= 2000U) {
+        if (total <= kPagedThreshold) {
             tracks_.clear();
             if (index_store_.ReadTrackSlice(0U, total, tracks_)) {
                 return LibraryStatus::LoadedFromCache;
@@ -654,7 +677,7 @@ LibraryStatus MusicLibraryService::LoadCache() {
 }
 
 platform::StorageError MusicLibraryService::SaveCache(const LibraryDirStamp* stamp) const {
-    LibraryIndexWriter writer(internal_storage_);
+    LibraryIndexWriter writer(sd_storage_);
     platform::StorageError v2Err = writer.Begin();
     if (v2Err == platform::StorageError::Ok) {
         for (const Track& t : tracks_) {
@@ -667,22 +690,41 @@ platform::StorageError MusicLibraryService::SaveCache(const LibraryDirStamp* sta
             v2Err = writer.Commit();
         }
         if (v2Err == platform::StorageError::Ok) {
-            v2Err = LibraryIndexStore::BuildSortedIndices(internal_storage_,
+            v2Err = LibraryIndexStore::BuildSortedIndices(sd_storage_,
                                                           static_cast<uint32_t>(tracks_.size()));
         }
         if (v2Err == platform::StorageError::Ok && stamp != nullptr) {
-            v2Err = LibraryIndexStore::SaveStamp(internal_storage_, *stamp);
+            v2Err = LibraryIndexStore::SaveStamp(sd_storage_, *stamp);
+        }
+        if (v2Err != platform::StorageError::Ok) {
+            // Never leave an orphan v2 header when .ord/stamp persistence did not complete.
+            sd_storage_.RemoveFile(LibraryIndexWriter::kHeaderPath);
         }
     }
-    if (tracks_.size() > 2000U) {
+    if (tracks_.size() > kPagedThreshold) {
         return v2Err;
     }
-    return internal_storage_.WriteFileAtomic(kCachePath, SerializeCache(tracks_));
+    const platform::StorageError legacyErr =
+        internal_storage_.WriteFileAtomic(kCachePath, SerializeCache(tracks_));
+    if (v2Err == platform::StorageError::ReadOnly ||
+        v2Err == platform::StorageError::StorageFull) {
+        return v2Err;
+    }
+    return legacyErr;
 }
 
 platform::StorageError MusicLibraryService::ClearCache() {
     using_paged_index_ = false;
+    scan_capped_ = false;
+    index_persist_error_ = platform::StorageError::Ok;
     index_store_.Clear();
+    internal_storage_.RemoveFile(LibraryIndexWriter::kLegacyHeaderPath);
+    internal_storage_.RemoveFile(LibraryIndexWriter::kLegacyRecordsPath);
+    internal_storage_.RemoveFile(LibraryIndexWriter::kLegacyStampPath);
+    for (const char* p : LibraryIndexWriter::kLegacyOrdPaths) {
+        internal_storage_.RemoveFile(p);
+    }
+    internal_storage_.RemoveFile(LibraryIndexWriter::kLegacyStringsPath);
     if (!internal_storage_.Exists(kCachePath)) {
         return platform::StorageError::Ok;
     }
@@ -932,6 +974,18 @@ bool MusicLibraryService::MoveTrackInPlaylist(uint32_t playlist_id, std::size_t 
     return err == platform::StorageError::Ok;
 }
 
+bool MusicLibraryService::FindTrackCopy(uint32_t track_id, Track& out) const {
+    if (const Track* mem = FindTrack(track_id)) {
+        out = *mem;
+        return true;
+    }
+    if (!using_paged_index_ || !index_store_.FindTrackById(track_id, out)) {
+        return false;
+    }
+    out.rating = GetRating(out.id);
+    return true;
+}
+
 const Track* MusicLibraryService::FindTrack(uint32_t track_id) const {
     for (const Track& track : tracks_) {
         if (track.id == track_id) {
@@ -998,9 +1052,9 @@ std::vector<std::string> MusicLibraryService::ListGenres() const {
 std::vector<Track> MusicLibraryService::ListRecentlyPlayed() const {
     std::vector<Track> out;
     for (uint32_t id : recent_played_) {
-        const Track* t = FindTrack(id);
-        if (t != nullptr) {
-            out.push_back(*t);
+        Track t{};
+        if (FindTrackCopy(id, t)) {
+            out.push_back(std::move(t));
         }
     }
     return out;
@@ -1043,9 +1097,9 @@ std::vector<Track> MusicLibraryService::GetTracksForPlaylist(uint32_t playlist_i
     }
     std::vector<Track> out;
     for (uint32_t id : pl->track_ids) {
-        const Track* t = FindTrack(id);
-        if (t != nullptr) {
-            out.push_back(*t);
+        Track t{};
+        if (FindTrackCopy(id, t)) {
+            out.push_back(std::move(t));
         }
     }
     return out;

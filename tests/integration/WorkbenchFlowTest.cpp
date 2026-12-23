@@ -6,6 +6,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "WindowsClock.hpp"
@@ -19,7 +20,10 @@
 #include "application/logging/RotatingFileLogSink.hpp"
 #include "application/music/LibraryIndexStore.hpp"
 #include "application/music/MusicLibraryService.hpp"
+#include "application/music/PlaybackService.hpp"
 #include "application/settings/SettingsManager.hpp"
+#include "platform/IAudioDecoder.hpp"
+#include "platform/IAudioOutput.hpp"
 #include "common/components/BootScreen.hpp"
 #include "common/navigation/Navigator.hpp"
 #include "common/theme/Theme.hpp"
@@ -1035,6 +1039,303 @@ TEST(WorkbenchFlowTest, FastStampSkipsRebuildSortedOrdersAndExpThumbDefault) {
     EXPECT_EQ(lib3.GetIndexedTrackCount(), 3U);
     ASSERT_TRUE(lib3.ReadSortedTrackAt(core::SortOrder::Title, 1U, t0));
     EXPECT_EQ(t0.title, "middle");
+}
+
+namespace {
+
+void WriteDummyMp3File(const std::filesystem::path& dir, const std::string& name, std::size_t size) {
+    std::filesystem::create_directories(dir);
+    std::ofstream ofs(dir / name, std::ios::binary);
+    std::string payload(size, '\0');
+    ofs.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+}
+
+class NullAudioDecoder final : public platform::IAudioDecoder {
+public:
+    bool Open(platform::IByteStream&) override { return false; }
+    std::size_t ReadPcmFrames(int16_t*, std::size_t) override { return 0; }
+    bool SeekToMs(uint64_t) override { return false; }
+    platform::AudioFormat GetFormat() const override { return {44100U, 2U}; }
+    uint64_t GetPositionMs() const override { return 0; }
+    uint64_t GetDurationMs() const override { return 0; }
+    platform::StorageError LastStreamError() const override { return platform::StorageError::Ok; }
+    void Close() override {}
+};
+
+class NullAudioOutput final : public platform::IAudioOutput {
+public:
+    bool Configure(uint32_t, uint8_t) override { return true; }
+    void Start() override {}
+    void Pause() override {}
+    void Resume() override {}
+    void Stop() override {}
+    void ClearBuffer() override {}
+    void Close() override {}
+    std::size_t WriteSamples(const int16_t*, std::size_t n) override { return n; }
+    std::size_t GetWritableSamples() const override { return 0; }
+    void SetVolume(uint8_t) override {}
+    uint8_t Volume() const override { return 50; }
+    void SetMuted(bool) override {}
+    bool IsMuted() const override { return false; }
+};
+
+}  // namespace
+
+TEST(WorkbenchFlowTest, SdCardSwapLoadsEachCardsOwnIndexWithoutRescan) {
+    TempDirGuard tmp;
+    const std::filesystem::path cardARoot = tmp.Path() / "cardA";
+    const std::filesystem::path cardBRoot = tmp.Path() / "cardB";
+    WriteDummyMp3File(cardARoot / "Music", "alpha.mp3", 128);
+    WriteDummyMp3File(cardARoot / "Music", "beta.mp3", 256);
+    WriteDummyMp3File(cardBRoot / "Music", "gamma.mp3", 512);
+
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal");
+    platform::WindowsRemovableStorage cardA(cardARoot);
+    platform::WindowsRemovableStorage cardB(cardBRoot);
+
+    // Pre-build each card's portable .modern_player/index/ once.
+    {
+        core::MusicLibraryService libA(cardA, internal);
+        ASSERT_EQ(libA.LoadOrRebuildIfChanged(), core::LibraryStatus::Ok);
+        EXPECT_TRUE(cardA.Exists(core::LibraryIndexWriter::kHeaderPath));
+        EXPECT_TRUE(cardA.Exists(core::LibraryIndexWriter::kStampPath));
+        core::MusicLibraryService libB(cardB, internal);
+        ASSERT_EQ(libB.LoadOrRebuildIfChanged(), core::LibraryStatus::Ok);
+        EXPECT_TRUE(cardB.Exists(core::LibraryIndexWriter::kHeaderPath));
+    }
+
+    // Swapping A -> B -> A validates each card's own SD index with zero rescan callbacks.
+    int stageCalls = 0;
+    core::MusicLibraryService reopenA(cardA, internal);
+    EXPECT_EQ(reopenA.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+              core::LibraryStatus::LoadedFromCache);
+    EXPECT_EQ(stageCalls, 0);
+    EXPECT_EQ(reopenA.GetIndexedTrackCount(), 2U);
+
+    core::MusicLibraryService reopenB(cardB, internal);
+    EXPECT_EQ(reopenB.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+              core::LibraryStatus::LoadedFromCache);
+    EXPECT_EQ(stageCalls, 0);
+    EXPECT_EQ(reopenB.GetIndexedTrackCount(), 1U);
+    core::Track tr{};
+    ASSERT_TRUE(reopenB.ReadSortedTrackAt(core::SortOrder::Title, 0U, tr));
+    EXPECT_EQ(tr.title, "gamma");
+}
+
+TEST(WorkbenchFlowTest, SdReadOnlyAndFullPreserveExistingIndexAndNeverCrash) {
+    TempDirGuard tmp;
+    const std::filesystem::path sdRoot = tmp.Path() / "sd";
+    WriteDummyMp3File(sdRoot / "Music", "one.mp3", 128);
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal");
+    platform::WindowsRemovableStorage sd(sdRoot);
+
+    {
+        core::MusicLibraryService initLib(sd, internal);
+        ASSERT_EQ(initLib.LoadOrRebuildIfChanged(), core::LibraryStatus::Ok);
+    }
+
+    // 1. Valid index on Read-Only SD loads cleanly with zero writes.
+    sd.SetReadOnly(true);
+    int stageCalls = 0;
+    core::MusicLibraryService roValid(sd, internal);
+    EXPECT_EQ(roValid.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+              core::LibraryStatus::LoadedFromCache);
+    EXPECT_EQ(stageCalls, 0);
+    EXPECT_EQ(roValid.IndexPersistError(), platform::StorageError::Ok);
+    EXPECT_EQ(roValid.GetIndexedTrackCount(), 1U);
+
+    // 2. Adding a track while Read-Only preserves the existing valid index and warns.
+    WriteDummyMp3File(sdRoot / "Music", "two.mp3", 256);
+    core::MusicLibraryService roStale(sd, internal);
+    EXPECT_EQ(roStale.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+              core::LibraryStatus::LoadedFromCache);
+    EXPECT_EQ(stageCalls, 0);
+    EXPECT_EQ(roStale.IndexPersistError(), platform::StorageError::ReadOnly);
+    EXPECT_EQ(roStale.GetIndexedTrackCount(), 1U);
+
+    // 3. Missing index on Full SD still scans into memory (<=2000) without crashing.
+    sd.SetReadOnly(false);
+    ASSERT_EQ(roStale.ClearCache(), platform::StorageError::Ok);
+    sd.SetSimulatedFull(true);
+    core::MusicLibraryService fullMissing(sd, internal);
+    EXPECT_EQ(fullMissing.LoadOrRebuildIfChanged(), core::LibraryStatus::Ok);
+    EXPECT_EQ(fullMissing.IndexPersistError(), platform::StorageError::StorageFull);
+    EXPECT_EQ(fullMissing.GetIndexedTrackCount(), 2U);
+}
+
+TEST(WorkbenchFlowTest, CorruptSdIndexFilesTriggerCleanRebuild) {
+    TempDirGuard tmp;
+    const std::filesystem::path sdRoot = tmp.Path() / "sd";
+    WriteDummyMp3File(sdRoot / "Music", "zeta.mp3", 128);
+    WriteDummyMp3File(sdRoot / "Music", "alpha.mp3", 256);
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal");
+    platform::WindowsRemovableStorage sd(sdRoot);
+
+    {
+        core::MusicLibraryService lib(sd, internal);
+        ASSERT_EQ(lib.LoadOrRebuildIfChanged(), core::LibraryStatus::Ok);
+    }
+
+    auto writeGarbage = [&](const char* relPath, const std::string& bytes) {
+        std::ofstream ofs(sdRoot / relPath, std::ios::binary | std::ios::trunc);
+        ofs.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+
+    const char* targets[] = {
+        core::LibraryIndexWriter::kHeaderPath,
+        core::LibraryIndexWriter::kOrdPaths[0],
+        core::LibraryIndexWriter::kStampPath,
+    };
+    for (const char* path : targets) {
+        writeGarbage(path, "CORRUPT");
+        int stageCalls = 0;
+        core::MusicLibraryService recovered(sd, internal);
+        EXPECT_EQ(recovered.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+                  core::LibraryStatus::Ok);
+        EXPECT_EQ(stageCalls, 1);
+        core::Track first{};
+        ASSERT_TRUE(recovered.ReadSortedTrackAt(core::SortOrder::Title, 0U, first));
+        EXPECT_EQ(first.title, "alpha");
+    }
+}
+
+TEST(WorkbenchFlowTest, ClearCachePurgesLegacyInternalV2AndIgnoresDotModernPlayer) {
+    TempDirGuard tmp;
+    const std::filesystem::path sdRoot = tmp.Path() / "sd";
+    WriteDummyMp3File(sdRoot / "Music", "song.mp3", 128);
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal");
+    platform::WindowsRemovableStorage sd(sdRoot);
+
+    core::MusicLibraryService lib(sd, internal);
+    ASSERT_EQ(lib.LoadOrRebuildIfChanged(), core::LibraryStatus::Ok);
+
+    // Fingerprint ignores .modern_player/ directory completely.
+    core::LibraryDirStamp before{};
+    core::LibraryDirStamp after{};
+    ASSERT_EQ(core::ComputeDirFingerprint(sd, "Music", before), platform::StorageError::Ok);
+    WriteDummyMp3File(sdRoot / ".modern_player/index", "extra.mp3", 999);
+    ASSERT_EQ(core::ComputeDirFingerprint(sd, "Music", after), platform::StorageError::Ok);
+    EXPECT_EQ(before, after);
+
+    // Seed legacy internal v2 files and confirm ClearCache() cleans both internal & SD.
+    ASSERT_EQ(internal.WriteFileAtomic(core::LibraryIndexWriter::kLegacyHeaderPath, {1, 2, 3}),
+              platform::StorageError::Ok);
+    ASSERT_EQ(internal.WriteFileAtomic(core::LibraryIndexWriter::kLegacyRecordsPath, {4, 5, 6}),
+              platform::StorageError::Ok);
+    uint32_t plId = 0;
+    ASSERT_TRUE(lib.CreatePlaylist("Keep", plId));
+    ASSERT_EQ(lib.ClearCache(), platform::StorageError::Ok);
+    EXPECT_FALSE(internal.Exists(core::LibraryIndexWriter::kLegacyHeaderPath));
+    EXPECT_FALSE(internal.Exists(core::LibraryIndexWriter::kLegacyRecordsPath));
+    EXPECT_FALSE(sd.Exists(core::LibraryIndexWriter::kHeaderPath));
+    EXPECT_NE(lib.FindPlaylist(plId), nullptr);
+}
+
+TEST(WorkbenchFlowTest, PagedLibraryOver2000TracksUsesVirtualSourceAndFindTrackCopy) {
+    HeadlessHarness h(480, 320);
+    ASSERT_TRUE(h.display.IsInitialized());
+    constexpr uint32_t kCount = 2050U;
+    std::vector<uint8_t> dummy(1, 0);
+    core::LibraryIndexWriter writer(h.sd);
+    ASSERT_EQ(writer.Begin(), platform::StorageError::Ok);
+    for (uint32_t i = 0; i < kCount; ++i) {
+        core::Track t{};
+        t.id = i + 10U;
+        t.relative_path = "Music/T" + std::to_string(i) + ".mp3";
+        char titleBuf[32]{};
+        std::snprintf(titleBuf, sizeof(titleBuf), "Track %04u", kCount - 1U - i);
+        t.title = titleBuf;
+        t.artist = "Artist " + std::to_string(i % 25U);
+        t.album = "Album " + std::to_string(i / 10U);
+        t.genre = (i % 2U == 0U) ? "Jazz" : "Indie";
+        t.duration_ms = 180000U;
+        ASSERT_EQ(writer.Append(t), platform::StorageError::Ok);
+    }
+    ASSERT_EQ(writer.Commit(), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::BuildSortedIndices(h.sd, kCount),
+              platform::StorageError::Ok);
+    core::LibraryDirStamp liveStamp{};
+    ASSERT_EQ(core::ComputeDirFingerprint(h.sd, "Music", liveStamp), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::SaveStamp(h.sd, liveStamp), platform::StorageError::Ok);
+
+    core::MusicLibraryService lib(h.sd, h.internal);
+    NullAudioDecoder dec;
+    NullAudioOutput out;
+    core::PlaybackService playback(h.sd, lib, dec, out, h.clock);
+    MusicViewState musicState{};
+    MusicPresenter presenter(lib, playback, h.sd, musicState);
+
+    EXPECT_EQ(presenter.Initialize(), core::LibraryStatus::LoadedFromCache);
+    EXPECT_TRUE(lib.IsUsingPagedIndex());
+    EXPECT_TRUE(lib.ListAllSongs().empty());
+    EXPECT_TRUE(musicState.isPagedLibrary);
+    EXPECT_TRUE(musicState.tracks.empty());
+    EXPECT_EQ(presenter.TotalTrackCount(), kCount);
+
+    core::Track found{};
+    ASSERT_TRUE(lib.FindTrackCopy(10U + 1900U, found));
+    EXPECT_EQ(found.id, 1910U);
+
+    TrackInfo firstSorted{};
+    ASSERT_TRUE(presenter.FetchPagedTrackAt(0U, firstSorted));
+    EXPECT_EQ(firstSorted.title, "Track 0000");
+
+    // Auto-bound VirtualTrackSource keeps widget pool strictly <= 12 even for >2000 songs.
+    WorkbenchMusicLibraryScreen list(h.wbTheme, musicState, MusicCategory::AllSongs, {}, {}, {},
+                                     &presenter);
+    list.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_EQ(list.VirtualTotalRows(), kCount);
+    EXPECT_LE(list.PooledRowWidgetCount(), 12U);
+    list.SetFocusIndex(1500U);
+    h.display.ForceRefresh();
+    EXPECT_EQ(list.VirtualSelectedRow(), 1500U);
+    list.DestroyView();
+}
+
+TEST(WorkbenchFlowTest, LibraryIndexStoreConcurrentReadsAreRaceFree) {
+    TempDirGuard tmp;
+    const std::filesystem::path sdRoot = tmp.Path() / "sd";
+    platform::WindowsRemovableStorage sd(sdRoot);
+    constexpr uint32_t kCount = 300U;
+    core::LibraryIndexWriter writer(sd);
+    ASSERT_EQ(writer.Begin(), platform::StorageError::Ok);
+    for (uint32_t i = 0; i < kCount; ++i) {
+        core::Track t{};
+        t.id = i + 1U;
+        t.relative_path = "Music/R" + std::to_string(i) + ".mp3";
+        t.title = "Title " + std::to_string(i);
+        t.artist = "Artist";
+        t.album = "Album";
+        ASSERT_EQ(writer.Append(t), platform::StorageError::Ok);
+    }
+    ASSERT_EQ(writer.Commit(), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::BuildSortedIndices(sd, kCount), platform::StorageError::Ok);
+
+    core::LibraryIndexStore store(sd);
+    ASSERT_EQ(store.Open(), core::IndexStatus::Ok);
+    std::atomic<bool> ok{true};
+    std::thread t1([&]() {
+        for (int i = 0; i < 400; ++i) {
+            core::Track tr{};
+            const uint32_t id = static_cast<uint32_t>((i % kCount) + 1U);
+            if (!store.FindTrackById(id, tr) || tr.id != id) {
+                ok.store(false);
+            }
+        }
+    });
+    std::thread t2([&]() {
+        for (int i = 0; i < 400; ++i) {
+            core::Track tr{};
+            if (!store.ReadSortedTrackAt(core::SortOrder::Title, static_cast<uint32_t>(i % kCount),
+                                         tr) ||
+                tr.title.empty()) {
+                ok.store(false);
+            }
+        }
+    });
+    t1.join();
+    t2.join();
+    EXPECT_TRUE(ok.load());
 }
 
 }  // namespace

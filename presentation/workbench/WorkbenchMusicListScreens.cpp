@@ -275,7 +275,8 @@ void WorkbenchMusicMenuScreen::BuildView(lv_obj_t* root, const core::DisplayProf
     lastTrackCount_ = state_.tracks.size();
     lastPlaylistCount_ = state_.playlists.size();
     lastRecentCount_ = state_.recentlyPlayed.size();
-    lastCurrentTrackId_ = state_.tracks.empty() ? 0U : state_.CurrentTrack().id;
+    lastCurrentTrackId_ =
+        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
     lastCurrentTrackTitle_ = state_.tracks.empty() ? std::string() : state_.CurrentTrack().title;
     lastLightMode_ = theme_.IsLightMode();
     lastLargeText_ = theme_.IsLargeText();
@@ -334,7 +335,8 @@ void WorkbenchMusicMenuScreen::SyncFromState() {
     if (root_ == nullptr) {
         return;
     }
-    const uint32_t curId = state_.tracks.empty() ? 0U : state_.CurrentTrack().id;
+    const uint32_t curId =
+        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
     const std::string curTitle = state_.tracks.empty() ? std::string() : state_.CurrentTrack().title;
     const bool changed = (state_.sdAvailable != builtSdAvailable_) ||
                          (state_.tracks.size() != lastTrackCount_) ||
@@ -508,7 +510,8 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
     thumbSizePx_ = isQvga_ ? 30 : 36;
     builtSdAvailable_ = state_.sdAvailable;
     lastLibraryVersion_ = presenter_ != nullptr ? presenter_->LibraryVersion() : 0U;
-    lastCurrentTrackId_ = state_.tracks.empty() ? 0U : state_.CurrentTrack().id;
+    lastCurrentTrackId_ =
+        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
     lastAnimEnabled_ = state_.animatedArtworkEnabled;
     lastListThumbsEnabled_ = state_.experimentalListThumbnails;
     lastIsPlaying_ = state_.isPlaying;
@@ -631,7 +634,8 @@ void WorkbenchMusicLibraryScreen::SyncFromState() {
         return;
     }
     const uint32_t ver = presenter_ != nullptr ? presenter_->LibraryVersion() : 0U;
-    const uint32_t curId = state_.tracks.empty() ? 0U : state_.CurrentTrack().id;
+    const uint32_t curId =
+        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
     const bool playOnlyChanged =
         (state_.isPlaying != lastIsPlaying_) && (state_.sdAvailable == builtSdAvailable_) &&
         (ver == lastLibraryVersion_) && (curId == lastCurrentTrackId_) &&
@@ -893,6 +897,21 @@ bool WorkbenchMusicLibraryScreen::FetchTrackForLogicalRow(uint32_t logicalRow,
 }
 
 void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
+    if (!hasVirtualSource_ && state_.isPagedLibrary && category_ == MusicCategory::AllSongs &&
+        filter_.empty() && presenter_ != nullptr) {
+        VirtualTrackSource src{};
+        src.totalCount = presenter_->TotalTrackCount();
+        src.fetchAt = [this](uint32_t i, TrackInfo& out) {
+            return presenter_->FetchPagedTrackAt(i, out);
+        };
+        src.onPlayAt = [this](uint32_t i) {
+            presenter_->PlayPagedTrackAt(i);
+            if (onOpenNowPlaying_) {
+                onOpenNowPlaying_();
+            }
+        };
+        SetVirtualTrackSource(std::move(src));
+    }
     isTrackListMode_ = true;
     uint32_t trackCount = 0;
     if (hasVirtualSource_) {
@@ -1100,7 +1119,8 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
         return;
     }
     row.hasTrack = true;
-    const uint32_t curId = state_.tracks.empty() ? 0U : state_.CurrentTrack().id;
+    const uint32_t curId =
+        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
     const bool isCur = (tr.id != 0U && tr.id == curId);
     row.isCurrent = isCur;
     if (isCur) {

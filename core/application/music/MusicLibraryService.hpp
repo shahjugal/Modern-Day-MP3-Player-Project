@@ -50,7 +50,8 @@ public:
     static constexpr const char* kPlaylistsPath = "app_data/music/playlists.cfg";
     static constexpr const char* kLibraryStatePath = "app_data/music/library_state.cfg";
 
-    static constexpr std::size_t kMaxTracks = LibraryIndexWriter::kMaxIndexedTracks;
+    static constexpr std::size_t kMaxTracks = LibraryIndexWriter::kMaxScanTracks;
+    static constexpr std::size_t kPagedThreshold = 2000U;
     static constexpr std::size_t kMaxRecentPlayed = 50;
     static constexpr std::size_t kMaxScanDepth = 8;
     static constexpr std::size_t kMaxCacheBytes = 512U * 1024U;
@@ -94,6 +95,9 @@ public:
     bool ReadSortedTrackAt(SortOrder order, uint32_t sorted_pos, Track& out);
     bool ReadIndexedTrackSlice(uint32_t startIndex, uint32_t count, std::vector<Track>& out);
     bool IsUsingPagedIndex() const { return using_paged_index_; }
+    bool IsScanCapped() const { return scan_capped_; }
+    platform::StorageError IndexPersistError() const { return index_persist_error_; }
+    bool FindTrackCopy(uint32_t track_id, Track& out) const;
     const Track* FindTrack(uint32_t track_id) const;
     std::vector<Album> ListAlbums() const;
     std::vector<Artist> ListArtists() const;
@@ -125,6 +129,8 @@ private:
     platform::IInternalStorage& internal_storage_;
     LibraryIndexStore index_store_;
     bool using_paged_index_ = false;
+    bool scan_capped_ = false;
+    platform::StorageError index_persist_error_ = platform::StorageError::Ok;
     std::vector<Track> tracks_;
     std::vector<Playlist> playlists_;
     std::unordered_map<uint32_t, uint8_t> ratings_;

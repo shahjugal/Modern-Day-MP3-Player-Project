@@ -29,6 +29,8 @@ public:
 
     void PlaySubset(const std::vector<std::size_t>& trackIndices, std::size_t startPos,
                     bool shuffleNow);
+    bool FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out);
+    void PlayPagedTrackAt(uint32_t sortedIndex);
     void ShuffleAll();
     void TogglePlayPause();
     void Next();
@@ -55,6 +57,8 @@ public:
     uint32_t LibraryVersion() const { return libraryVersion_; }
     bool HasLoadedTrack() const { return hasLoadedTrack_; }
     core::PlaybackState PlaybackState() const { return playbackState_; }
+    bool IsPagedLibrary() const { return library_.IsUsingPagedIndex(); }
+    uint32_t TotalTrackCount() const { return library_.GetIndexedTrackCount(); }
 
 private:
     void SyncQueueIfChanged(const core::PlaybackSnapshot& snap);

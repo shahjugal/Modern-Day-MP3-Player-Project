@@ -117,13 +117,35 @@ bool PlaybackService::PlayQueue(const std::vector<uint32_t>& track_ids, std::siz
 }
 
 bool PlaybackService::ShuffleAll() {
+    std::vector<uint32_t> ids;
+    if (library_.IsUsingPagedIndex()) {
+        const uint32_t total = library_.GetIndexedTrackCount();
+        if (total == 0U) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            last_error_ = "No tracks in library";
+            return false;
+        }
+        const uint32_t pick = std::min<uint32_t>(total, 500U);
+        ids.reserve(pick);
+        for (uint32_t i = 0; i < pick; ++i) {
+            const uint32_t idx = static_cast<uint32_t>(rng_() % total);
+            Track t{};
+            if (library_.ReadIndexedTrackAt(idx, t) &&
+                std::find(ids.begin(), ids.end(), t.id) == ids.end()) {
+                ids.push_back(t.id);
+            }
+        }
+        if (ids.empty()) {
+            return false;
+        }
+        return PlayQueue(ids, 0U, true);
+    }
     const auto& songs = library_.ListAllSongs();
     if (songs.empty()) {
         std::lock_guard<std::mutex> lock(mutex_);
         last_error_ = "No tracks in library";
         return false;
     }
-    std::vector<uint32_t> ids;
     ids.reserve(songs.size());
     for (const Track& t : songs) {
         ids.push_back(t.id);
@@ -188,11 +210,12 @@ bool PlaybackService::RemoveFromQueue(std::size_t index) {
             CloseDecoderAndStreamLocked();
             audio_output_.Stop();
             state_ = PlaybackState::Stopped;
-            const Track* next_track = library_.FindTrack(queue_[queue_index_]);
-            has_track_ = (next_track != nullptr);
-            current_track_ = (next_track != nullptr) ? *next_track : Track{};
+            Track next_track{};
+            const bool found_next = library_.FindTrackCopy(queue_[queue_index_], next_track);
+            has_track_ = found_next;
+            current_track_ = found_next ? next_track : Track{};
             position_ms_ = 0;
-            duration_ms_ = (next_track != nullptr) ? next_track->duration_ms : 0;
+            duration_ms_ = found_next ? next_track.duration_ms : 0;
         }
     }
     NotifyRecentPlayed(recent_id);
@@ -494,17 +517,20 @@ bool PlaybackService::OpenTrackAtLocked(std::size_t index, uint32_t& out_recent_
         return false;
     }
 
-    const Track* track = library_.FindTrack(queue_[index]);
+    Track track_copy{};
+    const bool found_track = library_.FindTrackCopy(queue_[index], track_copy);
     CloseDecoderAndStreamLocked();
     audio_output_.Stop();
     queue_index_ = index;
 
-    if (track == nullptr) {
+    if (!found_track) {
         has_track_ = false;
         state_ = PlaybackState::Stopped;
         last_error_ = "Track missing from library";
         return false;
     }
+
+    const Track* track = &track_copy;
 
     current_track_ = *track;
     has_track_ = true;

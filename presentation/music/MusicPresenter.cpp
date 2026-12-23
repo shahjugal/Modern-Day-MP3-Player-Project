@@ -64,11 +64,20 @@ core::LibraryStatus MusicPresenter::RescanLibrary() {
     RebuildLibraryView();
     if (status == core::LibraryStatus::SdNotPresent) {
         viewState_.statusMessage = "SD removed (using cache)";
-    } else if (status == core::LibraryStatus::Ok && viewState_.tracks.empty()) {
+    } else if (status == core::LibraryStatus::Ok && viewState_.totalTrackCount == 0U) {
         viewState_.statusMessage = "No MP3 files in sdcard/Music/";
     } else if (status == core::LibraryStatus::Ok) {
-        char buf[64]{};
-        std::snprintf(buf, sizeof(buf), "Scanned %zu tracks", viewState_.tracks.size());
+        char buf[80]{};
+        if (library_.IndexPersistError() != platform::StorageError::Ok) {
+            std::snprintf(buf, sizeof(buf), "Scanned %u tracks (index not saved)",
+                          static_cast<unsigned>(viewState_.totalTrackCount));
+        } else if (library_.IsScanCapped()) {
+            std::snprintf(buf, sizeof(buf), "Capped at %u tracks",
+                          static_cast<unsigned>(viewState_.totalTrackCount));
+        } else {
+            std::snprintf(buf, sizeof(buf), "Scanned %u tracks",
+                          static_cast<unsigned>(viewState_.totalTrackCount));
+        }
         viewState_.statusMessage = buf;
     } else {
         viewState_.statusMessage = std::string("Scan error: ") + core::ToString(status);
@@ -82,12 +91,16 @@ void MusicPresenter::RebuildLibraryView() {
     viewState_.sdAvailable = sdStorage_.GetInfo().available;
     viewState_.tracks.clear();
     idToIndex_.clear();
+    viewState_.isPagedLibrary = library_.IsUsingPagedIndex();
+    viewState_.totalTrackCount = library_.GetIndexedTrackCount();
 
-    const auto& songs = library_.ListAllSongs();
-    viewState_.tracks.reserve(songs.size());
-    for (std::size_t i = 0; i < songs.size(); ++i) {
-        viewState_.tracks.push_back(MapTrack(songs[i]));
-        idToIndex_[songs[i].id] = i;
+    if (!viewState_.isPagedLibrary) {
+        const auto& songs = library_.ListAllSongs();
+        viewState_.tracks.reserve(songs.size());
+        for (std::size_t i = 0; i < songs.size(); ++i) {
+            viewState_.tracks.push_back(MapTrack(songs[i]));
+            idToIndex_[songs[i].id] = i;
+        }
     }
 
     viewState_.playlists.clear();
@@ -122,13 +135,19 @@ void MusicPresenter::SyncFromPlayback() {
     SyncQueueIfChanged(snap);
     RefreshStatusMessage(snap.last_error);
 
+    viewState_.hasActiveTrack = snap.has_track;
     if (snap.has_track) {
+        viewState_.activeTrack = MapTrack(snap.current_track);
+        viewState_.activeTrack.rating = library_.GetRating(snap.current_track.id);
+        if (snap.duration_ms > 0ULL) {
+            viewState_.activeTrack.durationSec =
+                static_cast<uint32_t>(snap.duration_ms / 1000ULL);
+        }
         const auto it = idToIndex_.find(snap.current_track.id);
         if (it != idToIndex_.end()) {
-            viewState_.tracks[it->second].rating = library_.GetRating(snap.current_track.id);
+            viewState_.tracks[it->second].rating = viewState_.activeTrack.rating;
             if (snap.duration_ms > 0ULL) {
-                viewState_.tracks[it->second].durationSec =
-                    static_cast<uint32_t>(snap.duration_ms / 1000ULL);
+                viewState_.tracks[it->second].durationSec = viewState_.activeTrack.durationSec;
             }
         }
     }
@@ -169,6 +188,24 @@ void MusicPresenter::PlaySubset(const std::vector<std::size_t>& trackIndices, st
             viewState_.recentlyPlayed.push_back(it->second);
         }
     }
+}
+
+bool MusicPresenter::FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out) {
+    core::Track t{};
+    if (!library_.ReadSortedTrackAt(core::SortOrder::Title, sortedIndex, t)) {
+        return false;
+    }
+    out = MapTrack(t);
+    return true;
+}
+
+void MusicPresenter::PlayPagedTrackAt(uint32_t sortedIndex) {
+    core::Track t{};
+    if (!library_.ReadSortedTrackAt(core::SortOrder::Title, sortedIndex, t)) {
+        return;
+    }
+    playback_.PlayQueue({t.id}, 0U, /*shuffle=*/false);
+    SyncFromPlayback();
 }
 
 void MusicPresenter::ShuffleAll() {
@@ -353,14 +390,14 @@ bool MusicPresenter::LoadTrackCover(const TrackInfo& track, std::vector<uint8_t>
     if (!track.hasEmbeddedArt || track.id == 0U) {
         return false;
     }
-    const core::Track* full = library_.FindTrack(track.id);
-    if (full == nullptr) {
+    core::Track full{};
+    if (!library_.FindTrackCopy(track.id, full)) {
         return false;
     }
     std::string mime;
     std::vector<uint8_t> raw;
-    if (!core::Id3Parser::ReadEmbeddedArtwork(sdStorage_, full->relative_path,
-                                              full->file_size_bytes,
+    if (!core::Id3Parser::ReadEmbeddedArtwork(sdStorage_, full.relative_path,
+                                              full.file_size_bytes,
                                               core::ArtworkPolicy::kMaxCoverBytes, raw, mime)) {
         return false;
     }
@@ -393,10 +430,24 @@ void MusicPresenter::RefreshStatusMessage(const std::string& playbackError) {
     }
     if (!viewState_.sdAvailable) {
         viewState_.statusMessage =
-            viewState_.tracks.empty() ? "SD card removed" : "SD removed (cached library)";
+            viewState_.totalTrackCount == 0U ? "SD card removed" : "SD removed (cached library)";
         return;
     }
-    if (viewState_.tracks.empty()) {
+    const platform::StorageError persistErr = library_.IndexPersistError();
+    if (persistErr == platform::StorageError::ReadOnly) {
+        viewState_.statusMessage = "SD read-only (index not saved)";
+        return;
+    }
+    if (persistErr == platform::StorageError::StorageFull) {
+        viewState_.statusMessage = "SD full (index not saved)";
+        return;
+    }
+    if (library_.IsScanCapped()) {
+        viewState_.statusMessage =
+            "Capped at " + std::to_string(core::MusicLibraryService::kMaxTracks) + " songs";
+        return;
+    }
+    if (viewState_.totalTrackCount == 0U && viewState_.tracks.empty()) {
         viewState_.statusMessage = "No MP3 files in sdcard/Music/";
         return;
     }

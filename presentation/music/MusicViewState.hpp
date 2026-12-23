@@ -70,6 +70,10 @@ struct MusicViewState {
     bool liveMode = false;
     bool sdAvailable = true;
     bool displayAwake = true;
+    bool isPagedLibrary = false;
+    uint32_t totalTrackCount = 0;
+    bool hasActiveTrack = false;
+    TrackInfo activeTrack{};
     std::string statusMessage;
 
     static MusicViewState CreateSeeded();
