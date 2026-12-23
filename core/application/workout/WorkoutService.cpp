@@ -241,7 +241,8 @@ void WorkoutService::SaveCheckpointNow() {
     debounceDirty_ = false;
     debounceLeftMs_ = 0U;
     const auto err = store_.SaveCheckpoint(checkpoint_);
-    hasUnsaved_ = (err != platform::StorageError::Ok);
+    saveFailed_ = (err != platform::StorageError::Ok);
+    hasUnsaved_ = saveFailed_;
 }
 
 void WorkoutService::MarkCheckpointDebounced() {
@@ -584,6 +585,7 @@ bool WorkoutService::FinishSession(WorkoutSession& outSaved,
     std::string fileName;
     const auto err = store_.SaveSessionFile(done, fileName);
     if (err != platform::StorageError::Ok) {
+        saveFailed_ = true;
         hasUnsaved_ = true;
         return false;
     }
@@ -603,6 +605,7 @@ bool WorkoutService::FinishSession(WorkoutSession& outSaved,
     hasActive_ = false;
     isRecovered_ = false;
     hasUnsaved_ = false;
+    saveFailed_ = false;
     debounceDirty_ = false;
     debounceLeftMs_ = 0U;
     lastWholeSecFired_ = -1;
@@ -618,6 +621,7 @@ bool WorkoutService::DiscardSession() {
     hasActive_ = false;
     isRecovered_ = false;
     hasUnsaved_ = false;
+    saveFailed_ = false;
     debounceDirty_ = false;
     debounceLeftMs_ = 0U;
     lastWholeSecFired_ = -1;

@@ -94,7 +94,7 @@ public:
             return;
         }
         if (pendingRebuild_ || lastActive_ != service_.HasActiveSession() ||
-            lastUnsaved_ != service_.HasUnsavedChanges() ||
+            lastUnsaved_ != service_.SaveFailed() ||
             lastHistoryCount_ != service_.History().size()) {
             pendingRebuild_ = false;
             const std::size_t f = FocusIndex();
@@ -126,7 +126,7 @@ private:
         lv_obj_clean(root_);
 
         lastActive_ = service_.HasActiveSession();
-        lastUnsaved_ = service_.HasUnsavedChanges();
+        lastUnsaved_ = service_.SaveFailed();
         lastHistoryCount_ = service_.History().size();
 
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
@@ -141,7 +141,7 @@ private:
                 pendingRebuild_ = true;
             }, focusables_, true);
         }
-        if (service_.HasUnsavedChanges()) {
+        if (service_.SaveFailed()) {
             MakeBannerCard(root_, theme_, "UNSAVED: Internal flash write failed. Live workout kept in RAM.",
                            WorkbenchColors::kDanger);
         }

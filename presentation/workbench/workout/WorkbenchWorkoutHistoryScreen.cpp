@@ -125,7 +125,7 @@ private:
             lv_label_set_text(rows_[i].titleLbl, e.title);
             const std::string meta =
                 core::WorkoutService::FormatClockMmSs(e.durationSec) + "  |  " +
-                std::to_string(e.workingSets) + " sets  |  " +
+                std::to_string(e.workingSets) + (e.workingSets == 1U ? " set  |  " : " sets  |  ") +
                 core::FormatWeight(
                     static_cast<int32_t>(std::min<uint64_t>(e.workingVolumeG, 2000000000ULL)),
                     metric, core::ExerciseType::WeightReps) +

@@ -128,6 +128,7 @@ if(PLAYER_BUILD_SIMULATOR)
 
     add_executable(player_integration_tests
         integration/WorkbenchFlowTest.cpp
+        integration/WorkoutFlowTest.cpp
         integration/WorkoutServiceTest.cpp
     )
 
@@ -144,6 +145,7 @@ if(PLAYER_BUILD_SIMULATOR)
     target_compile_definitions(player_integration_tests
         PRIVATE
             PLAYER_ENABLE_DEV_SETTINGS=1
+            PLAYER_SCREENSHOT_DIR="${CMAKE_SOURCE_DIR}/build/screenshots"
     )
 
     if(MSVC)

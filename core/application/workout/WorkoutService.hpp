@@ -55,6 +55,7 @@ public:
     bool IsRecoveredSession() const { return isRecovered_; }
     const ActiveSessionCheckpoint& Active() const { return checkpoint_; }
     bool HasUnsavedChanges() const { return hasUnsaved_; }
+    bool SaveFailed() const { return saveFailed_; }
     bool IsFlashWarning() const { return flashWarning_; }
     bool IsSessionCountWarning() const {
         return history_.size() >= WorkoutLimits::kWarnStoredSessions;
@@ -126,6 +127,7 @@ private:
     bool corruptCheckpointQuarantined_ = false;
     ActiveSessionCheckpoint checkpoint_{};
     bool hasUnsaved_ = false;
+    bool saveFailed_ = false;
     bool debounceDirty_ = false;
     uint32_t debounceLeftMs_ = 0U;
     bool flashWarning_ = false;

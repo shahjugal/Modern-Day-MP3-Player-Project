@@ -346,7 +346,7 @@ private:
                              LV_ANIM_OFF);
         }
         if (unsavedLbl_ != nullptr) {
-            lv_obj_set_hidden(unsavedLbl_, !service_.HasUnsavedChanges());
+            lv_obj_set_hidden(unsavedLbl_, !service_.SaveFailed());
         }
         if (stepModeLbl_ != nullptr) {
             lv_label_set_text(stepModeLbl_, fineStep_ ? "Step: Fine" : "Step: Std");
@@ -639,8 +639,8 @@ private:
                 }, focusables_, true);
             }
 
-            // Previous-session inline hint
-            const std::string lastHint = "Last: " + service_.LastSessionHint(ex.exerciseId);
+            // Previous-session inline hint (already prefixed with "Last: " by WorkoutService)
+            const std::string lastHint = service_.LastSessionHint(ex.exerciseId);
             MakeLabel(leftHost, lastHint.c_str(), theme_.LabelMuted(),
                       theme_.ScaleFont(&lv_font_montserrat_10));
 
@@ -672,7 +672,7 @@ private:
                     const auto& s = ex.sets[si];
                     std::string t = std::to_string(si + 1U) + SetTypeShort(s.type);
                     if (s.completed) {
-                        t += "✓";
+                        t += " " LV_SYMBOL_OK;
                     }
                     if (s.isPrWeight || s.isPr1Rm || s.isPrVolume || s.isPrReps) {
                         t += "*";
@@ -704,7 +704,7 @@ private:
 
         // Right / bottom pane: UNSAVED badge, Rest Timer, summary, Finish, More
         unsavedLbl_ = MakeBannerCard(rightHost, theme_, "UNSAVED", WorkbenchColors::kDanger);
-        lv_obj_set_hidden(unsavedLbl_, !service_.HasUnsavedChanges());
+        lv_obj_set_hidden(unsavedLbl_, !service_.SaveFailed());
 
         BuildRestCard(rightHost, isQvga);
 
