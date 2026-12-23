@@ -1,0 +1,64 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+#include "platform/IAudioOutput.hpp"
+#include "platform/SpscRingBuffer.hpp"
+
+namespace player::platform {
+
+// SDL2 PCM audio output backed by a fixed-capacity lock-free SPSC ring buffer.
+// Zero mutex locks and zero heap allocations occur inside the SDL audio callback.
+class WindowsAudio final : public IAudioOutput {
+public:
+    static constexpr std::size_t kDefaultRingSamples = 96000U;  // ~1s stereo @ 48 kHz
+    static constexpr uint16_t kDefaultCallbackFrames = 1024U;
+
+    explicit WindowsAudio(std::size_t ring_capacity_samples = kDefaultRingSamples);
+    ~WindowsAudio() override;
+
+    WindowsAudio(const WindowsAudio&) = delete;
+    WindowsAudio& operator=(const WindowsAudio&) = delete;
+
+    bool Configure(uint32_t sample_rate_hz, uint8_t channels) override;
+    void Start() override;
+    void Pause() override;
+    void Resume() override;
+    void Stop() override;
+    void ClearBuffer() override;
+    void Close() override;
+
+    std::size_t WriteSamples(const int16_t* samples, std::size_t sample_count) override;
+    std::size_t GetWritableSamples() const override;
+
+    void SetVolume(uint8_t volume_percent) override;
+    uint8_t Volume() const override;
+
+    void SetMuted(bool muted) override;
+    bool IsMuted() const override;
+    void PlayKeyClick(uint8_t intensity) override;
+
+    bool IsOpen() const { return device_id_ != 0U; }
+    uint32_t SampleRateHz() const { return sample_rate_hz_; }
+    uint8_t Channels() const { return channels_; }
+
+private:
+    static void AudioCallback(void* userdata, uint8_t* stream, int len);
+    void FillCallbackBuffer(int16_t* out, std::size_t sample_count);
+    void ApplyGainInPlace(int16_t* out, std::size_t sample_count);
+
+    SpscRingBuffer<int16_t> ring_;
+    uint32_t device_id_ = 0U;
+    uint32_t sample_rate_hz_ = 0U;
+    uint8_t channels_ = 0U;
+    bool owns_audio_subsystem_ = false;
+    std::atomic<uint8_t> volume_percent_{65U};
+    std::atomic<bool> muted_{false};
+    std::atomic<uint32_t> click_samples_left_{0U};
+    std::atomic<uint8_t> click_intensity_{0U};
+    int32_t current_gain_q15_ = 0;  // Accessed exclusively inside audio callback / closed state.
+};
+
+}  // namespace player::platform

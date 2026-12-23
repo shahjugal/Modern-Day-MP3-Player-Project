@@ -1,0 +1,1226 @@
+#include <lvgl.h>
+
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <memory>
+#include <string>
+
+#include "WindowsAudio.hpp"
+#include "WindowsClock.hpp"
+#include "WindowsDisplay.hpp"
+#include "WindowsInput.hpp"
+#include "WindowsInternalStorage.hpp"
+#include "WindowsPowerManager.hpp"
+#include "WindowsRemovableStorage.hpp"
+#include "WindowsSystemStats.hpp"
+#include "application/logging/ConsoleLogSink.hpp"
+#include "application/logging/LogCapture.hpp"
+#include "application/logging/RotatingFileLogSink.hpp"
+#include "application/music/Mp3Decoder.hpp"
+#include "application/music/MusicLibraryService.hpp"
+#include "application/music/PlaybackService.hpp"
+#include "application/settings/SettingsManager.hpp"
+#include "common/components/BootScreen.hpp"
+#include "common/components/StatusBar.hpp"
+#include "common/fs/LvglStorageBridge.hpp"
+#include "common/navigation/Navigator.hpp"
+#include "common/theme/Theme.hpp"
+#include "core/App.hpp"
+#include "music/MusicLibraryScreen.hpp"
+#include "music/MusicMenuScreen.hpp"
+#include "music/MusicPresenter.hpp"
+#include "music/MusicViewState.hpp"
+#include "settings/SettingsPresenter.hpp"
+#include "settings/SettingsViewState.hpp"
+#include "workbench/UiScreenFactory.hpp"
+#include "workbench/WorkbenchLoadingOverlay.hpp"
+#include "workbench/WorkbenchStatusBar.hpp"
+#include "workbench/WorkbenchTheme.hpp"
+#include "workbench/WorkbenchToast.hpp"
+#include "workbench/WorkbenchVolumeHud.hpp"
+#include "workout/WorkoutExportScreen.hpp"
+#include "workout/WorkoutHistoryScreen.hpp"
+#include "workout/WorkoutHomeScreen.hpp"
+#include "workout/WorkoutSessionScreen.hpp"
+#include "workout/WorkoutViewState.hpp"
+
+namespace {
+
+using namespace player::presentation;
+
+struct LiveStates {
+    MusicViewState music{};
+    WorkoutViewState workout = WorkoutViewState::CreateSeeded();
+    SettingsViewState settings{};
+};
+
+struct PendingUiTasks {
+    bool styleSwitch = false;
+    player::core::UiStyle requestedStyle = player::core::UiStyle::Classic;
+    bool rebuildCache = false;
+    bool clearCache = false;
+    bool exportLogs = false;
+    bool clearLogs = false;
+    bool powerOff = false;
+    bool powerOn = false;
+    std::string wakeToast;
+};
+
+constexpr const char* kUiStatePath = "app_data/ui_state.cfg";
+
+void SaveLastTopScreen(player::platform::IInternalStorage& storage, const std::string& screenName) {
+    if (screenName.empty()) {
+        return;
+    }
+    std::vector<uint8_t> bytes(screenName.begin(), screenName.end());
+    storage.WriteFileAtomic(kUiStatePath, bytes);
+}
+
+std::string LoadLastTopScreen(player::platform::IInternalStorage& storage) {
+    std::vector<uint8_t> bytes;
+    if (storage.ReadFile(kUiStatePath, bytes, 64U) != player::platform::StorageError::Ok) {
+        return {};
+    }
+    return std::string(bytes.begin(), bytes.end());
+}
+
+struct SimDeviceState {
+    bool headphonesConnected = false;
+    bool batteryCharging = false;
+    uint8_t batteryPercent = 100;
+    bool batteryOverride = false;
+};
+
+uint8_t NextBatteryLevel(uint8_t current) {
+    static constexpr uint8_t kLevels[] = {100, 75, 50, 25, 15, 5};
+    for (std::size_t i = 0; i < 6; ++i) {
+        if (current >= kLevels[i]) {
+            return kLevels[(i + 1U) % 6U];
+        }
+    }
+    return 100;
+}
+
+player::core::LogCapture* s_logCapture = nullptr;
+
+player::core::LogTimestamp MakeWallClockTimestamp() {
+    player::core::LogTimestamp ts{};
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    if (localtime_s(&local, &now) == 0) {
+        ts.hasWallClock = true;
+        ts.year = static_cast<uint16_t>(local.tm_year + 1900);
+        ts.month = static_cast<uint8_t>(local.tm_mon + 1);
+        ts.day = static_cast<uint8_t>(local.tm_mday);
+        ts.hour = static_cast<uint8_t>(local.tm_hour);
+        ts.minute = static_cast<uint8_t>(local.tm_min);
+        ts.second = static_cast<uint8_t>(local.tm_sec);
+    }
+    return ts;
+}
+
+std::string FormatWallClockText(bool use24h, player::core::ClockTimezone tz,
+                                int16_t manualOffsetMin) {
+    const std::time_t now =
+        std::time(nullptr) + static_cast<std::time_t>(manualOffsetMin) * 60;
+    std::tm tmVal{};
+    bool ok = false;
+    if (tz == player::core::ClockTimezone::Local) {
+        ok = (localtime_s(&tmVal, &now) == 0);
+    } else {
+        const std::time_t shifted =
+            now + static_cast<std::time_t>(player::core::ClockTimezoneOffsetMinutes(tz)) * 60;
+        ok = (gmtime_s(&tmVal, &shifted) == 0);
+    }
+    if (!ok) {
+        return "--:--";
+    }
+    return player::core::FormatClockFromHm(static_cast<uint8_t>(tmVal.tm_hour),
+                                           static_cast<uint8_t>(tmVal.tm_min), use24h);
+}
+
+void LvglLogPrintCb(lv_log_level_t level, const char* buf) {
+    if (s_logCapture == nullptr || buf == nullptr) {
+        return;
+    }
+    player::core::LogLevel mapped = player::core::LogLevel::Info;
+    if (level == LV_LOG_LEVEL_ERROR) {
+        mapped = player::core::LogLevel::Error;
+    } else if (level == LV_LOG_LEVEL_WARN) {
+        mapped = player::core::LogLevel::Warn;
+    }
+    std::string msg(buf);
+    while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) {
+        msg.pop_back();
+    }
+    s_logCapture->Log(mapped, "LVGL", msg);
+}
+
+void LogInfo(const char* tag, const std::string& msg) {
+    if (s_logCapture != nullptr) {
+        s_logCapture->Info(tag, msg);
+    } else {
+        std::printf("[%s] %s\n", tag, msg.c_str());
+        std::fflush(stdout);
+    }
+}
+
+void ExecuteCacheRebuild(player::platform::WindowsDisplay& display, player::core::App& app,
+                         UiFactoryContext& uiCtx, WorkbenchLoadingOverlay& loading) {
+    loading.ShowIndeterminate("Scanning Library", "Reading MP3 metadata...",
+                              app.State().displayProfile);
+    display.ForceRefresh();
+    const auto status = uiCtx.musicPresenter.RescanLibrary();
+    loading.Hide();
+    uiCtx.toast.Show(
+        std::string("Scanned ") + std::to_string(uiCtx.musicState.tracks.size()) + " tracks",
+        status == player::core::LibraryStatus::Ok ? ToastKind::Success : ToastKind::Error);
+    LogInfo("Music.Rescan", std::string("Rescan: ") + player::core::ToString(status) +
+                                " | Tracks: " + std::to_string(uiCtx.musicState.tracks.size()) +
+                                " | Playlists: " +
+                                std::to_string(uiCtx.musicState.playlists.size()));
+}
+
+void ExecuteLogExport(player::platform::WindowsDisplay& display, player::core::App& app,
+                      player::platform::WindowsRemovableStorage& sdStorage,
+                      player::core::LogCapture& logs, player::core::RotatingFileLogSink& fileSink,
+                      WorkbenchToast& toast, WorkbenchLoadingOverlay& loading) {
+    loading.ShowProgress("Exporting Logs", "Checking previous hours...", 0,
+                         app.State().displayProfile);
+    display.ForceRefresh();
+    const auto res = fileSink.ExportClosedHours(
+        sdStorage,
+        [&loading, &display](const player::core::LogExportProgress& p) {
+            const uint8_t pct = p.totalBytes > 0U
+                                    ? static_cast<uint8_t>((p.doneBytes * 100U) / p.totalBytes)
+                                    : uint8_t{100U};
+            loading.UpdateProgress(pct, std::to_string(p.doneBytes / 1024U) + " / " +
+                                            std::to_string((p.totalBytes + 1023U) / 1024U) +
+                                            " KB (4 KB chunks)");
+            display.ForceRefresh();
+        },
+        player::core::RotatingFileLogSink::kCopyChunkBytes);
+    loading.Hide();
+
+    if (res.error != player::platform::StorageError::Ok) {
+        const std::string msg =
+            std::string("Log export failed: ") + player::platform::ToString(res.error);
+        toast.Show(msg, ToastKind::Error);
+        logs.Error("Logs.Export", msg);
+        return;
+    }
+    if (res.exportedFiles == 0U) {
+        toast.Show("No closed-hour logs yet", ToastKind::Info);
+        logs.Info("Logs.Export", "Export skipped: 0 closed previous-hour files");
+        return;
+    }
+    const std::string msg = "Exported " + std::to_string(res.exportedFiles) + " hour log(s) (" +
+                            std::to_string(res.chunksCopied) + " chunks) to SD";
+    toast.Show(msg, ToastKind::Success);
+    logs.Info("Logs.Export", msg);
+}
+
+void ExecuteClearCache(player::core::MusicLibraryService& musicLibrary,
+                       player::core::LogCapture& logs, WorkbenchToast& toast) {
+    const auto err = musicLibrary.ClearCache();
+    if (err != player::platform::StorageError::Ok) {
+        const std::string msg =
+            std::string("Clear cache failed: ") + player::platform::ToString(err);
+        toast.Show(msg, ToastKind::Error);
+        logs.Error("Cache.Clear", msg);
+        return;
+    }
+    toast.Show("Music cache cleared", ToastKind::Success);
+    logs.Info("Cache.Clear", "Removed cache/music_library.idx (playlists/settings kept)");
+}
+
+void ExecuteClearLogs(player::core::RotatingFileLogSink& fileSink, WorkbenchToast& toast) {
+    const std::size_t removed = fileSink.ClearLogs();
+    if (removed == 0U) {
+        toast.Show("Logs already empty", ToastKind::Info);
+        return;
+    }
+    toast.Show("Cleared " + std::to_string(removed) + " log file(s)", ToastKind::Success);
+}
+
+void BuildRootShell(Theme& theme, lv_obj_t*& outRoot, lv_obj_t*& outContentHost) {
+    lv_obj_t* screen = lv_screen_active();
+    lv_obj_add_style(screen, theme.ScreenRoot(), LV_PART_MAIN);
+    lv_obj_set_scrollable(screen, false);
+
+    outRoot = lv_obj_create(screen);
+    lv_obj_set_size(outRoot, LV_PCT(100), LV_PCT(100));
+    lv_obj_add_style(outRoot, theme.ScreenRoot(), LV_PART_MAIN);
+    lv_obj_set_style_pad_row(outRoot, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(outRoot, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(outRoot, false);
+
+    outContentHost = lv_obj_create(outRoot);
+    lv_obj_set_width(outContentHost, LV_PCT(100));
+    lv_obj_set_flex_grow(outContentHost, 1);
+    lv_obj_add_style(outContentHost, theme.ScreenRoot(), LV_PART_MAIN);
+    lv_obj_set_scrollable(outContentHost, false);
+}
+
+void QueueNowPlaying(Navigator& navigator, UiFactoryContext& uiCtx) {
+    auto openQueue = [&navigator, &uiCtx]() {
+        navigator.QueuePush(UiScreenFactory::MakeQueueAndRate(uiCtx));
+    };
+    auto onBack = [&navigator]() { navigator.QueuePop(); };
+    navigator.QueuePush(UiScreenFactory::MakeNowPlaying(uiCtx, openQueue, onBack));
+}
+
+void QueuePlaylistPicker(Navigator& navigator, UiFactoryContext& uiCtx) {
+    auto onSaved = [&navigator]() { navigator.QueuePop(); };
+    navigator.QueuePush(UiScreenFactory::MakePlaylistPicker(uiCtx, onSaved));
+}
+
+void QueueLibraryScreen(Navigator& navigator, UiFactoryContext& uiCtx, MusicCategory category,
+                        const std::string& filter = {}) {
+    auto openNowPlaying = [&navigator, &uiCtx]() { QueueNowPlaying(navigator, uiCtx); };
+    auto openSubList = [&navigator, &uiCtx, category](const std::string& subFilter) {
+        QueueLibraryScreen(navigator, uiCtx, category, subFilter);
+    };
+    auto openNewPlaylist = [&navigator, &uiCtx]() { QueuePlaylistPicker(navigator, uiCtx); };
+    auto onBack = [&navigator]() { navigator.QueuePop(); };
+    navigator.QueuePush(UiScreenFactory::MakeMusicLibrary(uiCtx, category, filter, openNowPlaying,
+                                                          openSubList, openNewPlaylist, onBack));
+}
+
+void HandleMusicMenuAction(MusicMenuAction action, Navigator& navigator, UiFactoryContext& uiCtx) {
+    switch (action) {
+        case MusicMenuAction::NowPlaying:
+            QueueNowPlaying(navigator, uiCtx);
+            return;
+        case MusicMenuAction::Albums:
+            QueueLibraryScreen(navigator, uiCtx, MusicCategory::Albums);
+            return;
+        case MusicMenuAction::Artists:
+            QueueLibraryScreen(navigator, uiCtx, MusicCategory::Artists);
+            return;
+        case MusicMenuAction::Genres:
+            QueueLibraryScreen(navigator, uiCtx, MusicCategory::Genres);
+            return;
+        case MusicMenuAction::AllSongs:
+            QueueLibraryScreen(navigator, uiCtx, MusicCategory::AllSongs);
+            return;
+        case MusicMenuAction::RecentlyPlayed:
+            QueueLibraryScreen(navigator, uiCtx, MusicCategory::RecentlyPlayed);
+            return;
+        case MusicMenuAction::Playlists:
+            QueueLibraryScreen(navigator, uiCtx, MusicCategory::Playlists);
+            return;
+        case MusicMenuAction::ShuffleAll:
+            uiCtx.musicPresenter.ShuffleAll();
+            QueueNowPlaying(navigator, uiCtx);
+            return;
+        case MusicMenuAction::RescanLibrary:
+            if (uiCtx.onRebuildCache) {
+                uiCtx.onRebuildCache();
+            }
+            return;
+    }
+}
+
+void HandleWorkoutMenuAction(WorkoutMenuAction action, Navigator& navigator, Theme& theme,
+                             WorkoutViewState& workoutState) {
+    if (action == WorkoutMenuAction::StartOrResume) {
+        auto onFinished = [&navigator]() { navigator.QueuePop(); };
+        navigator.QueuePush(
+            std::make_unique<WorkoutSessionScreen>(theme, workoutState, onFinished));
+        return;
+    }
+    if (action == WorkoutMenuAction::History) {
+        navigator.QueuePush(std::make_unique<WorkoutHistoryScreen>(theme, workoutState));
+        return;
+    }
+    navigator.QueuePush(std::make_unique<WorkoutExportScreen>(theme, workoutState));
+}
+
+void QueueHomeEntry(player::core::ShellEntry entry, Navigator& navigator, UiFactoryContext& uiCtx) {
+    if (entry == player::core::ShellEntry::Music) {
+        auto onAction = [&navigator, &uiCtx](MusicMenuAction action) {
+            HandleMusicMenuAction(action, navigator, uiCtx);
+        };
+        auto onBack = [&navigator]() { navigator.QueuePop(); };
+        navigator.QueuePush(UiScreenFactory::MakeMusicMenu(uiCtx, onAction, onBack));
+        return;
+    }
+    if (entry == player::core::ShellEntry::Workout) {
+        auto onAction = [&navigator, &uiCtx](WorkoutMenuAction action) {
+            HandleWorkoutMenuAction(action, navigator, uiCtx.classicTheme, uiCtx.workoutState);
+        };
+        navigator.QueuePush(
+            std::make_unique<WorkoutHomeScreen>(uiCtx.classicTheme, uiCtx.workoutState, onAction));
+        return;
+    }
+    navigator.QueuePush(UiScreenFactory::MakeSettings(uiCtx));
+}
+
+std::unique_ptr<IScreen> MakeHomeRootScreen(Navigator& navigator, UiFactoryContext& uiCtx) {
+    auto onSelect = [&navigator, &uiCtx](player::core::ShellEntry e) {
+        LogInfo("Shell.Select", std::string("Selected: ") + player::core::App::ShellEntryName(e));
+        QueueHomeEntry(e, navigator, uiCtx);
+    };
+    auto onOpenNowPlaying = [&navigator, &uiCtx]() { QueueNowPlaying(navigator, uiCtx); };
+    auto onShuffleSongs = [&navigator, &uiCtx]() {
+        uiCtx.musicPresenter.ShuffleAll();
+        QueueNowPlaying(navigator, uiCtx);
+    };
+    return UiScreenFactory::MakeHome(uiCtx, onSelect, onOpenNowPlaying, onShuffleSongs);
+}
+
+IStatusBar& ActivateUiChrome(player::core::UiStyle style, StatusBar& classicBar,
+                             WorkbenchStatusBar& wbBar, Navigator& navigator) {
+    const bool modern = (style == player::core::UiStyle::Modern);
+    classicBar.SetVisible(!modern);
+    wbBar.SetVisible(modern);
+    IStatusBar& active = modern ? static_cast<IStatusBar&>(wbBar)
+                                : static_cast<IStatusBar&>(classicBar);
+    navigator.SetStatusBar(active);
+    return active;
+}
+
+bool IsWakeNavigationKey(player::platform::InputEvent event) {
+    using player::platform::InputEvent;
+    return event == InputEvent::RotateCW || event == InputEvent::RotateCCW ||
+           event == InputEvent::Select || event == InputEvent::SelectLong ||
+           event == InputEvent::Back || event == InputEvent::BackLong;
+}
+
+bool IsTransportOrVolumeEvent(player::platform::InputEvent event) {
+    using player::platform::InputEvent;
+    return event == InputEvent::PlayPause || event == InputEvent::Next ||
+           event == InputEvent::Prev || event == InputEvent::NextLong ||
+           event == InputEvent::PrevLong || event == InputEvent::VolUp ||
+           event == InputEvent::VolUpLong || event == InputEvent::VolDown ||
+           event == InputEvent::VolDownLong;
+}
+
+bool IsVolumeEvent(player::platform::InputEvent event) {
+    using player::platform::InputEvent;
+    return event == InputEvent::VolUp || event == InputEvent::VolUpLong ||
+           event == InputEvent::VolDown || event == InputEvent::VolDownLong;
+}
+
+bool InterceptPowerAndWake(player::platform::InputEvent event,
+                           player::platform::WindowsPowerManager& power, player::core::App& app,
+                           bool pocketKeyLock, PendingUiTasks& pending) {
+    using player::platform::InputEvent;
+    using player::platform::PowerState;
+    if (power.State() == PowerState::Off) {
+        if (event == InputEvent::PowerLong) {
+            pending.powerOn = true;
+        }
+        // Ignore PowerShort and every other key while powered off.
+        return true;
+    }
+    if (event == InputEvent::PowerShort) {
+        power.ToggleDisplay();
+        app.SetDisplayOn(power.IsDisplayOn());
+        return true;
+    }
+    if (event == InputEvent::PowerLong) {
+        power.RequestShutdown();
+        app.SetDisplayOn(false);
+        pending.powerOff = true;
+        return true;
+    }
+    if (!IsWakeNavigationKey(event)) {
+        return false;
+    }
+    const bool wasAsleep = !power.IsDisplayOn();
+    if (wasAsleep && pocketKeyLock) {
+        return true;
+    }
+    power.NotifyUserActivity();
+    app.SetDisplayOn(power.IsDisplayOn());
+    return wasAsleep;
+}
+
+void HandleGlobalTransport(player::platform::InputEvent event, MusicPresenter& musicPresenter,
+                           const player::core::SettingsManager& settingsManager,
+                           IStatusBar& activeBar) {
+    using player::platform::InputEvent;
+    const int64_t seekMs =
+        static_cast<int64_t>(settingsManager.Get().music_seek_step_seconds) * 1000;
+    if (event == InputEvent::PlayPause) {
+        musicPresenter.TogglePlayPause();
+    } else if (event == InputEvent::Next) {
+        musicPresenter.Next();
+    } else if (event == InputEvent::Prev) {
+        musicPresenter.Previous();
+    } else if (event == InputEvent::NextLong) {
+        musicPresenter.SeekRelativeMs(seekMs);
+    } else if (event == InputEvent::PrevLong) {
+        musicPresenter.SeekRelativeMs(-seekMs);
+    }
+    activeBar.SetPlaying(musicPresenter.PlaybackState() == player::core::PlaybackState::Playing);
+}
+
+std::string FormatHudTitle(const player::core::App& app,
+                           const player::platform::WindowsPowerManager& power,
+                           const player::platform::WindowsRemovableStorage& sdStorage,
+                           const SimDeviceState& simDevice,
+                           const MusicPresenter& musicPresenter, player::core::UiStyle style) {
+    const auto& s = app.State();
+    const char* sdState =
+        player::platform::WindowsRemovableStorage::FormatHudStatus(sdStorage.GetInfo());
+    const char* displayText = "ON";
+    if (power.State() == player::platform::PowerState::Off) {
+        displayText = "OFF";
+    } else if (power.State() == player::platform::PowerState::Sleep) {
+        displayText = "SLEEP";
+    }
+    std::string title = "Modern Player [" + std::to_string(s.displayProfile.width) + "x" +
+                        std::to_string(s.displayProfile.height) + " " +
+                        player::core::DisplayProfile::LayoutClassName(s.displayProfile.layoutClass) +
+                        " " + player::core::ToString(style) +
+                        "] | Display: " + displayText +
+                        " | SD: " + sdState +
+                        " | HP: " + (simDevice.headphonesConnected ? "IN" : "OUT") +
+                        " | BAT: " + std::to_string(simDevice.batteryPercent) + "%" +
+                        (simDevice.batteryCharging ? " CHG" : "") +
+                        " | Vol: " + std::to_string(s.volumePercent) + "%";
+    const auto playState = musicPresenter.PlaybackState();
+    if (playState == player::core::PlaybackState::Playing) {
+        title += " | PLAY";
+    } else if (playState == player::core::PlaybackState::Paused) {
+        title += " | PAUSE";
+    }
+    return title;
+}
+
+void ApplyDeviceStateToggle(player::platform::DeviceStateToggle toggle, SimDeviceState& simDevice,
+                            const player::core::App& app,
+                            const player::platform::WindowsPowerManager& power,
+                            const player::core::SettingsManager& settingsManager,
+                            MusicPresenter& musicPresenter,
+                            const MusicViewState& musicState,
+                            IStatusBar& activeBar, WorkbenchVolumeHud& volHud,
+                            WorkbenchToast& toast, player::core::UiStyle style) {
+    using player::platform::DeviceStateToggle;
+    if (toggle == DeviceStateToggle::ToggleHeadphones) {
+        simDevice.headphonesConnected = !simDevice.headphonesConnected;
+        activeBar.SetHeadphonesConnected(simDevice.headphonesConnected);
+        if (simDevice.headphonesConnected &&
+            settingsManager.Get().music_autoplay_on_headphones) {
+            const auto st = musicPresenter.PlaybackState();
+            if (st == player::core::PlaybackState::Paused) {
+                musicPresenter.TogglePlayPause();
+            } else if (st == player::core::PlaybackState::Stopped &&
+                       !musicState.tracks.empty()) {
+                musicPresenter.PlaySubset({0}, 0, /*shuffleNow=*/false);
+            }
+        } else if (!simDevice.headphonesConnected &&
+                   settingsManager.Get().music_pause_on_unplug &&
+                   musicPresenter.PlaybackState() == player::core::PlaybackState::Playing) {
+            musicPresenter.TogglePlayPause();
+        }
+        if (style == player::core::UiStyle::Modern) {
+            toast.Show(simDevice.headphonesConnected ? "Headphones connected" : "Headphones removed",
+                       ToastKind::Info);
+        }
+        LogInfo("Device.Headphones", simDevice.headphonesConnected ? "Inserted" : "Removed");
+        return;
+    }
+    if (toggle == DeviceStateToggle::ToggleCharging) {
+        simDevice.batteryOverride = true;
+        const bool wasCharging = simDevice.batteryCharging;
+        simDevice.batteryCharging = !simDevice.batteryCharging;
+        activeBar.SetBatteryCharging(simDevice.batteryCharging);
+        if (!wasCharging && simDevice.batteryCharging && style == player::core::UiStyle::Modern &&
+            power.IsDisplayOn()) {
+            volHud.ShowCharging(simDevice.batteryPercent, app.State().displayProfile);
+        }
+        LogInfo("Device.Charging", simDevice.batteryCharging ? "Charging started"
+                                                             : "Charging stopped");
+        return;
+    }
+    simDevice.batteryOverride = true;
+    simDevice.batteryPercent = NextBatteryLevel(simDevice.batteryPercent);
+    activeBar.SetBatteryPercent(simDevice.batteryPercent);
+    LogInfo("Device.Battery", std::to_string(simDevice.batteryPercent) + "%");
+}
+
+void ApplyStorageFaultToggle(player::platform::StorageFaultToggle toggle,
+                             player::platform::WindowsRemovableStorage& sdStorage,
+                             MusicPresenter& musicPresenter, IStatusBar& activeBar,
+                             WorkbenchToast& toast) {
+    using player::platform::StorageFaultToggle;
+    const player::platform::StorageInfo info = sdStorage.GetInfo();
+    if (toggle == StorageFaultToggle::ToggleMounted) {
+        sdStorage.SetMounted(!info.available);
+    } else if (toggle == StorageFaultToggle::ToggleReadOnly) {
+        sdStorage.SetReadOnly(!info.read_only);
+    } else if (toggle == StorageFaultToggle::ToggleFull) {
+        sdStorage.SetSimulatedFull(!info.simulated_full);
+    }
+    const player::platform::StorageInfo updated = sdStorage.GetInfo();
+    musicPresenter.HandleStorageChanged();
+    activeBar.SetSdMounted(updated.available);
+    if (toggle == StorageFaultToggle::ToggleMounted) {
+        toast.Show(updated.available ? "microSD mounted" : "microSD removed",
+                   updated.available ? ToastKind::Success : ToastKind::Error);
+    }
+    LogInfo("Storage.ToggleFault",
+            std::string("SD -> ") +
+                player::platform::WindowsRemovableStorage::FormatHudStatus(updated));
+}
+
+// TEMPORARY preview delay so each boot stage and spinner animation can be inspected.
+// Set to 0U to restore instant zero-delay boot.
+constexpr uint64_t kTempBootStageDelayMs = 0ULL;
+
+void AnimateBootStage(BootScreen* boot, player::platform::WindowsClock& clock,
+                      player::platform::WindowsDisplay& display,
+                      player::platform::WindowsInput* input, const char* status) {
+    if (boot == nullptr) {
+        return;
+    }
+    boot->SetStatus(status);
+    display.ForceRefresh();
+    if constexpr (kTempBootStageDelayMs == 0ULL) {
+        return;
+    } else {
+        const uint64_t startMs = clock.NowMs();
+        while ((clock.NowMs() - startMs) < kTempBootStageDelayMs) {
+            if (input != nullptr) {
+                input->PumpSdlEvents();
+                // Ignore every key (including P) while booting / powering on.
+                input->ClearPendingInput();
+            }
+            display.RenderTick();
+            clock.SleepMs(16);
+        }
+        if (input != nullptr) {
+            input->ClearPendingInput();
+        }
+    }
+}
+
+void ExecutePowerOnSequence(player::platform::WindowsClock& clock,
+                            player::platform::WindowsDisplay& display,
+                            player::platform::WindowsInput& input,
+                            player::platform::WindowsPowerManager& power,
+                            player::core::SettingsManager& settingsManager,
+                            SettingsPresenter& settingsPresenter,
+                            player::core::App& app,
+                            UiFactoryContext& uiCtx,
+                            player::core::LogCapture& logCapture) {
+    power.PowerOn();
+    app.SetDisplayOn(true);
+    auto boot = std::make_unique<BootScreen>(
+        lv_screen_active(), app.State().displayProfile,
+        ThemeTokens::ResolveAccent(settingsManager.Get().accent).primary);
+    AnimateBootStage(boot.get(), clock, display, &input, "Loading configuration...");
+
+    settingsManager.Load();
+    settingsPresenter.ApplyLoadedSettings();
+    logCapture.SetCaptureLevel(settingsManager.Get().log_capture_level);
+
+    AnimateBootStage(boot.get(), clock, display, &input, "Validating library...");
+    uiCtx.musicPresenter.Initialize([&boot, &clock, &display, &input](const char* stage) {
+        AnimateBootStage(boot.get(), clock, display, &input, stage);
+    });
+
+    AnimateBootStage(boot.get(), clock, display, &input, "Preparing interface...");
+    boot.reset();
+    input.ClearPendingInput();
+    display.ForceRefresh();
+    LogInfo("Power.State", "Powered ON");
+}
+
+void RunEventLoop(player::platform::WindowsClock& clock, player::platform::WindowsDisplay& display,
+                  player::platform::WindowsInput& input,
+                  player::platform::WindowsPowerManager& power,
+                  player::platform::WindowsRemovableStorage& sdStorage,
+                  player::core::MusicLibraryService& musicLibrary,
+                  player::core::PlaybackService& playback,
+                  player::core::SettingsManager& settingsManager,
+                  SettingsPresenter& settingsPresenter,
+                  player::core::LogCapture& logCapture,
+                  player::core::RotatingFileLogSink& fileSink, player::core::App& app,
+                  StatusBar& classicBar, WorkbenchStatusBar& wbBar, WorkbenchVolumeHud& volHud,
+                  WorkbenchLoadingOverlay& loading, Navigator& navigator, LiveStates& states,
+                  SimDeviceState& simDevice, UiFactoryContext& uiCtx, PendingUiTasks& pending) {
+    IStatusBar* activeBar = &ActivateUiChrome(uiCtx.style, classicBar, wbBar, navigator);
+    const player::platform::PowerStatus initialPwr = power.Status();
+    simDevice.batteryPercent = initialPwr.batteryPercent;
+    simDevice.batteryCharging = initialPwr.isCharging;
+    std::string lastClockText = FormatWallClockText(
+        settingsManager.Get().clock_24h, settingsManager.Get().clock_timezone,
+        settingsManager.Get().clock_manual_offset_min);
+    classicBar.SetClockText(lastClockText);
+    wbBar.SetClockText(lastClockText);
+    uint64_t sleepTimerAccumMs = 0;
+    uint64_t idleOffAccumMs = 0;
+    activeBar->SetHeadphonesConnected(simDevice.headphonesConnected);
+    activeBar->SetBatteryCharging(simDevice.batteryCharging);
+    activeBar->SetBatteryPercent(simDevice.batteryPercent);
+    std::string lastTitle =
+        FormatHudTitle(app, power, sdStorage, simDevice, uiCtx.musicPresenter, uiCtx.style);
+    display.SetTitle(lastTitle);
+    uint64_t lastTickMs = clock.NowMs();
+    uint64_t lastClockPollMs = lastTickMs;
+    uint64_t lastBatteryPollMs = lastTickMs;
+
+    while (true) {
+        input.PumpSdlEvents();
+        if (input.ConsumeQuitRequested()) {
+            return;
+        }
+
+        if (pending.powerOff) {
+            pending.powerOff = false;
+            playback.Stop();
+            activeBar->SetPlaying(false);
+            LogInfo("Power.State", "Powered OFF");
+            fileSink.Flush();
+        }
+        if (pending.powerOn) {
+            pending.powerOn = false;
+            ExecutePowerOnSequence(clock, display, input, power, settingsManager, settingsPresenter,
+                                   app, uiCtx, logCapture);
+        }
+
+        const bool isPoweredOff = (power.State() == player::platform::PowerState::Off);
+        player::platform::StorageFaultToggle fault{};
+        while (input.ConsumeStorageFaultToggle(fault)) {
+            if (!isPoweredOff) {
+                ApplyStorageFaultToggle(fault, sdStorage, uiCtx.musicPresenter, *activeBar,
+                                        uiCtx.toast);
+            }
+        }
+
+        player::platform::DeviceStateToggle devToggle{};
+        while (input.ConsumeDeviceStateToggle(devToggle)) {
+            if (!isPoweredOff) {
+                ApplyDeviceStateToggle(devToggle, simDevice, app, power, settingsManager,
+                                       uiCtx.musicPresenter, states.music, *activeBar, volHud,
+                                       uiCtx.toast, uiCtx.style);
+            }
+        }
+
+        const uint64_t dtMs = clock.NowMs() - lastTickMs;
+        lastTickMs += dtMs;
+        if (!isPoweredOff) {
+            const auto& cfg = settingsManager.Get();
+            const bool batterySaverActive =
+                cfg.battery_saver_enabled && !simDevice.batteryCharging && simDevice.batteryPercent < 20U;
+            power.SetBrightness(batterySaverActive ? std::min<uint8_t>(cfg.brightness, 40U)
+                                                   : cfg.brightness);
+            power.SetSleepTimeoutSeconds(
+                (cfg.keep_awake_charging && simDevice.batteryCharging) ? 0U
+                                                                       : cfg.sleep_timeout_seconds);
+            states.workout.AdvanceMs(dtMs);
+            power.Tick();
+            app.SetDisplayOn(power.IsDisplayOn());
+
+            if (cfg.music_sleep_timer_min > 0U &&
+                uiCtx.musicPresenter.PlaybackState() == player::core::PlaybackState::Playing) {
+                sleepTimerAccumMs += dtMs;
+                if (sleepTimerAccumMs >= static_cast<uint64_t>(cfg.music_sleep_timer_min) * 60000ULL) {
+                    sleepTimerAccumMs = 0;
+                    playback.Pause();
+                    power.SetDisplayOn(false);
+                    app.SetDisplayOn(false);
+                    pending.wakeToast = "Sleep timer paused playback";
+                }
+            } else {
+                sleepTimerAccumMs = 0;
+            }
+            if (cfg.auto_power_off_min > 0U && !power.IsDisplayOn() &&
+                uiCtx.musicPresenter.PlaybackState() != player::core::PlaybackState::Playing) {
+                idleOffAccumMs += dtMs;
+                if (idleOffAccumMs >= static_cast<uint64_t>(cfg.auto_power_off_min) * 60000ULL) {
+                    idleOffAccumMs = 0;
+                    power.RequestShutdown();
+                    pending.powerOff = true;
+                }
+            } else {
+                idleOffAccumMs = 0;
+            }
+        }
+
+        if (pending.rebuildCache) {
+            pending.rebuildCache = false;
+            ExecuteCacheRebuild(display, app, uiCtx, loading);
+        }
+        if (pending.clearCache) {
+            pending.clearCache = false;
+            ExecuteClearCache(musicLibrary, logCapture, uiCtx.toast);
+        }
+        if (pending.exportLogs) {
+            pending.exportLogs = false;
+            ExecuteLogExport(display, app, sdStorage, logCapture, fileSink, uiCtx.toast, loading);
+        }
+        if (pending.clearLogs) {
+            pending.clearLogs = false;
+            ExecuteClearLogs(fileSink, uiCtx.toast);
+        }
+        if (pending.styleSwitch) {
+            pending.styleSwitch = false;
+            uiCtx.toast.Hide();
+            volHud.Hide();
+            uiCtx.style = pending.requestedStyle;
+            uiCtx.wbTheme.SetAccent(uiCtx.settingsState.accent);
+            uiCtx.wbTheme.SetSurfaceStyle(uiCtx.settingsState.surfaceStyle);
+            uiCtx.wbTheme.SetColorMode(uiCtx.settingsState.colorMode);
+            uiCtx.wbTheme.SetLargeText(uiCtx.settingsState.largeText);
+            uiCtx.wbTheme.ApplyLayout(app.State().displayProfile.layoutClass);
+            uiCtx.classicTheme.SetColorMode(uiCtx.style == player::core::UiStyle::Modern
+                                                ? uiCtx.settingsState.colorMode
+                                                : player::core::ColorMode::Dark);
+            uiCtx.classicTheme.SetLargeText(uiCtx.settingsState.largeText);
+            wbBar.RefreshThemeColors();
+            activeBar = &ActivateUiChrome(uiCtx.style, classicBar, wbBar, navigator);
+            activeBar->ApplyProfile(app.State().displayProfile);
+            activeBar->SetHeadphonesConnected(simDevice.headphonesConnected);
+            activeBar->SetBatteryCharging(simDevice.batteryCharging);
+            activeBar->SetBatteryPercent(simDevice.batteryPercent);
+            navigator.ResetToRoot(MakeHomeRootScreen(navigator, uiCtx));
+            LogInfo("UI.SwitchStyle",
+                    std::string("Switched style -> ") + player::core::ToString(uiCtx.style));
+        }
+
+        uint16_t presetW = 0;
+        uint16_t presetH = 0;
+        if (input.ConsumeDisplayPreset(presetW, presetH)) {
+            if (!isPoweredOff) {
+                power.NotifyUserActivity();
+                app.ApplyDisplayPreset(presetW, presetH);
+                uiCtx.classicTheme.ApplyLayout(app.State().displayProfile.layoutClass);
+                uiCtx.wbTheme.ApplyLayout(app.State().displayProfile.layoutClass);
+                classicBar.ApplyProfile(app.State().displayProfile);
+                wbBar.ApplyProfile(app.State().displayProfile);
+                navigator.ResizeActive(app.State().displayProfile);
+                LogInfo("Preset.Resize", std::to_string(app.State().displayProfile.width) + "x" +
+                                             std::to_string(app.State().displayProfile.height) +
+                                             " (" +
+                                             player::core::DisplayProfile::LayoutClassName(
+                                                 app.State().displayProfile.layoutClass) +
+                                             ")");
+            }
+        }
+        if (!pending.wakeToast.empty() && power.IsDisplayOn()) {
+            const std::string msg = pending.wakeToast;
+            pending.wakeToast.clear();
+            if (uiCtx.style == player::core::UiStyle::Modern) {
+                uiCtx.toast.Show(msg, ToastKind::Info);
+            }
+        }
+
+        const auto renderStart = std::chrono::steady_clock::now();
+        display.RenderTick();
+        const auto renderEnd = std::chrono::steady_clock::now();
+        const double renderUs =
+            std::chrono::duration<double, std::micro>(renderEnd - renderStart).count();
+        static double s_emaRenderUs = 0.0;
+        static uint64_t s_lastCpuUpdateMs = 0;
+        s_emaRenderUs = (s_emaRenderUs == 0.0) ? renderUs : (s_emaRenderUs * 0.92 + renderUs * 0.08);
+        const uint64_t nowMs = clock.NowMs();
+        if (nowMs - lastClockPollMs >= 1000ULL) {
+            lastClockPollMs = nowMs;
+            const std::string clockText = FormatWallClockText(
+                settingsManager.Get().clock_24h, settingsManager.Get().clock_timezone,
+                settingsManager.Get().clock_manual_offset_min);
+            if (clockText != lastClockText) {
+                lastClockText = clockText;
+                classicBar.SetClockText(lastClockText);
+                wbBar.SetClockText(lastClockText);
+            }
+        }
+        if (!simDevice.batteryOverride && nowMs - lastBatteryPollMs >= 5000ULL) {
+            lastBatteryPollMs = nowMs;
+            const player::platform::PowerStatus pwr = power.Status();
+            const bool becameCharging = (!simDevice.batteryCharging && pwr.isCharging);
+            simDevice.batteryPercent = pwr.batteryPercent;
+            simDevice.batteryCharging = pwr.isCharging;
+            if (becameCharging && uiCtx.style == player::core::UiStyle::Modern &&
+                power.IsDisplayOn()) {
+                volHud.ShowCharging(simDevice.batteryPercent, app.State().displayProfile);
+            }
+        }
+        if (nowMs - s_lastCpuUpdateMs >= 500ULL) {
+            s_lastCpuUpdateMs = nowMs;
+            const double pct = std::min(100.0, (s_emaRenderUs / 16666.0) * 100.0);
+            char cpuBuf[40]{};
+            std::snprintf(cpuBuf, sizeof(cpuBuf), "%.0f%% (%.1f ms/f)", pct,
+                          s_emaRenderUs / 1000.0);
+            states.settings.cpuRenderText = cpuBuf;
+        }
+        navigator.FlushPending();
+        uiCtx.musicPresenter.SyncFromPlayback();
+        const bool batterySaverActive =
+            settingsManager.Get().battery_saver_enabled && !simDevice.batteryCharging &&
+            simDevice.batteryPercent < 20U;
+        states.music.animatedArtworkEnabled =
+            settingsManager.Get().animated_artwork_enabled && !batterySaverActive;
+        states.music.displayAwake = power.IsDisplayOn();
+        uiCtx.wbTheme.SetAccent(uiCtx.settingsState.accent);
+        activeBar->SetPlaying(states.music.isPlaying);
+        activeBar->SetSdMounted(states.music.sdAvailable);
+        activeBar->SetHeadphonesConnected(simDevice.headphonesConnected);
+        activeBar->SetBatteryCharging(simDevice.batteryCharging);
+        activeBar->SetBatteryPercent(simDevice.batteryPercent);
+        activeBar->SetVolumePercent(app.State().volumePercent);
+        navigator.SyncActive();
+
+        const std::string title =
+            FormatHudTitle(app, power, sdStorage, simDevice, uiCtx.musicPresenter, uiCtx.style);
+        if (title != lastTitle) {
+            lastTitle = title;
+            display.SetTitle(lastTitle);
+        }
+
+        clock.SleepMs(5);
+    }
+}
+
+void RunSimulator(player::platform::WindowsClock& clock, player::platform::WindowsDisplay& display,
+                  player::platform::WindowsInput& input,
+                  player::platform::WindowsPowerManager& power,
+                  player::platform::WindowsInternalStorage& internalStorage,
+                  player::platform::WindowsRemovableStorage& sdStorage,
+                  player::core::LogCapture& logCapture,
+                  player::core::RotatingFileLogSink& fileSink,
+                  player::core::SettingsManager& settingsManager,
+                  player::core::MusicLibraryService& musicLibrary,
+                  player::core::PlaybackService& playback,
+                  player::platform::WindowsAudio& audioOutput, player::core::App& app,
+                  Theme& classicTheme, WorkbenchTheme& wbTheme, lv_obj_t* root,
+                  lv_obj_t* contentHost, std::unique_ptr<BootScreen> boot) {
+    AnimateBootStage(boot.get(), clock, display, &input, "Preparing interface...");
+    StatusBar classicBar(root, classicTheme, app.State().displayProfile);
+    WorkbenchStatusBar wbBar(root, wbTheme, app.State().displayProfile);
+    lv_obj_move_to_index(contentHost, 2);
+    WorkbenchToast toast(lv_screen_active(), wbTheme);
+    WorkbenchVolumeHud volHud(lv_screen_active(), wbTheme);
+    WorkbenchLoadingOverlay loadingOverlay(lv_screen_active(), wbTheme);
+
+    LiveStates states;
+    SimDeviceState simDevice;
+    player::platform::WindowsSystemStats sysStats;
+    MusicPresenter musicPresenter(musicLibrary, playback, sdStorage, states.music);
+    SettingsPresenter settingsPresenter(settingsManager, power, internalStorage, sdStorage, app,
+                                        classicTheme, states.music, states.settings);
+    settingsPresenter.SetSystemStats(&sysStats);
+    settingsPresenter.SetVolumeAppliedCallback(
+        [&musicPresenter](uint8_t volume) { musicPresenter.SetVolume(volume); });
+    settingsPresenter.SetLogCaptureLevelChangedCallback(
+        [&logCapture](player::core::LogCaptureLevel level) {
+            logCapture.SetCaptureLevel(level);
+            LogInfo("Settings.LogLevel",
+                    std::string("Capture level -> ") + player::core::ToString(level));
+        });
+    settingsPresenter.SetHomeWallpaperChangedCallback([](player::core::HomeWallpaper wp) {
+        LogInfo("Settings.Wallpaper", std::string("Wallpaper -> ") + player::core::ToString(wp));
+    });
+    settingsPresenter.SetSurfaceStyleChangedCallback(
+        [&wbTheme](player::core::SurfaceStyle style) {
+            wbTheme.SetSurfaceStyle(style);
+            LogInfo("Settings.Surface", std::string("Surface -> ") + player::core::ToString(style));
+        });
+    auto applyPolicySettings = [&settingsManager, &input, &wbTheme, &classicTheme, &playback,
+                                &fileSink, &states]() {
+        const auto& cfg = settingsManager.Get();
+        input.SetLongPressThresholdMs(cfg.long_press_ms);
+        wbTheme.SetLargeText(cfg.large_text);
+        classicTheme.SetLargeText(cfg.large_text);
+        lv_display_t* disp = lv_display_get_default();
+        if (disp != nullptr) {
+            lv_display_set_rotation(disp, cfg.screen_rotated ? LV_DISPLAY_ROTATION_180
+                                                             : LV_DISPLAY_ROTATION_0);
+        }
+        playback.SetAudioOptions(cfg.eq_preset, cfg.audio_balance, cfg.mono_audio,
+                                 cfg.music_crossfade_sec);
+        fileSink.SetAutoPrune(cfg.log_auto_prune);
+        states.music.experimentalListThumbnails = cfg.experimental_list_thumbnails;
+        states.workout.defaultRestSec = cfg.workout_rest_seconds;
+        states.workout.useMetricUnits = cfg.workout_unit_metric;
+        states.workout.preferCsvExport =
+            (cfg.workout_export_format == player::core::WorkoutExportFormat::Csv);
+    };
+    settingsPresenter.SetColorModeChangedCallback(
+        [&wbTheme, &classicTheme, &settingsManager, &wbBar](player::core::ColorMode mode) {
+            wbTheme.SetColorMode(mode);
+            classicTheme.SetColorMode(settingsManager.Get().ui_style ==
+                                              player::core::UiStyle::Modern
+                                          ? mode
+                                          : player::core::ColorMode::Dark);
+            wbBar.RefreshThemeColors();
+            LogInfo("Settings.ColorMode", std::string("Mode -> ") + player::core::ToString(mode));
+        });
+    settingsPresenter.SetClockSettingsChangedCallback(
+        [&settingsManager, &classicBar, &wbBar]() {
+            const std::string text = FormatWallClockText(
+                settingsManager.Get().clock_24h, settingsManager.Get().clock_timezone,
+                settingsManager.Get().clock_manual_offset_min);
+            classicBar.SetClockText(text);
+            wbBar.SetClockText(text);
+        });
+    settingsPresenter.SetStatusOptionsChangedCallback(
+        [&settingsManager, &classicBar, &wbBar]() {
+            const auto& cfg = settingsManager.Get();
+            wbBar.SetStatusVisibility(cfg.show_status_battery_pct, cfg.show_status_sd,
+                                      cfg.show_status_volume);
+            classicBar.SetStatusVisibility(cfg.show_status_sd);
+        });
+    settingsPresenter.SetPolicySettingsChangedCallback(applyPolicySettings);
+    settingsPresenter.SetFactoryResetCallback([&musicLibrary, &fileSink, &internalStorage]() {
+        musicLibrary.ClearCache();
+        fileSink.ClearLogs();
+        internalStorage.RemoveFile(kUiStatePath);
+    });
+    settingsPresenter.SetToastCallback([&toast, &settingsManager](const std::string& msg, int kind) {
+        if (settingsManager.Get().ui_style == player::core::UiStyle::Modern) {
+            toast.Show(msg, kind == 1 ? ToastKind::Success : ToastKind::Info);
+        }
+    });
+    settingsPresenter.SetSaveErrorCallback([&logCapture](const std::string& msg) {
+        logCapture.Error("Settings.Save", msg);
+    });
+    settingsPresenter.ApplyLoadedSettings();
+    applyPolicySettings();
+    wbTheme.SetSurfaceStyle(settingsManager.Get().surface_style);
+    wbTheme.SetColorMode(settingsManager.Get().color_mode);
+    classicTheme.SetColorMode(settingsManager.Get().ui_style == player::core::UiStyle::Modern
+                                  ? settingsManager.Get().color_mode
+                                  : player::core::ColorMode::Dark);
+    wbBar.RefreshThemeColors();
+
+    PendingUiTasks pending;
+    pending.requestedStyle = settingsManager.Get().ui_style;
+    settingsPresenter.SetUiStyleChangedCallback([&pending](player::core::UiStyle nextStyle) {
+        pending.requestedStyle = nextStyle;
+        pending.styleSwitch = true;
+    });
+
+    AnimateBootStage(boot.get(), clock, display, &input, "Validating library...");
+    const player::core::LibraryStatus musicStatus =
+        musicPresenter.Initialize([&boot, &clock, &display, &input](const char* stage) {
+            AnimateBootStage(boot.get(), clock, display, &input, stage);
+        });
+    LogInfo("Settings.Load",
+            std::string("Load: ") + player::core::ToString(settingsManager.LastLoadStatus()) +
+                " | Accent: " + player::core::ToString(settingsManager.Get().accent) +
+                " | Bright: " + std::to_string(settingsManager.Get().brightness) +
+                "% | Vol: " + std::to_string(settingsManager.Get().volume) +
+                "% | GIF: " + (settingsManager.Get().animated_artwork_enabled ? "ON" : "OFF") +
+                " | UI: " + player::core::ToString(settingsManager.Get().ui_style) +
+                " | Log: " + player::core::ToString(settingsManager.Get().log_capture_level) +
+                " | WP: " + player::core::ToString(settingsManager.Get().home_wallpaper) +
+                " | Surface: " + player::core::ToString(settingsManager.Get().surface_style));
+    LogInfo("Music.Init", std::string("Status: ") + player::core::ToString(musicStatus) +
+                              " | Tracks: " + std::to_string(states.music.tracks.size()) +
+                              " | Playlists: " + std::to_string(states.music.playlists.size()));
+
+    UiFactoryContext uiCtx{settingsManager.Get().ui_style,
+                           app,
+                           classicTheme,
+                           wbTheme,
+                           toast,
+                           states.music,
+                           states.workout,
+                           states.settings,
+                           musicPresenter,
+                           settingsPresenter,
+                           [&pending]() { pending.rebuildCache = true; },
+                           [&pending]() { pending.exportLogs = true; },
+                           [&pending]() { pending.clearCache = true; },
+                           [&pending]() { pending.clearLogs = true; },
+                           [&sdStorage](std::vector<uint8_t>& outBytes) {
+                               constexpr std::size_t kMaxBytes = 1024U * 1024U;
+                               if (sdStorage.ReadFile("Wallpapers/wallpaper.jpg", outBytes,
+                                                      kMaxBytes) ==
+                                   player::platform::StorageError::Ok) {
+                                   return true;
+                               }
+                               return sdStorage.ReadFile("Wallpapers/wallpaper.png", outBytes,
+                                                         kMaxBytes) ==
+                                      player::platform::StorageError::Ok;
+                           }};
+
+    IStatusBar& initialBar =
+        (uiCtx.style == player::core::UiStyle::Modern) ? static_cast<IStatusBar&>(wbBar)
+                                                       : static_cast<IStatusBar&>(classicBar);
+    Navigator navigator(app, input, classicTheme, initialBar, contentHost);
+    navigator.SetInputInterceptCallback([&power, &app, &loadingOverlay, &settingsManager,
+                                         &pending](player::platform::InputEvent ev) {
+        if (loadingOverlay.IsVisible() &&
+            (IsWakeNavigationKey(ev) || IsTransportOrVolumeEvent(ev))) {
+            return true;
+        }
+        const bool locked = settingsManager.Get().pocket_key_lock;
+        return InterceptPowerAndWake(ev, power, app, locked, pending);
+    });
+    navigator.SetEventLogCallback(
+        [&app, &power, &pending, &musicPresenter, &settingsManager, &classicBar, &wbBar, &volHud,
+         &uiCtx, &settingsPresenter, &audioOutput](player::platform::InputEvent ev) {
+            if (power.State() == player::platform::PowerState::Off || pending.powerOff) {
+                return;
+            }
+            const bool lockedPocket =
+                !power.IsDisplayOn() && settingsManager.Get().pocket_key_lock;
+            if (!lockedPocket) {
+                if (IsWakeNavigationKey(ev) &&
+                    settingsManager.Get().key_click_sound != player::core::KeyClickSound::Off) {
+                    audioOutput.PlayKeyClick(
+                        static_cast<uint8_t>(settingsManager.Get().key_click_sound));
+                }
+                IStatusBar& bar = (uiCtx.style == player::core::UiStyle::Modern)
+                                      ? static_cast<IStatusBar&>(wbBar)
+                                      : static_cast<IStatusBar&>(classicBar);
+                HandleGlobalTransport(ev, musicPresenter, settingsManager, bar);
+                if (IsVolumeEvent(ev)) {
+                    const uint8_t step = settingsManager.Get().volume_step;
+                    const uint8_t cap = settingsManager.Get().max_volume_cap;
+                    uint8_t nextVol = app.State().volumePercent;
+                    if (step != 5U || ev == player::platform::InputEvent::VolUpLong ||
+                        ev == player::platform::InputEvent::VolDownLong) {
+                        const uint8_t prev = settingsManager.Get().volume;
+                        const bool isLong = (ev == player::platform::InputEvent::VolUpLong ||
+                                             ev == player::platform::InputEvent::VolDownLong);
+                        const bool up = (ev == player::platform::InputEvent::VolUp ||
+                                         ev == player::platform::InputEvent::VolUpLong);
+                        const int mag = static_cast<int>(step) * (isLong ? 2 : 1);
+                        const int delta = up ? mag : -mag;
+                        nextVol = static_cast<uint8_t>(std::clamp(static_cast<int>(prev) + delta, 0,
+                                                                  static_cast<int>(cap)));
+                    } else {
+                        nextVol = std::min(nextVol, cap);
+                    }
+                    app.SetVolume(nextVol);
+                    settingsPresenter.OnExternalVolumeChanged(nextVol);
+                    if (uiCtx.style == player::core::UiStyle::Modern && power.IsDisplayOn()) {
+                        volHud.Show(app.State().volumePercent, app.State().displayProfile);
+                    }
+                }
+            }
+            LogInfo("Input.Event", std::string(player::core::App::InputEventName(ev)) +
+                                       " | Display: " + (power.IsDisplayOn() ? "ON" : "SLEEP") +
+                                       " | Vol: " + std::to_string(app.State().volumePercent) +
+                                       "%");
+        });
+    navigator.SetNavigationLogCallback([&internalStorage](const std::string& msg) {
+        LogInfo("Nav.Transition", msg);
+        if (msg.find("Now Playing") != std::string::npos) {
+            SaveLastTopScreen(internalStorage, "NowPlaying");
+        } else if (msg.find("Settings") != std::string::npos) {
+            SaveLastTopScreen(internalStorage, "Settings");
+        } else if (msg.find("Workout") != std::string::npos) {
+            SaveLastTopScreen(internalStorage, "Workout");
+        } else if (msg.find("Music") != std::string::npos) {
+            SaveLastTopScreen(internalStorage, "Music");
+        } else if (msg.find("Home") != std::string::npos) {
+            SaveLastTopScreen(internalStorage, "Home");
+        }
+    });
+    wbBar.SetEqClickCallback([&navigator, &uiCtx]() {
+        if (uiCtx.musicState.isPlaying) {
+            QueueNowPlaying(navigator, uiCtx);
+        }
+    });
+
+    AnimateBootStage(boot.get(), clock, display, &input, "Preloading home screen...");
+    navigator.Push(MakeHomeRootScreen(navigator, uiCtx));
+    const player::core::StartupScreen startup = settingsManager.Get().startup_screen;
+    if (startup == player::core::StartupScreen::NowPlaying && uiCtx.musicState.sdAvailable &&
+        !uiCtx.musicState.tracks.empty()) {
+        QueueNowPlaying(navigator, uiCtx);
+        navigator.FlushPending();
+    } else if (startup == player::core::StartupScreen::Last) {
+        const std::string lastScreen = LoadLastTopScreen(internalStorage);
+        if (lastScreen == "NowPlaying" && uiCtx.musicState.sdAvailable &&
+            !uiCtx.musicState.tracks.empty()) {
+            QueueNowPlaying(navigator, uiCtx);
+            navigator.FlushPending();
+        } else if (lastScreen == "Music" && uiCtx.musicState.sdAvailable) {
+            QueueHomeEntry(player::core::ShellEntry::Music, navigator, uiCtx);
+            navigator.FlushPending();
+        } else if (lastScreen == "Workout") {
+            QueueHomeEntry(player::core::ShellEntry::Workout, navigator, uiCtx);
+            navigator.FlushPending();
+        } else if (lastScreen == "Settings") {
+            QueueHomeEntry(player::core::ShellEntry::Settings, navigator, uiCtx);
+            navigator.FlushPending();
+        }
+    }
+    if (boot != nullptr) {
+        display.RenderTick();
+        // Destroying BootScreen reveals the already-rendered Home screen with zero flash.
+        boot.reset();
+        input.ClearPendingInput();
+    }
+    RunEventLoop(clock, display, input, power, sdStorage, musicLibrary, playback, settingsManager,
+                 settingsPresenter, logCapture, fileSink, app, classicBar, wbBar, volHud,
+                 loadingOverlay, navigator, states, simDevice, uiCtx, pending);
+}
+
+}  // namespace
+
+int main() {
+    player::platform::WindowsInput::PrintKeymap();
+
+    const std::filesystem::path storageRoot =
+        player::platform::LocalDirectoryStorage::ResolveDefaultDeviceStorageRoot();
+    player::platform::WindowsInternalStorage internalStorage(storageRoot / "internal");
+    player::platform::WindowsRemovableStorage sdStorage(storageRoot / "sdcard");
+    player::core::ConsoleLogSink consoleSink;
+    player::core::RotatingFileLogSink fileSink(internalStorage, &MakeWallClockTimestamp);
+    player::core::LogCapture logCapture(&MakeWallClockTimestamp);
+    logCapture.AddSink(&consoleSink);
+    logCapture.AddSink(&fileSink);
+    s_logCapture = &logCapture;
+    lv_log_register_print_cb(&LvglLogPrintCb);
+
+    player::core::SettingsManager settingsManager(internalStorage);
+    player::platform::WindowsClock clock;
+    player::core::MusicLibraryService musicLibrary(sdStorage, internalStorage);
+    player::core::Mp3Decoder mp3Decoder;
+    player::platform::WindowsAudio audioOutput;
+    player::core::PlaybackService playback(sdStorage, musicLibrary, mp3Decoder, audioOutput, clock);
+
+    player::platform::WindowsDisplay display(clock, 480, 320, "Modern Player");
+    if (!display.IsInitialized()) {
+        logCapture.Error("Display.Init", "Failed to initialize WindowsDisplay.");
+        s_logCapture = nullptr;
+        return 1;
+    }
+
+    player::platform::WindowsInput input(clock);
+    // Boot splash wraps real initialization work.
+    auto boot = std::make_unique<BootScreen>(
+        lv_screen_active(), player::core::DisplayProfile::FromDimensions(480, 320),
+        ThemeTokens::ResolveAccent(AccentColor::Orange).primary);
+    AnimateBootStage(boot.get(), clock, display, &input, "Booting...");
+    AnimateBootStage(boot.get(), clock, display, &input, "Loading configuration...");
+
+    settingsManager.Load();
+    logCapture.SetCaptureLevel(settingsManager.Get().log_capture_level);
+    logCapture.Info("Storage.Root", storageRoot.u8string());
+
+    AnimateBootStage(boot.get(), clock, display, &input, "Mounting storage...");
+    LvglStorageBridge sdBridge(sdStorage);
+    sdBridge.Register();
+
+    AnimateBootStage(boot.get(), clock, display, &input, "Determining display size...");
+    player::platform::WindowsPowerManager power(clock, display);
+    player::core::App app(clock, display);
+    Theme classicTheme(app.State().displayProfile.layoutClass, settingsManager.Get().accent);
+    WorkbenchTheme wbTheme(app.State().displayProfile.layoutClass, settingsManager.Get().accent);
+
+    lv_obj_t* root = nullptr;
+    lv_obj_t* contentHost = nullptr;
+    BuildRootShell(classicTheme, root, contentHost);
+
+    RunSimulator(clock, display, input, power, internalStorage, sdStorage, logCapture, fileSink,
+                 settingsManager, musicLibrary, playback, audioOutput, app, classicTheme, wbTheme,
+                 root, contentHost, std::move(boot));
+
+    lv_obj_delete(root);
+    s_logCapture = nullptr;
+    return 0;
+}

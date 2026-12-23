@@ -1,0 +1,1040 @@
+#include <gtest/gtest.h>
+#include <lvgl.h>
+
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "WindowsClock.hpp"
+#include "WindowsDisplay.hpp"
+#include "WindowsInput.hpp"
+#include "WindowsInternalStorage.hpp"
+#include "WindowsPowerManager.hpp"
+#include "WindowsRemovableStorage.hpp"
+#include "WindowsSystemStats.hpp"
+#include "application/logging/LogCapture.hpp"
+#include "application/logging/RotatingFileLogSink.hpp"
+#include "application/music/LibraryIndexStore.hpp"
+#include "application/music/MusicLibraryService.hpp"
+#include "application/settings/SettingsManager.hpp"
+#include "common/components/BootScreen.hpp"
+#include "common/navigation/Navigator.hpp"
+#include "common/theme/Theme.hpp"
+#include "core/App.hpp"
+#include "home/HomeScreen.hpp"
+#include "music/MusicViewState.hpp"
+#include "music/ThumbnailCache.hpp"
+#include "settings/SettingsPresenter.hpp"
+#include "settings/SettingsScreen.hpp"
+#include "settings/SettingsViewState.hpp"
+#include "workbench/UiScreenFactory.hpp"
+#include "workbench/WorkbenchHomeScreen.hpp"
+#include "workbench/WorkbenchLoadingOverlay.hpp"
+#include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMusicListScreens.hpp"
+#include "workbench/WorkbenchNowPlayingScreen.hpp"
+#include "workbench/WorkbenchSettingsScreen.hpp"
+#include "workbench/WorkbenchStatusBar.hpp"
+#include "workbench/WorkbenchTheme.hpp"
+#include "workbench/WorkbenchToast.hpp"
+#include "workbench/WorkbenchVolumeHud.hpp"
+#include "workbench/WorkbenchWallpapers.hpp"
+#include "workout/WorkoutViewState.hpp"
+
+namespace {
+
+using namespace player;
+using namespace player::presentation;
+namespace fs = std::filesystem;
+
+std::atomic<uint64_t> g_it_seq{0};
+
+class TempDirGuard {
+public:
+    TempDirGuard() {
+        const uint64_t id = g_it_seq.fetch_add(1, std::memory_order_relaxed);
+        path_ = fs::temp_directory_path() / ("modern_player_it_" + std::to_string(id));
+        std::error_code ec;
+        fs::remove_all(path_, ec);
+        fs::create_directories(path_, ec);
+    }
+    ~TempDirGuard() {
+        std::error_code ec;
+        fs::remove_all(path_, ec);
+    }
+    const fs::path& Path() const { return path_; }
+
+private:
+    fs::path path_;
+};
+
+struct HeadlessHarness {
+    TempDirGuard tmp;
+    platform::WindowsInternalStorage internal;
+    platform::WindowsRemovableStorage sd;
+    platform::WindowsClock clock;
+    platform::WindowsDisplay display;
+    platform::WindowsInput input;
+    platform::WindowsPowerManager power;
+    core::SettingsManager settingsMgr;
+    core::App app;
+    Theme classicTheme;
+    WorkbenchTheme wbTheme;
+    lv_obj_t* root = nullptr;
+    lv_obj_t* host = nullptr;
+
+    HeadlessHarness(uint16_t w = 480, uint16_t h = 320)
+        : internal(tmp.Path() / "internal"),
+          sd(tmp.Path() / "sdcard"),
+          display(clock, w, h, "IT", /*headless=*/true),
+          input(clock),
+          power(clock, display),
+          settingsMgr(internal),
+          app(clock, display),
+          classicTheme(app.State().displayProfile.layoutClass, AccentColor::Cyan),
+          wbTheme(app.State().displayProfile.layoutClass, AccentColor::Cyan) {
+        settingsMgr.Load();
+        lv_obj_t* scr = lv_screen_active();
+        lv_obj_add_style(scr, wbTheme.ScreenRoot(), LV_PART_MAIN);
+        root = lv_obj_create(scr);
+        lv_obj_set_size(root, LV_PCT(100), LV_PCT(100));
+        lv_obj_add_style(root, wbTheme.ScreenRoot(), LV_PART_MAIN);
+        lv_obj_set_style_pad_row(root, 0, LV_PART_MAIN);
+        lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_scrollable(root, false);
+
+        host = lv_obj_create(root);
+        lv_obj_set_width(host, LV_PCT(100));
+        lv_obj_set_flex_grow(host, 1);
+        lv_obj_add_style(host, wbTheme.ScreenRoot(), LV_PART_MAIN);
+        lv_obj_set_scrollable(host, false);
+    }
+
+    ~HeadlessHarness() {
+        if (root != nullptr && lv_is_initialized()) {
+            lv_obj_delete(root);
+        }
+        root = nullptr;
+        host = nullptr;
+    }
+};
+
+void PumpSettings(WorkbenchSettingsScreen& s, int ticks = 5) {
+    for (int i = 0; i < ticks; ++i) {
+        s.SyncFromState();
+    }
+}
+
+TEST(WorkbenchFlowTest, SettingsFocusTrapWalksAllEightSectionsAndPersistsPerAppSetting) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    MusicViewState musicState{};
+    SettingsViewState settingsState{};
+    WorkbenchToast toast(lv_screen_active(), h.wbTheme);
+    SettingsPresenter presenter(h.settingsMgr, h.power, h.internal, h.sd, h.app, h.classicTheme,
+                                musicState, settingsState);
+    presenter.ApplyLoadedSettings();
+    ASSERT_TRUE(settingsState.showDeveloperCategory);
+
+    WorkbenchSettingsScreen settings(h.app, h.wbTheme, settingsState, musicState, presenter,
+                                     nullptr, &toast);
+    settings.BuildView(h.host, h.app.State().displayProfile);
+    lv_group_t* g = settings.Group();
+    ASSERT_NE(g, nullptr);
+
+    // Walking across all 9 sections (6 Device + Music + Workout + Dev) must never snap back.
+    EXPECT_EQ(settings.FocusIndex(), 0u);
+    for (std::size_t expected = 1; expected <= 8; ++expected) {
+        lv_group_focus_next(g);
+        PumpSettings(settings, 5);
+        EXPECT_EQ(settings.FocusIndex(), expected);
+    }
+
+    // Enter Music (index 6), change Seek Step (5s -> 10s), verify persisted to disk.
+    settings.SelectCategory(6);
+    PumpSettings(settings, 3);
+    presenter.OnCycleMusicSeekStep();
+    EXPECT_EQ(settingsState.musicSeekStepSeconds, 10u);
+
+    // Classic Settings with presenter also exposes Power/Music/Workout/Developer parity.
+    settings.DestroyView();
+    lv_obj_clean(h.host);
+    SettingsScreen classicSettings(h.app, h.classicTheme, settingsState, musicState,
+                                   SettingsCallbacks{}, &presenter);
+    classicSettings.BuildView(h.host, h.app.State().displayProfile);
+    classicSettings.SelectCategory(1);  // Power
+    classicSettings.SelectCategory(6);  // Music
+    classicSettings.SelectCategory(7);  // Workout
+    classicSettings.SelectCategory(8);  // Developer
+    classicSettings.DestroyView();
+    lv_obj_clean(h.host);
+
+    // Light mode switches cleanly and persists.
+    presenter.OnToggleColorMode();
+    EXPECT_EQ(settingsState.colorMode, core::ColorMode::Light);
+    h.wbTheme.SetColorMode(core::ColorMode::Light);
+    EXPECT_TRUE(h.wbTheme.IsLightMode());
+
+    core::SettingsManager reloaded(h.internal);
+    ASSERT_EQ(reloaded.Load(), core::SettingsLoadStatus::Loaded);
+    EXPECT_EQ(reloaded.Get().music_seek_step_seconds, 10u);
+    EXPECT_EQ(reloaded.Get().color_mode, core::ColorMode::Light);
+
+    settings.BuildView(h.host, h.app.State().displayProfile);
+    settings.SelectCategory(6);
+    PumpSettings(settings, 3);
+    // Back unlocks from detail pane back to sidebar instead of leaving Settings.
+    EXPECT_TRUE(settings.HandleBack());
+    PumpSettings(settings, 3);
+    EXPECT_EQ(settings.FocusIndex(), 6u);
+    EXPECT_FALSE(settings.HandleBack());
+    settings.DestroyView();
+}
+
+TEST(WorkbenchFlowTest, WallpaperGlassTransitionsAndClassicFallbackStayIntact) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    WorkoutViewState workoutState = WorkoutViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+    settingsState.homeWallpaper = core::HomeWallpaper::Aurora;
+    settingsState.surfaceStyle = core::SurfaceStyle::Glass;
+    h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Glass);
+    EXPECT_EQ(h.wbTheme.GetSurfaceStyle(), core::SurfaceStyle::Glass);
+
+    {
+        WorkbenchHomeScreen home(h.app, h.wbTheme, musicState, workoutState, settingsState, nullptr);
+        home.BuildView(h.host, h.app.State().displayProfile);
+        h.display.ForceRefresh();
+
+        settingsState.homeWallpaper = core::HomeWallpaper::Ember;
+        settingsState.experimentalGaussianBlur = true;
+        settingsState.surfaceStyle = core::SurfaceStyle::Gaussian;
+        h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Gaussian);
+        home.SyncFromState();
+        h.display.ForceRefresh();
+
+        settingsState.homeWallpaper = core::HomeWallpaper::None;
+        h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Solid);
+        EXPECT_EQ(h.wbTheme.GetSurfaceStyle(), core::SurfaceStyle::Solid);
+        home.SyncFromState();
+        h.display.ForceRefresh();
+        home.DestroyView();
+    }
+    lv_obj_clean(h.host);
+
+    // Classic fallback home screen still builds and tears down cleanly.
+    auto classicHome = std::make_unique<HomeScreen>(h.app, h.classicTheme, musicState);
+    classicHome->BuildView(h.host, h.app.State().displayProfile);
+    h.display.ForceRefresh();
+    classicHome->DestroyView();
+}
+
+TEST(WorkbenchFlowTest, AllFourNowPlayingGlassLayoutsSwitchAndTearDownCleanly) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+    WorkbenchNowPlayingScreen np(h.wbTheme, musicState, nullptr, nullptr, {}, &settingsState);
+
+    const core::NowPlayingLayout layouts[4] = {
+        core::NowPlayingLayout::FloatingCapsule,
+        core::NowPlayingLayout::BottomDock,
+        core::NowPlayingLayout::Waveform,
+        core::NowPlayingLayout::VinylSplit,
+    };
+    np.BuildView(h.host, h.app.State().displayProfile);
+    for (core::NowPlayingLayout layout : layouts) {
+        settingsState.nowPlayingLayout = layout;
+        np.SyncFromState();
+        h.display.ForceRefresh();
+    }
+    np.DestroyView();
+}
+
+TEST(WorkbenchFlowTest, ClassicSettingsSidebarIsScrollableWithEightCategories) {
+    HeadlessHarness h(320, 240);
+    ASSERT_TRUE(h.display.IsInitialized());
+    h.app.ApplyDisplayPreset(320, 240);
+    h.classicTheme.ApplyLayout(h.app.State().displayProfile.layoutClass);
+
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+    settingsState.showDeveloperCategory = true;
+    SettingsPresenter presenter(h.settingsMgr, h.power, h.internal, h.sd, h.app, h.classicTheme,
+                                musicState, settingsState);
+    presenter.ApplyLoadedSettings();
+
+    SettingsScreen classicSettings(h.app, h.classicTheme, settingsState, musicState, {},
+                                   &presenter);
+    classicSettings.BuildView(h.host, h.app.State().displayProfile);
+    lv_obj_update_layout(h.host);
+    // Child 0 of root host is the Classic Settings sidebar container.
+    lv_obj_t* sidebar = lv_obj_get_child(h.host, 0);
+    ASSERT_NE(sidebar, nullptr);
+    EXPECT_TRUE(lv_obj_is_scrollable(sidebar));
+    EXPECT_GT(lv_obj_get_scroll_bottom(sidebar), 0);
+    classicSettings.SetFocusIndex(8);
+    for (int i = 0; i < 40; ++i) {
+        h.clock.SleepMs(16);
+        h.display.RenderTick();
+    }
+    EXPECT_GT(lv_obj_get_scroll_y(sidebar), 0);
+    classicSettings.DestroyView();
+}
+
+TEST(WorkbenchFlowTest, LoadingOverlayStatusBarAndHudPopupsTransitionCleanly) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    WorkbenchStatusBar bar(h.root, h.wbTheme, h.app.State().displayProfile);
+    bar.SetTitle("Home");
+    bar.SetPlaying(true);
+    bar.SetSdMounted(true);
+    bar.SetHeadphonesConnected(true);
+    bar.SetBatteryPercent(100);
+    bar.SetBatteryPercent(50);
+    bar.SetBatteryPercent(15);
+    bar.SetBatteryCharging(true);
+    bar.SetBatteryPercent(84);
+    bar.SetVolumePercent(0);
+    bar.SetVolumePercent(65);
+    bar.SetPlaying(false);
+    bar.SetHeadphonesConnected(false);
+
+    WorkbenchVolumeHud hud(lv_screen_active(), h.wbTheme);
+    hud.Show(65, h.app.State().displayProfile, 500);
+    hud.Show(0, h.app.State().displayProfile, 500);
+    hud.ShowCharging(84, h.app.State().displayProfile, 500);
+    h.display.ForceRefresh();
+    hud.Hide();
+
+    WorkbenchLoadingOverlay overlay(lv_screen_active(), h.wbTheme);
+    EXPECT_FALSE(overlay.IsVisible());
+    overlay.ShowIndeterminate("Scanning", "Reading tags...", h.app.State().displayProfile);
+    EXPECT_TRUE(overlay.IsVisible());
+    h.display.ForceRefresh();
+    overlay.ShowProgress("Exporting", "0 / 4 KB", 0, h.app.State().displayProfile);
+    overlay.UpdateProgress(75, "3 / 4 KB");
+    EXPECT_TRUE(overlay.IsVisible());
+    h.display.ForceRefresh();
+    overlay.Hide();
+    EXPECT_FALSE(overlay.IsVisible());
+}
+
+TEST(WorkbenchFlowTest, NowPlayingPushPopTwentyCyclesHasNoRunawayLvglLeak) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    WorkbenchStatusBar bar(h.root, h.wbTheme, h.app.State().displayProfile);
+    lv_obj_move_to_index(h.host, 1);
+
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    WorkoutViewState workoutState = WorkoutViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+
+    Navigator nav(h.app, h.input, h.classicTheme, bar, h.host);
+    nav.Push(std::make_unique<WorkbenchHomeScreen>(h.app, h.wbTheme, musicState, workoutState,
+                                                   settingsState, nullptr));
+
+    // Warm up one cycle so lazy caches settle before baseline measurement.
+    nav.Push(std::make_unique<WorkbenchNowPlayingScreen>(h.wbTheme, musicState, nullptr, nullptr));
+    nav.SyncActive();
+    h.display.ForceRefresh();
+    EXPECT_TRUE(nav.Pop());
+    h.display.ForceRefresh();
+
+    lv_mem_monitor_t before{};
+    lv_mem_monitor(&before);
+
+    for (int i = 0; i < 20; ++i) {
+        nav.Push(
+            std::make_unique<WorkbenchNowPlayingScreen>(h.wbTheme, musicState, nullptr, nullptr));
+        nav.SyncActive();
+        h.display.ForceRefresh();
+        ASSERT_TRUE(nav.Pop());
+        nav.SyncActive();
+        h.display.ForceRefresh();
+    }
+
+    lv_mem_monitor_t after{};
+    lv_mem_monitor(&after);
+    const int64_t lostBytes =
+        static_cast<int64_t>(before.free_size) - static_cast<int64_t>(after.free_size);
+    EXPECT_LE(lostBytes, 4096);
+    EXPECT_EQ(nav.Depth(), 1u);
+}
+
+TEST(WorkbenchFlowTest, EndToEndChunkedLogExportAndClearOnWindowsStorage) {
+    TempDirGuard tmp;
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal");
+    platform::WindowsRemovableStorage sd(tmp.Path() / "sdcard");
+
+    core::LogTimestamp now{true, 2026, 12, 22, 13, 0, 0, 1};
+    core::RotatingFileLogSink fileSink(internal, [&now]() { return now; });
+    core::LogCapture logs([&now]() { return now; });
+    logs.AddSink(&fileSink);
+
+    const std::string msg(100U, 'L');
+    for (int i = 0; i < 95; ++i) {
+        logs.Info("Flow.Test", msg);
+    }
+    now.hour = 14;
+    logs.Warn("Flow.Test", "Active hour entry");
+    logs.Flush();
+
+    std::size_t callbacks = 0;
+    const core::LogExportResult res = fileSink.ExportClosedHours(
+        sd, [&callbacks](const core::LogExportProgress&) { ++callbacks; },
+        core::RotatingFileLogSink::kCopyChunkBytes);
+    EXPECT_EQ(res.error, platform::StorageError::Ok);
+    EXPECT_EQ(res.exportedFiles, 1u);
+    EXPECT_GE(res.chunksCopied, 3u);
+    EXPECT_GE(callbacks, 3u);
+    EXPECT_TRUE(sd.Exists("Logs/2026-12/22_13.log"));
+    EXPECT_FALSE(sd.Exists("Logs/2026-12/22_14.log"));
+    EXPECT_FALSE(sd.Exists("Logs/active.log"));
+
+    std::vector<uint8_t> src;
+    std::vector<uint8_t> dst;
+    ASSERT_EQ(internal.ReadFile("app_data/logs/2026-12/22_13.log", src, 65536U),
+              platform::StorageError::Ok);
+    ASSERT_EQ(sd.ReadFile("Logs/2026-12/22_13.log", dst, 65536U), platform::StorageError::Ok);
+    EXPECT_EQ(src, dst);
+
+    EXPECT_EQ(fileSink.ClearLogs(), 2u);
+    EXPECT_EQ(fileSink.ClosedHourFileCount(), 0u);
+    EXPECT_FALSE(internal.Exists("app_data/logs/active.log"));
+}
+
+TEST(WorkbenchFlowTest, BootScreenRendersSpinnerAndCleansUp) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+    lv_mem_monitor_t before{};
+    lv_mem_monitor(&before);
+    {
+        BootScreen boot(lv_screen_active(), h.app.State().displayProfile,
+                        h.wbTheme.AccentHex());
+        boot.SetStatus("Loading library...");
+        h.display.ForceRefresh();
+    }
+    h.display.ForceRefresh();
+    lv_mem_monitor_t after{};
+    lv_mem_monitor(&after);
+    EXPECT_LE(static_cast<int64_t>(before.free_size) - static_cast<int64_t>(after.free_size),
+              4096);
+}
+
+TEST(WorkbenchFlowTest, PowerManagerSleepOffAndPowerOnLifecycle) {
+    HeadlessHarness h;
+    platform::WindowsPowerManager power(h.clock, h.display);
+
+    EXPECT_EQ(power.State(), platform::PowerState::On);
+    EXPECT_TRUE(power.IsDisplayOn());
+
+    // Short P toggles Sleep <-> On.
+    power.ToggleDisplay();
+    EXPECT_EQ(power.State(), platform::PowerState::Sleep);
+    EXPECT_FALSE(power.IsDisplayOn());
+    power.NotifyUserActivity();
+    EXPECT_EQ(power.State(), platform::PowerState::On);
+    EXPECT_TRUE(power.IsDisplayOn());
+
+    // Hold P powers off; short press / wake / tick are ignored until PowerOn().
+    power.RequestShutdown();
+    EXPECT_EQ(power.State(), platform::PowerState::Off);
+    EXPECT_FALSE(power.IsDisplayOn());
+    power.ToggleDisplay();
+    EXPECT_EQ(power.State(), platform::PowerState::Off);
+    power.SetDisplayOn(true);
+    EXPECT_EQ(power.State(), platform::PowerState::Off);
+    power.NotifyUserActivity();
+    EXPECT_EQ(power.State(), platform::PowerState::Off);
+    power.Tick();
+    EXPECT_EQ(power.State(), platform::PowerState::Off);
+
+    // Long P powers back on.
+    power.PowerOn();
+    EXPECT_EQ(power.State(), platform::PowerState::On);
+    EXPECT_TRUE(power.IsDisplayOn());
+
+    // Live Windows battery status stays bounded.
+    const platform::PowerStatus status = power.Status();
+    EXPECT_LE(status.batteryPercent, 100U);
+}
+
+TEST(WorkbenchFlowTest, SettingsDetailFocusSurvivesLiveTelemetryUpdates) {
+    TempDirGuard tmp;
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal");
+    platform::WindowsRemovableStorage sd(tmp.Path() / "sdcard");
+    platform::WindowsPowerManager power(h.clock, h.display);
+    core::SettingsManager mgr(internal);
+    mgr.Load();
+    presentation::SettingsViewState settings;
+    presentation::MusicViewState music;
+    presentation::SettingsPresenter presenter(mgr, power, internal, sd, h.app, h.classicTheme,
+                                              music, settings);
+    presenter.ApplyLoadedSettings();
+    settings.showDeveloperCategory = true;
+
+    presentation::WorkbenchSettingsScreen scr(
+        h.app, h.wbTheme, settings, music, presenter, nullptr, nullptr,
+        []() {}, []() {}, []() {}, []() {});
+    lv_obj_t* root = lv_obj_create(lv_screen_active());
+    lv_obj_set_size(root, 480, 320);
+    scr.BuildView(root, h.app.State().displayProfile);
+
+    // Enter Developer detail pane (index 8: 6 device + Music + Workout + Developer).
+    scr.SelectCategory(8);
+    scr.SyncFromState();
+    lv_obj_t* firstBtn = lv_group_get_focused(scr.Group());
+    ASSERT_NE(firstBtn, nullptr);
+
+    // Move right to the next button ("Exp. Gaussian Blur").
+    lv_group_focus_next(scr.Group());
+    lv_obj_t* secondBtn = lv_group_get_focused(scr.Group());
+    ASSERT_NE(secondBtn, nullptr);
+    ASSERT_NE(secondBtn, firstBtn);
+
+    // Simulate repeated live CPU / RAM telemetry ticks; focus must NOT sling back.
+    settings.cpuRenderText = "18% (3.0 ms/f)";
+    settings.processCpuText = "4%";
+    settings.processRamText = "14.2 MB";
+    scr.SyncFromState();
+    EXPECT_EQ(lv_group_get_focused(scr.Group()), secondBtn);
+
+    settings.cpuRenderText = "25% (4.1 ms/f)";
+    settings.processRamText = "14.9 MB";
+    scr.SyncFromState();
+    EXPECT_EQ(lv_group_get_focused(scr.Group()), secondBtn);
+
+    // Advance past Log Capture to non-button MEMORY and COMPUTE focusable cards.
+    lv_group_focus_next(scr.Group());
+    lv_group_focus_next(scr.Group());
+    lv_obj_t* memCard = lv_group_get_focused(scr.Group());
+    ASSERT_NE(memCard, nullptr);
+    ASSERT_NE(memCard, secondBtn);
+
+    lv_group_focus_next(scr.Group());
+    lv_obj_t* computeCard = lv_group_get_focused(scr.Group());
+    ASSERT_NE(computeCard, nullptr);
+    ASSERT_NE(computeCard, memCard);
+
+    scr.DestroyView();
+    lv_obj_delete(root);
+}
+
+TEST(WorkbenchFlowTest, WindowsSystemStatsSamplesLiveProcessAndHostMemory) {
+    platform::WindowsSystemStats stats;
+    const platform::SystemStats sample = stats.Sample();
+    EXPECT_TRUE(sample.hasProcessStats);
+    EXPECT_GT(sample.processRamUsedBytes, 0ULL);
+    EXPECT_GT(sample.systemRamTotalBytes, 0ULL);
+    EXPECT_LE(sample.systemRamUsedBytes, sample.systemRamTotalBytes);
+    EXPECT_FALSE(sample.hasGpu);
+    EXPECT_FALSE(sample.hasLiveHardwareStats);
+}
+
+namespace {
+
+int CountDirectImageChildren(lv_obj_t* parent) {
+    int count = 0;
+    const uint32_t n = lv_obj_get_child_count(parent);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (lv_obj_check_type(lv_obj_get_child(parent, i), &lv_image_class)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool StatusBarHasLabel(lv_obj_t* barRoot, const std::string& exact) {
+    const uint32_t n = lv_obj_get_child_count(barRoot);
+    for (uint32_t i = 0; i < n; ++i) {
+        lv_obj_t* ch = lv_obj_get_child(barRoot, i);
+        if (lv_obj_check_type(ch, &lv_label_class) && exact == lv_label_get_text(ch)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool StatusBarContainsSubstring(lv_obj_t* barRoot, const std::string& needle) {
+    const uint32_t n = lv_obj_get_child_count(barRoot);
+    for (uint32_t i = 0; i < n; ++i) {
+        lv_obj_t* ch = lv_obj_get_child(barRoot, i);
+        if (lv_obj_check_type(ch, &lv_label_class) &&
+            std::string(lv_label_get_text(ch)).find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST(WorkbenchFlowTest, NewSettingsCategoriesPowerClockAndFactoryResetPersistCleanly) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    // Put a sentinel music file on the simulated microSD card; Factory Reset must keep it.
+    const fs::path keepPath = h.tmp.Path() / "sdcard" / "Music" / "keep.mp3";
+    std::error_code ec;
+    fs::create_directories(keepPath.parent_path(), ec);
+    ASSERT_FALSE(ec);
+    {
+        std::ofstream out(keepPath, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        const char sentinel[] = {'I', 'D', '3', 0x03, 0x00};
+        out.write(sentinel, sizeof(sentinel));
+    }
+
+    MusicViewState musicState{};
+    SettingsViewState settingsState{};
+    SettingsPresenter presenter(h.settingsMgr, h.power, h.internal, h.sd, h.app, h.classicTheme,
+                                musicState, settingsState);
+    presenter.ApplyLoadedSettings();
+
+    // Start volume at 90% so stepping max_volume_cap clamps it downward.
+    presenter.OnVolumeChanged(90);
+    EXPECT_EQ(settingsState.volumePercent, 90U);
+    presenter.OnCycleMaxVolumeCap();  // 100 -> 85 (or next cap below 90)
+    const uint8_t cappedCap = settingsState.maxVolumeCap;
+    EXPECT_LE(settingsState.volumePercent, cappedCap);
+    EXPECT_LE(h.settingsMgr.Get().volume, cappedCap);
+
+    // Toggle Power, status-bar visibility, and clock preferences.
+    const bool prevBatSaver = settingsState.batterySaverEnabled;
+    const bool prevBatPct = settingsState.showStatusBatteryPct;
+    const bool prevSd = settingsState.showStatusSd;
+    const bool prevVol = settingsState.showStatusVolume;
+    const bool prev24h = settingsState.clock24h;
+    const core::ClockTimezone prevTz = settingsState.clockTimezone;
+    const int16_t prevOffset = settingsState.clockManualOffsetMin;
+
+    presenter.OnToggleBatterySaver();
+    presenter.OnToggleShowStatusBatteryPct();
+    presenter.OnToggleShowStatusSd();
+    presenter.OnToggleShowStatusVolume();
+    presenter.OnToggleClock24h();
+    presenter.OnCycleClockTimezone();
+    presenter.OnStepClockManualOffset();
+
+    core::SettingsManager reloaded(h.internal);
+    ASSERT_EQ(reloaded.Load(), core::SettingsLoadStatus::Loaded);
+    EXPECT_EQ(reloaded.Get().max_volume_cap, cappedCap);
+    EXPECT_EQ(reloaded.Get().battery_saver_enabled, !prevBatSaver);
+    EXPECT_EQ(reloaded.Get().show_status_battery_pct, !prevBatPct);
+    EXPECT_EQ(reloaded.Get().show_status_sd, !prevSd);
+    EXPECT_EQ(reloaded.Get().show_status_volume, !prevVol);
+    EXPECT_EQ(reloaded.Get().clock_24h, !prev24h);
+    EXPECT_NE(reloaded.Get().clock_timezone, prevTz);
+    EXPECT_NE(reloaded.Get().clock_manual_offset_min, prevOffset);
+
+    // Power category (index 1) renders and focuses cleanly.
+    WorkbenchSettingsScreen settings(h.app, h.wbTheme, settingsState, musicState, presenter,
+                                     nullptr, nullptr);
+    settings.BuildView(h.host, h.app.State().displayProfile);
+    settings.SelectCategory(1);
+    PumpSettings(settings, 3);
+    EXPECT_EQ(settings.FocusIndex(), 1u);
+    settings.DestroyView();
+
+    // Reset Settings restores defaults.
+    presenter.OnResetSettings();
+    const core::UserSettings defaults{};
+    EXPECT_EQ(h.settingsMgr.Get().max_volume_cap, defaults.max_volume_cap);
+    EXPECT_EQ(h.settingsMgr.Get().battery_saver_enabled, defaults.battery_saver_enabled);
+    EXPECT_EQ(h.settingsMgr.Get().clock_24h, defaults.clock_24h);
+    EXPECT_EQ(h.settingsMgr.Get().clock_timezone, defaults.clock_timezone);
+    EXPECT_EQ(h.settingsMgr.Get().clock_manual_offset_min, defaults.clock_manual_offset_min);
+
+    // Factory Reset invokes cleanup hook and resets settings without touching sdcard/Music/.
+    bool factoryResetRan = false;
+    presenter.SetFactoryResetCallback([&factoryResetRan]() { factoryResetRan = true; });
+    presenter.OnToggleClock24h();
+    presenter.OnFactoryReset();
+    EXPECT_TRUE(factoryResetRan);
+    EXPECT_EQ(h.settingsMgr.Get().clock_24h, defaults.clock_24h);
+    EXPECT_TRUE(h.sd.Exists("Music/keep.mp3"));
+}
+
+TEST(WorkbenchFlowTest, SharpWallpapersAlpineAndPrismGenerateGaussianBlurPatches) {
+    const uint8_t* alpineData = nullptr;
+    std::size_t alpineSize = 0U;
+    ASSERT_TRUE(GetBuiltinWallpaperJpeg(core::HomeWallpaper::Alpine, alpineData, alpineSize));
+    EXPECT_NE(alpineData, nullptr);
+    EXPECT_GT(alpineSize, 1024U);
+
+    const uint8_t* prismData = nullptr;
+    std::size_t prismSize = 0U;
+    ASSERT_TRUE(GetBuiltinWallpaperJpeg(core::HomeWallpaper::Prism, prismData, prismSize));
+    EXPECT_NE(prismData, nullptr);
+    EXPECT_GT(prismSize, 1024U);
+
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    WorkoutViewState workoutState = WorkoutViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+    settingsState.experimentalGaussianBlur = true;
+    settingsState.surfaceStyle = core::SurfaceStyle::Gaussian;
+    h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Gaussian);
+
+    WorkbenchHomeScreen home(h.app, h.wbTheme, musicState, workoutState, settingsState, nullptr);
+    settingsState.homeWallpaper = core::HomeWallpaper::Alpine;
+    home.BuildView(h.host, h.app.State().displayProfile);
+    h.display.ForceRefresh();
+    // Expect 1 wallpaper image + >=1 sibling Gaussian blur patch image directly on h.host.
+    const int alpineImgCount = CountDirectImageChildren(h.host);
+    EXPECT_GE(alpineImgCount, 2);
+
+    // Warm caches, then measure heap delta across Prism <-> Alpine <-> None switches.
+    settingsState.homeWallpaper = core::HomeWallpaper::Prism;
+    home.SyncFromState();
+    h.display.ForceRefresh();
+    EXPECT_GE(CountDirectImageChildren(h.host), 2);
+
+    lv_mem_monitor_t before{};
+    lv_mem_monitor(&before);
+    for (int i = 0; i < 4; ++i) {
+        settingsState.homeWallpaper =
+            (i % 2 == 0) ? core::HomeWallpaper::Alpine : core::HomeWallpaper::Prism;
+        home.SyncFromState();
+        h.display.ForceRefresh();
+    }
+    lv_mem_monitor_t after{};
+    lv_mem_monitor(&after);
+    EXPECT_LE(static_cast<int64_t>(before.free_size) - static_cast<int64_t>(after.free_size),
+              4096);
+
+    // Switching to None + Solid removes wallpaper and all Gaussian patch images.
+    settingsState.homeWallpaper = core::HomeWallpaper::None;
+    settingsState.surfaceStyle = core::SurfaceStyle::Solid;
+    h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Solid);
+    home.SyncFromState();
+    h.display.ForceRefresh();
+    EXPECT_EQ(CountDirectImageChildren(h.host), 0);
+    home.DestroyView();
+}
+
+TEST(WorkbenchFlowTest, NowPlayingVinylSplitOmitsDuplicateTopQueueAndFocusesPlay) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+
+    struct LayoutExpect {
+        core::NowPlayingLayout layout;
+        uint32_t expectedTopBarChildren;
+        std::size_t expectedPlayFocusIndex;
+    };
+    const LayoutExpect cases[4] = {
+        {core::NowPlayingLayout::FloatingCapsule, 2U, 2U},
+        {core::NowPlayingLayout::BottomDock, 2U, 3U},
+        {core::NowPlayingLayout::Waveform, 2U, 3U},
+        {core::NowPlayingLayout::VinylSplit, 1U, 6U},
+    };
+
+    for (const LayoutExpect& c : cases) {
+        settingsState.nowPlayingLayout = c.layout;
+        WorkbenchNowPlayingScreen np(h.wbTheme, musicState, nullptr, nullptr, {}, &settingsState);
+        np.BuildView(h.host, h.app.State().displayProfile);
+        h.display.ForceRefresh();
+
+        // Children of h.host: 0=bgHost, 1=scrim, 2=foreground column (child 0 = topBar).
+        ASSERT_GE(lv_obj_get_child_count(h.host), 3U);
+        lv_obj_t* fg = lv_obj_get_child(h.host, 2);
+        ASSERT_GE(lv_obj_get_child_count(fg), 1U);
+        lv_obj_t* topBar = lv_obj_get_child(fg, 0);
+        EXPECT_EQ(lv_obj_get_child_count(topBar), c.expectedTopBarChildren);
+        EXPECT_EQ(np.FocusIndex(), c.expectedPlayFocusIndex);
+
+        np.DestroyView();
+        lv_obj_clean(h.host);
+    }
+}
+
+TEST(WorkbenchFlowTest, NavigatorSetsCurrentScreenTitleOnlyWithoutBreadcrumb) {
+    HeadlessHarness h;
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    WorkbenchStatusBar bar(h.root, h.wbTheme, h.app.State().displayProfile);
+    lv_obj_move_to_index(h.host, 1);
+
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    WorkoutViewState workoutState = WorkoutViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+    SettingsPresenter presenter(h.settingsMgr, h.power, h.internal, h.sd, h.app, h.classicTheme,
+                                musicState, settingsState);
+    presenter.ApplyLoadedSettings();
+
+    Navigator nav(h.app, h.input, h.classicTheme, bar, h.host);
+    nav.Push(std::make_unique<WorkbenchHomeScreen>(h.app, h.wbTheme, musicState, workoutState,
+                                                   settingsState, nullptr));
+    EXPECT_TRUE(StatusBarHasLabel(bar.Root(), "Home"));
+    EXPECT_FALSE(StatusBarContainsSubstring(bar.Root(), ">"));
+
+    nav.Push(std::make_unique<WorkbenchSettingsScreen>(h.app, h.wbTheme, settingsState, musicState,
+                                                       presenter, nullptr, nullptr));
+    EXPECT_TRUE(StatusBarHasLabel(bar.Root(), "Settings"));
+    EXPECT_FALSE(StatusBarContainsSubstring(bar.Root(), ">"));
+    EXPECT_FALSE(StatusBarContainsSubstring(bar.Root(), "Home"));
+
+    ASSERT_TRUE(nav.Pop());
+    EXPECT_TRUE(StatusBarHasLabel(bar.Root(), "Home"));
+    EXPECT_FALSE(StatusBarContainsSubstring(bar.Root(), ">"));
+}
+
+TEST(WorkbenchFlowTest, AllMediaIconsHaveValidAntiAliasedA8Descriptors) {
+    const int count = static_cast<int>(MediaIcon::Count);
+    EXPECT_EQ(count, 22);
+    for (int i = 0; i < count; ++i) {
+        const MediaIcon icon = static_cast<MediaIcon>(i);
+        const lv_image_dsc_t* dsc = GetMediaIconDsc(icon);
+        ASSERT_NE(dsc, nullptr) << "Icon index " << i;
+        EXPECT_NE(dsc->data, nullptr) << "Icon index " << i;
+        EXPECT_EQ(dsc->header.w, 24U) << "Icon index " << i;
+        EXPECT_EQ(dsc->header.h, 24U) << "Icon index " << i;
+        EXPECT_EQ(dsc->header.cf, LV_COLOR_FORMAT_A8) << "Icon index " << i;
+        EXPECT_EQ(dsc->data_size, 24U * 24U) << "Icon index " << i;
+    }
+}
+
+TEST(WorkbenchFlowTest, BinaryLibraryIndexScalesTo100kTracksWithBoundedLru) {
+    TempDirGuard tmp;
+    // Allow > 16 MB simulated flash for 100k stress test (~10-14 MB records + strings).
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal", 64ULL * 1024ULL * 1024ULL);
+
+    constexpr uint32_t kTotal = 100000U;
+    {
+        core::LibraryIndexWriter writer(internal);
+        ASSERT_EQ(writer.Begin(), platform::StorageError::Ok);
+        core::Track t{};
+        for (uint32_t i = 0; i < kTotal; ++i) {
+            const uint32_t albumNum = i / 10U;
+            t.id = i + 1U;
+            t.relative_path = "Music/A" + std::to_string(albumNum) + "/T" + std::to_string(i) + ".mp3";
+            t.title = "Song #" + std::to_string(i);
+            t.artist = "Artist " + std::to_string(albumNum % 500U);
+            t.album = "Album " + std::to_string(albumNum);
+            t.genre = (albumNum % 2U == 0U) ? "Rock" : "Pop";
+            t.cover_path = "Music/A" + std::to_string(albumNum) + "/cover.jpg";
+            t.duration_ms = 180000U + (i % 60U) * 1000U;
+            t.track_number = static_cast<uint16_t>((i % 10U) + 1U);
+            t.year = 2026U;
+            t.file_size_bytes = 3500000ULL;
+            t.has_embedded_art = (i % 3U == 0U);
+            ASSERT_EQ(writer.Append(t), platform::StorageError::Ok);
+        }
+        ASSERT_EQ(writer.Commit(), platform::StorageError::Ok);
+    }
+    ASSERT_EQ(core::LibraryIndexStore::BuildSortedIndices(internal, kTotal),
+              platform::StorageError::Ok);
+    core::LibraryDirStamp stamp{10000U, kTotal, 3500000ULL * kTotal, 0x123456789ABCDEF0ULL};
+    ASSERT_EQ(core::LibraryIndexStore::SaveStamp(internal, stamp), platform::StorageError::Ok);
+
+    core::LibraryIndexStore reader(internal);
+    ASSERT_EQ(reader.Open(), core::IndexStatus::Ok);
+    EXPECT_EQ(reader.TrackCount(), kTotal);
+    EXPECT_TRUE(reader.HasAllSortedOrders());
+    EXPECT_TRUE(reader.IsStampValid(stamp));
+    core::LibraryDirStamp wrongStamp = stamp;
+    ++wrongStamp.mp3Count;
+    EXPECT_FALSE(reader.IsStampValid(wrongStamp));
+
+    core::Track st0{};
+    core::Track st1{};
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Title, 0U, st0));
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Title, 1U, st1));
+    EXPECT_LE(st0.title, st1.title);
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Artist, 0U, st0));
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Artist, kTotal - 1U, st1));
+    EXPECT_LE(st0.artist, st1.artist);
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Album, 0U, st0));
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Album, kTotal - 1U, st1));
+    EXPECT_LE(st0.album, st1.album);
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Genre, 0U, st0));
+    ASSERT_TRUE(reader.ReadSortedTrackAt(core::SortOrder::Genre, kTotal - 1U, st1));
+    EXPECT_EQ(st0.genre, "Pop");
+    EXPECT_EQ(st1.genre, "Rock");
+
+    core::Track first{};
+    core::Track mid{};
+    core::Track last{};
+    ASSERT_TRUE(reader.ReadTrackAt(0U, first));
+    ASSERT_TRUE(reader.ReadTrackAt(50000U, mid));
+    ASSERT_TRUE(reader.ReadTrackAt(kTotal - 1U, last));
+    EXPECT_EQ(first.id, 1U);
+    EXPECT_EQ(first.title, "Song #0");
+    EXPECT_EQ(mid.id, 50001U);
+    EXPECT_EQ(mid.title, "Song #50000");
+    EXPECT_EQ(last.id, kTotal);
+    EXPECT_EQ(last.title, "Song #99999");
+
+    std::vector<core::Track> slice;
+    ASSERT_TRUE(reader.ReadTrackSlice(49995U, 12U, slice));
+    ASSERT_EQ(slice.size(), 12U);
+    EXPECT_EQ(slice.front().title, "Song #49995");
+    EXPECT_EQ(slice.back().title, "Song #50006");
+
+    // Touch > 200 distinct tracks and confirm LRU stays strictly capped at kLruCapacity (128).
+    for (uint32_t i = 0; i < 250U; ++i) {
+        core::Track tmpTr{};
+        ASSERT_TRUE(reader.ReadTrackAt(i * 100U, tmpTr));
+    }
+    EXPECT_LE(reader.CachedSlotCount(), core::LibraryIndexStore::kLruCapacity);
+
+    // Streamed lookup by ID finds track 88,888 accurately.
+    core::Track found{};
+    uint32_t foundIdx = 0U;
+    ASSERT_TRUE(reader.FindTrackById(88889U, found, &foundIdx));
+    EXPECT_EQ(foundIdx, 88888U);
+    EXPECT_EQ(found.title, "Song #88888");
+
+    // Corrupting header triggers clean IndexStatus::Corrupted.
+    reader.Close();
+    std::vector<uint8_t> badHdr(core::LibraryIndexWriter::kHeaderBytes, 0xAAU);
+    ASSERT_EQ(internal.WriteFileAtomic(core::LibraryIndexWriter::kHeaderPath, badHdr),
+              platform::StorageError::Ok);
+    EXPECT_EQ(reader.Open(), core::IndexStatus::Corrupted);
+    EXPECT_EQ(reader.Clear(), platform::StorageError::Ok);
+}
+
+TEST(WorkbenchFlowTest, VirtualizedSongsListScrolls100kRowsWithConstantWidgetPool) {
+    HeadlessHarness h(480, 320);
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    constexpr uint32_t kTotal = 100000U;
+    MusicViewState musicState{};
+    musicState.sdAvailable = true;
+    WorkbenchMusicLibraryScreen list(h.wbTheme, musicState, MusicCategory::AllSongs);
+
+    uint32_t playedIndex = UINT32_MAX;
+    WorkbenchMusicLibraryScreen::VirtualTrackSource src{};
+    src.totalCount = kTotal;
+    src.fetchAt = [](uint32_t i, TrackInfo& out) {
+        out.id = i + 1U;
+        out.title = "Track #" + std::to_string(i);
+        out.artist = "Artist " + std::to_string(i / 10U);
+        out.durationSec = 180U + (i % 90U);
+        out.coverPath = "Music/A" + std::to_string(i / 10U) + "/cover.jpg";
+        return true;
+    };
+    src.onPlayAt = [&playedIndex](uint32_t i) { playedIndex = i; };
+    list.SetVirtualTrackSource(std::move(src));
+
+    list.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_EQ(list.VirtualTotalRows(), kTotal);
+    EXPECT_GT(list.PooledRowWidgetCount(), 0U);
+    EXPECT_LE(list.PooledRowWidgetCount(), 12U);
+
+    // Confirm ThumbnailCache shares a single LRU key across songs in the same album.
+    TrackInfo a1{};
+    TrackInfo a2{};
+    a1.id = 1U;
+    a1.coverPath = "Music/AlbumX/cover.jpg";
+    a2.id = 2U;
+    a2.coverPath = "Music/AlbumX/cover.jpg";
+    EXPECT_EQ(ThumbnailCache::CacheKeyFor(a1), ThumbnailCache::CacheKeyFor(a2));
+
+    // Continuous encoder scroll (sentinel ring) advances selection without wrapping.
+    lv_group_focus_next(list.Group());
+    EXPECT_EQ(list.VirtualSelectedRow(), 1U);
+    lv_group_focus_next(list.Group());
+    EXPECT_EQ(list.VirtualSelectedRow(), 2U);
+    lv_group_focus_prev(list.Group());
+    EXPECT_EQ(list.VirtualSelectedRow(), 1U);
+
+    // Jumping across 100,000 rows keeps LVGL heap flat (zero per-row widget leak).
+    h.display.ForceRefresh();
+    lv_mem_monitor_t before{};
+    lv_mem_monitor(&before);
+    list.SetFocusIndex(50000U);
+    h.display.ForceRefresh();
+    EXPECT_EQ(list.VirtualSelectedRow(), 50000U);
+    list.SetFocusIndex(kTotal - 1U);
+    h.display.ForceRefresh();
+    EXPECT_EQ(list.VirtualSelectedRow(), kTotal - 1U);
+    list.ActivateVirtualSelected();
+    EXPECT_EQ(playedIndex, kTotal - 1U);
+    lv_mem_monitor_t after{};
+    lv_mem_monitor(&after);
+    EXPECT_LE(static_cast<int64_t>(before.free_size) - static_cast<int64_t>(after.free_size),
+              4096);
+
+    list.DestroyView();
+}
+
+TEST(WorkbenchFlowTest, FastStampSkipsRebuildSortedOrdersAndExpThumbDefault) {
+    TempDirGuard tmp;
+    const std::filesystem::path sdRoot = tmp.Path() / "sd";
+    const std::filesystem::path musicDir = sdRoot / "Music";
+    std::filesystem::create_directories(musicDir);
+    auto writeDummyMp3 = [&](const std::string& name, std::size_t size) {
+        std::ofstream ofs(musicDir / name, std::ios::binary);
+        std::string payload(size, '\0');
+        ofs.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    };
+    writeDummyMp3("zeta.mp3", 128);
+    writeDummyMp3("alpha.mp3", 256);
+
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal");
+    platform::WindowsRemovableStorage sd(sdRoot);
+
+    // 1. Default experimental_list_thumbnails is false and persists via SettingsManager.
+    core::SettingsManager settings(internal);
+    EXPECT_FALSE(settings.Get().experimental_list_thumbnails);
+    core::UserSettings next = settings.Get();
+    next.experimental_list_thumbnails = true;
+    settings.Update(next);
+    ASSERT_EQ(settings.Save(), platform::StorageError::Ok);
+    core::SettingsManager reloaded(internal);
+    ASSERT_EQ(reloaded.Load(), core::SettingsLoadStatus::Loaded);
+    EXPECT_TRUE(reloaded.Get().experimental_list_thumbnails);
+
+    // 2. First boot builds v2 index + .ord side-indices + stamp.
+    core::MusicLibraryService lib(sd, internal);
+    int stageCalls = 0;
+    EXPECT_EQ(lib.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+              core::LibraryStatus::Ok);
+    EXPECT_EQ(stageCalls, 1);
+    EXPECT_EQ(lib.GetIndexedTrackCount(), 2U);
+
+    core::Track t0{};
+    core::Track t1{};
+    ASSERT_TRUE(lib.ReadSortedTrackAt(core::SortOrder::Title, 0U, t0));
+    ASSERT_TRUE(lib.ReadSortedTrackAt(core::SortOrder::Title, 1U, t1));
+    EXPECT_EQ(t0.title, "alpha");
+    EXPECT_EQ(t1.title, "zeta");
+
+    // 3. Second boot with unchanged SD skips rebuild completely (zero stage callbacks).
+    core::MusicLibraryService lib2(sd, internal);
+    stageCalls = 0;
+    EXPECT_EQ(lib2.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+              core::LibraryStatus::LoadedFromCache);
+    EXPECT_EQ(stageCalls, 0);
+    EXPECT_EQ(lib2.GetIndexedTrackCount(), 2U);
+
+    // 4. Adding a file invalidates stamp and triggers rebuild on next boot.
+    writeDummyMp3("middle.mp3", 192);
+    core::MusicLibraryService lib3(sd, internal);
+    stageCalls = 0;
+    EXPECT_EQ(lib3.LoadOrRebuildIfChanged([&](const char*) { ++stageCalls; }),
+              core::LibraryStatus::Ok);
+    EXPECT_EQ(stageCalls, 1);
+    EXPECT_EQ(lib3.GetIndexedTrackCount(), 3U);
+    ASSERT_TRUE(lib3.ReadSortedTrackAt(core::SortOrder::Title, 1U, t0));
+    EXPECT_EQ(t0.title, "middle");
+}
+
+}  // namespace

@@ -1,0 +1,419 @@
+#include "music/MusicPresenter.hpp"
+
+#include <algorithm>
+#include <cstdio>
+
+#include "application/music/ArtworkPolicy.hpp"
+#include "application/music/Id3Parser.hpp"
+
+namespace player::presentation {
+namespace {
+
+RepeatMode MapRepeatMode(core::RepeatMode mode) {
+    switch (mode) {
+        case core::RepeatMode::Off:
+            return RepeatMode::Off;
+        case core::RepeatMode::All:
+            return RepeatMode::All;
+        case core::RepeatMode::One:
+            return RepeatMode::One;
+    }
+    return RepeatMode::Off;
+}
+
+uint32_t AccentTintForTrack(uint32_t id) {
+    static constexpr uint32_t kTints[] = {0x1F3A5F, 0x3E234A, 0x3B2B1F, 0x1B3B3A, 0x2D2A4A};
+    return kTints[id % 5U];
+}
+
+TrackInfo MapTrack(const core::Track& t) {
+    TrackInfo info;
+    info.id = t.id;
+    info.title = t.title;
+    info.artist = t.artist;
+    info.album = t.album;
+    info.genre = t.genre;
+    info.durationSec = t.duration_ms / 1000U;
+    info.coverTintHex = AccentTintForTrack(t.id);
+    info.hasGif = !t.gif_path.empty();
+    info.hasCoverColor = !t.cover_path.empty() || t.has_embedded_art;
+    info.rating = t.rating;
+    info.coverPath = t.cover_path;
+    info.gifPath = t.gif_path;
+    info.hasEmbeddedArt = t.has_embedded_art;
+    return info;
+}
+
+}  // namespace
+
+MusicPresenter::MusicPresenter(core::MusicLibraryService& library, core::PlaybackService& playback,
+                               platform::IRemovableStorage& sdStorage, MusicViewState& viewState)
+    : library_(library), playback_(playback), sdStorage_(sdStorage), viewState_(viewState) {
+    viewState_.liveMode = true;
+}
+
+core::LibraryStatus MusicPresenter::Initialize(const std::function<void(const char*)>& onStage) {
+    const core::LibraryStatus status = library_.LoadOrRebuildIfChanged(onStage);
+    RebuildLibraryView();
+    SyncFromPlayback();
+    return status;
+}
+
+core::LibraryStatus MusicPresenter::RescanLibrary() {
+    const core::LibraryStatus status = library_.ScanAndRebuildCache();
+    RebuildLibraryView();
+    if (status == core::LibraryStatus::SdNotPresent) {
+        viewState_.statusMessage = "SD removed (using cache)";
+    } else if (status == core::LibraryStatus::Ok && viewState_.tracks.empty()) {
+        viewState_.statusMessage = "No MP3 files in sdcard/Music/";
+    } else if (status == core::LibraryStatus::Ok) {
+        char buf[64]{};
+        std::snprintf(buf, sizeof(buf), "Scanned %zu tracks", viewState_.tracks.size());
+        viewState_.statusMessage = buf;
+    } else {
+        viewState_.statusMessage = std::string("Scan error: ") + core::ToString(status);
+    }
+    SyncFromPlayback();
+    return status;
+}
+
+void MusicPresenter::RebuildLibraryView() {
+    viewState_.liveMode = true;
+    viewState_.sdAvailable = sdStorage_.GetInfo().available;
+    viewState_.tracks.clear();
+    idToIndex_.clear();
+
+    const auto& songs = library_.ListAllSongs();
+    viewState_.tracks.reserve(songs.size());
+    for (std::size_t i = 0; i < songs.size(); ++i) {
+        viewState_.tracks.push_back(MapTrack(songs[i]));
+        idToIndex_[songs[i].id] = i;
+    }
+
+    viewState_.playlists.clear();
+    for (const core::Playlist& pl : library_.ListPlaylists()) {
+        viewState_.playlists.push_back(
+            PlaylistInfo{pl.id, pl.name, MapTrackIdsToIndices(pl.track_ids)});
+    }
+
+    viewState_.recentlyPlayed.clear();
+    for (const core::Track& recent : library_.ListRecentlyPlayed()) {
+        const auto it = idToIndex_.find(recent.id);
+        if (it != idToIndex_.end()) {
+            viewState_.recentlyPlayed.push_back(it->second);
+        }
+    }
+
+    lastQueueIds_.clear();
+    ++libraryVersion_;
+    RefreshStatusMessage({});
+}
+
+void MusicPresenter::SyncFromPlayback() {
+    const core::PlaybackSnapshot snap = playback_.GetSnapshot();
+    const bool sdNow = sdStorage_.GetInfo().available;
+    viewState_.sdAvailable = sdNow;
+    playbackState_ = snap.state;
+    hasLoadedTrack_ = snap.has_track;
+    viewState_.isPlaying = (snap.state == core::PlaybackState::Playing);
+    viewState_.shuffleEnabled = snap.shuffle;
+    viewState_.repeatMode = MapRepeatMode(snap.repeat_mode);
+    viewState_.elapsedSec = static_cast<uint32_t>(snap.position_ms / 1000ULL);
+    SyncQueueIfChanged(snap);
+    RefreshStatusMessage(snap.last_error);
+
+    if (snap.has_track) {
+        const auto it = idToIndex_.find(snap.current_track.id);
+        if (it != idToIndex_.end()) {
+            viewState_.tracks[it->second].rating = library_.GetRating(snap.current_track.id);
+            if (snap.duration_ms > 0ULL) {
+                viewState_.tracks[it->second].durationSec =
+                    static_cast<uint32_t>(snap.duration_ms / 1000ULL);
+            }
+        }
+    }
+}
+
+void MusicPresenter::HandleStorageChanged() {
+    const bool sdNow = sdStorage_.GetInfo().available;
+    viewState_.sdAvailable = sdNow;
+    if (!sdNow) {
+        playback_.HandleStorageRemoved();
+    }
+    SyncFromPlayback();
+}
+
+void MusicPresenter::PlaySubset(const std::vector<std::size_t>& trackIndices, std::size_t startPos,
+                                bool shuffleNow) {
+    if (trackIndices.empty()) {
+        return;
+    }
+    std::vector<uint32_t> ids;
+    ids.reserve(trackIndices.size());
+    for (std::size_t idx : trackIndices) {
+        if (idx < viewState_.tracks.size()) {
+            ids.push_back(viewState_.tracks[idx].id);
+        }
+    }
+    if (ids.empty()) {
+        return;
+    }
+    const std::size_t clampedStart = std::min(startPos, ids.size() - 1);
+    playback_.PlayQueue(ids, clampedStart, shuffleNow);
+    SyncFromPlayback();
+    // Refresh Recently Played ordering after track start.
+    viewState_.recentlyPlayed.clear();
+    for (const core::Track& recent : library_.ListRecentlyPlayed()) {
+        const auto it = idToIndex_.find(recent.id);
+        if (it != idToIndex_.end()) {
+            viewState_.recentlyPlayed.push_back(it->second);
+        }
+    }
+}
+
+void MusicPresenter::ShuffleAll() {
+    playback_.ShuffleAll();
+    SyncFromPlayback();
+}
+
+void MusicPresenter::TogglePlayPause() {
+    if (!hasLoadedTrack_ && !viewState_.tracks.empty()) {
+        std::vector<std::size_t> allIndices;
+        allIndices.reserve(viewState_.tracks.size());
+        for (std::size_t i = 0; i < viewState_.tracks.size(); ++i) {
+            allIndices.push_back(i);
+        }
+        PlaySubset(allIndices, std::min(viewState_.CurrentTrackIndex(), allIndices.size() - 1),
+                   false);
+        return;
+    }
+    playback_.TogglePlayPause();
+    SyncFromPlayback();
+}
+
+void MusicPresenter::Next() {
+    playback_.Next();
+    SyncFromPlayback();
+}
+
+void MusicPresenter::Previous() {
+    playback_.Previous();
+    SyncFromPlayback();
+}
+
+void MusicPresenter::SeekRelativeMs(int64_t deltaMs) {
+    playback_.SeekRelativeMs(deltaMs);
+    SyncFromPlayback();
+}
+
+void MusicPresenter::ToggleShuffle() {
+    playback_.ToggleShuffle();
+    SyncFromPlayback();
+}
+
+void MusicPresenter::CycleRepeatMode() {
+    playback_.CycleRepeatMode();
+    SyncFromPlayback();
+}
+
+void MusicPresenter::JumpToQueuePosition(std::size_t queuePos) {
+    playback_.JumpToQueueIndex(queuePos);
+    SyncFromPlayback();
+}
+
+bool MusicPresenter::RemoveFromQueue(std::size_t queuePos) {
+    const bool ok = playback_.RemoveFromQueue(queuePos);
+    SyncFromPlayback();
+    return ok;
+}
+
+void MusicPresenter::SetCurrentRating(uint8_t rating) {
+    const core::PlaybackSnapshot snap = playback_.GetSnapshot();
+    if (!snap.has_track) {
+        return;
+    }
+    const uint8_t clamped = std::min<uint8_t>(rating, 5U);
+    library_.SetRating(snap.current_track.id, clamped);
+    const auto it = idToIndex_.find(snap.current_track.id);
+    if (it != idToIndex_.end()) {
+        viewState_.tracks[it->second].rating = clamped;
+    }
+}
+
+void MusicPresenter::SetVolume(uint8_t percent) {
+    playback_.SetVolume(percent);
+}
+
+std::string MusicPresenter::NextAutoPlaylistName() const {
+    for (std::size_t n = 1; n <= 999; ++n) {
+        const std::string candidate = "Playlist " + std::to_string(n);
+        const bool exists = std::any_of(
+            viewState_.playlists.begin(), viewState_.playlists.end(),
+            [&candidate](const PlaylistInfo& pl) { return pl.name == candidate; });
+        if (!exists) {
+            return candidate;
+        }
+    }
+    return "Playlist";
+}
+
+bool MusicPresenter::CreatePlaylistWithTracks(const std::string& name,
+                                              const std::vector<uint32_t>& trackIds) {
+    uint32_t id = 0;
+    if (!library_.CreatePlaylist(name, id)) {
+        return false;
+    }
+    for (uint32_t tid : trackIds) {
+        library_.AddTrackToPlaylist(id, tid);
+    }
+    RebuildLibraryView();
+    return true;
+}
+
+std::string MusicPresenter::AddCurrentTrackToPlaylist() {
+    if (viewState_.playlists.empty()) {
+        return AddCurrentTrackToPlaylistById(0U);
+    }
+    return AddCurrentTrackToPlaylistById(viewState_.playlists[0].id);
+}
+
+std::string MusicPresenter::AddCurrentTrackToPlaylistById(uint32_t playlistId) {
+    const core::PlaybackSnapshot snap = playback_.GetSnapshot();
+    if (!snap.has_track) {
+        return "No track";
+    }
+    uint32_t plId = playlistId;
+    std::string plName;
+    if (plId == 0U) {
+        plName = NextAutoPlaylistName();
+        if (!library_.CreatePlaylist(plName, plId)) {
+            return "Save failed";
+        }
+    } else {
+        const auto it = std::find_if(
+            viewState_.playlists.begin(), viewState_.playlists.end(),
+            [plId](const PlaylistInfo& pl) { return pl.id == plId; });
+        if (it == viewState_.playlists.end()) {
+            return "Playlist not found";
+        }
+        plName = it->name;
+    }
+    if (!library_.AddTrackToPlaylist(plId, snap.current_track.id)) {
+        return "Save failed";
+    }
+    RebuildLibraryView();
+    return "Added: " + plName;
+}
+
+bool MusicPresenter::ValidateSidecarGif(const std::string& relativePath) const {
+    if (relativePath.empty() || !sdStorage_.GetInfo().available) {
+        return false;
+    }
+    std::unique_ptr<platform::IByteStream> stream;
+    if (sdStorage_.OpenReadStream(relativePath, stream) != platform::StorageError::Ok || !stream) {
+        return false;
+    }
+    const uint64_t size = stream->Size();
+    if (size == 0ULL || size > core::ArtworkPolicy::kMaxGifBytes) {
+        return false;
+    }
+    uint8_t header[10]{};
+    std::size_t got = 0U;
+    if (stream->Read(header, sizeof(header), got) != platform::StorageError::Ok || got < 10U) {
+        return false;
+    }
+    core::ImageDimensions dim;
+    return core::ArtworkPolicy::InspectGifDimensions(header, got, dim) &&
+           core::ArtworkPolicy::IsGifAllowed(static_cast<std::size_t>(size), dim);
+}
+
+bool MusicPresenter::LoadTrackCover(const TrackInfo& track, std::vector<uint8_t>& outBytes,
+                                    std::string& outSidecarPath) const {
+    outBytes.clear();
+    outSidecarPath.clear();
+    if (!sdStorage_.GetInfo().available) {
+        return false;
+    }
+
+    if (!track.coverPath.empty()) {
+        std::vector<uint8_t> fileBytes;
+        if (sdStorage_.ReadFile(track.coverPath, fileBytes, core::ArtworkPolicy::kMaxCoverBytes) ==
+            platform::StorageError::Ok) {
+            core::ImageDimensions dim;
+            if (core::ArtworkPolicy::InspectImageDimensions(fileBytes.data(), fileBytes.size(),
+                                                            dim) &&
+                core::ArtworkPolicy::IsCoverAllowed(fileBytes.size(), dim)) {
+                outBytes = std::move(fileBytes);
+                outSidecarPath = track.coverPath;
+                return true;
+            }
+        }
+    }
+
+    if (!track.hasEmbeddedArt || track.id == 0U) {
+        return false;
+    }
+    const core::Track* full = library_.FindTrack(track.id);
+    if (full == nullptr) {
+        return false;
+    }
+    std::string mime;
+    std::vector<uint8_t> raw;
+    if (!core::Id3Parser::ReadEmbeddedArtwork(sdStorage_, full->relative_path,
+                                              full->file_size_bytes,
+                                              core::ArtworkPolicy::kMaxCoverBytes, raw, mime)) {
+        return false;
+    }
+    core::ImageDimensions dim;
+    if (!core::ArtworkPolicy::InspectImageDimensions(raw.data(), raw.size(), dim) ||
+        !core::ArtworkPolicy::IsCoverAllowed(raw.size(), dim)) {
+        return false;
+    }
+    outBytes = std::move(raw);
+    return true;
+}
+
+void MusicPresenter::SyncQueueIfChanged(const core::PlaybackSnapshot& snap) {
+    const std::vector<uint32_t> qIds = playback_.GetQueue();
+    if (qIds != lastQueueIds_) {
+        lastQueueIds_ = qIds;
+        viewState_.queue = MapTrackIdsToIndices(qIds);
+    }
+    if (viewState_.queue.empty()) {
+        viewState_.queueCursor = 0;
+        return;
+    }
+    viewState_.queueCursor = std::min(snap.queue_index, viewState_.queue.size() - 1);
+}
+
+void MusicPresenter::RefreshStatusMessage(const std::string& playbackError) {
+    if (!playbackError.empty()) {
+        viewState_.statusMessage = playbackError;
+        return;
+    }
+    if (!viewState_.sdAvailable) {
+        viewState_.statusMessage =
+            viewState_.tracks.empty() ? "SD card removed" : "SD removed (cached library)";
+        return;
+    }
+    if (viewState_.tracks.empty()) {
+        viewState_.statusMessage = "No MP3 files in sdcard/Music/";
+        return;
+    }
+    viewState_.statusMessage.clear();
+}
+
+std::vector<std::size_t> MusicPresenter::MapTrackIdsToIndices(
+    const std::vector<uint32_t>& ids) const {
+    std::vector<std::size_t> out;
+    out.reserve(ids.size());
+    for (uint32_t id : ids) {
+        const auto it = idToIndex_.find(id);
+        if (it != idToIndex_.end()) {
+            out.push_back(it->second);
+        }
+    }
+    return out;
+}
+
+}  // namespace player::presentation

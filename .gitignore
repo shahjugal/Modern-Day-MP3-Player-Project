@@ -1,0 +1,11 @@
+# Build outputs and temporary screenshot runs
+build/
+out/
+.vs/
+*.user
+device_storage/
+*.pdb
+
+# Keep committed visual regression baselines
+!tests/visual/golden/
+!tests/visual/golden/*.bmp
