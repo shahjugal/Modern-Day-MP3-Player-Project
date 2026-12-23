@@ -1683,4 +1683,55 @@ TEST(WorkbenchFlowTest, FlipQueueAndClassicQueueAndRateTraverseExternalsWithoutF
     classicQueue.DestroyView();
 }
 
+TEST(WorkbenchFlowTest, WindowedSentinelsActivateFocusedRowOnEnter) {
+    HeadlessHarness h(320, 240);
+    ASSERT_TRUE(h.display.IsInitialized());
+    MusicViewState musicState{};
+    for (uint32_t i = 0; i < 20U; ++i) {
+        musicState.tracks.push_back(
+            TrackInfo{1U + i, "Track " + std::to_string(i), "Artist", "Album", "Genre", 90});
+        musicState.queue.push_back(i);
+    }
+
+    // 1. Classic MusicMenuScreen (9 items > QVGA 5): Enter on anchorSentinel activates focused row.
+    MusicMenuAction gotAction = MusicMenuAction::RescanLibrary;
+    MusicMenuScreen menu(h.classicTheme, musicState,
+                         [&](MusicMenuAction a) { gotAction = a; }, /*showRescan=*/true);
+    menu.BuildView(h.host, h.app.State().displayProfile);
+    lv_obj_send_event(lv_group_get_focused(menu.Group()), LV_EVENT_CLICKED, nullptr);
+    EXPECT_EQ(gotAction, MusicMenuAction::NowPlaying);
+    lv_group_focus_next(menu.Group());
+    lv_obj_send_event(lv_group_get_focused(menu.Group()), LV_EVENT_CLICKED, nullptr);
+    EXPECT_EQ(gotAction, MusicMenuAction::Albums);
+    menu.DestroyView();
+    lv_obj_clean(h.host);
+
+    // 2. Classic FocusList (20 items): Enter activates selected index (12).
+    std::size_t activated = 999U;
+    lv_group_t* grp = lv_group_create();
+    FocusList list(h.host, h.classicTheme, grp);
+    list.ApplyProfile(h.app.State().displayProfile);
+    std::vector<FocusListItem> items;
+    for (uint32_t i = 0; i < 20U; ++i) {
+        items.push_back(FocusListItem{"", "Row " + std::to_string(i), ""});
+    }
+    list.SetItems(items);
+    list.SetActivateCallback([&](std::size_t idx) { activated = idx; });
+    list.FocusIndex(12U);
+    lv_obj_send_event(lv_group_get_focused(grp), LV_EVENT_CLICKED, nullptr);
+    EXPECT_EQ(activated, 12U);
+    lv_group_delete(grp);
+    lv_obj_clean(h.host);
+
+    // 3. Modern Flip Queue (20 items): Enter on queue row 1 jumps queueCursor to 1.
+    WorkbenchNowPlayingScreen np(h.wbTheme, musicState);
+    np.BuildView(h.host, h.app.State().displayProfile);
+    np.HandleAction(1);  // kActFlip
+    np.SyncFromState();
+    np.SetFocusIndex(8U);  // Queue row 1
+    lv_obj_send_event(lv_group_get_focused(np.Group()), LV_EVENT_CLICKED, nullptr);
+    EXPECT_EQ(musicState.queueCursor, 1U);
+    np.DestroyView();
+}
+
 }  // namespace

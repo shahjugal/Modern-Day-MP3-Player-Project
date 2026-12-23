@@ -72,6 +72,16 @@ void SentinelFocusCb(lv_event_t* e) {
     }
 }
 
+void SentinelClickCb(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    auto* binding = static_cast<SentinelBinding*>(lv_event_get_user_data(e));
+    if (binding != nullptr && binding->list != nullptr) {
+        binding->list->HandleSentinelActivate();
+    }
+}
+
 void SentinelDeleteCb(lv_event_t* e) {
     if (lv_event_get_code(e) != LV_EVENT_DELETE) {
         return;
@@ -84,15 +94,18 @@ lv_obj_t* MakeSentinel(lv_obj_t* parent, FocusList* list, int direction) {
     lv_obj_set_size(s, 1, 1);
     lv_obj_set_ignore_layout(s, true);
     lv_obj_set_pos(s, -10, -10);
-    lv_obj_set_style_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
+    lv_obj_set_style_outline_width(s, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(s, 0, LV_PART_MAIN);
     lv_obj_set_scrollable(s, false);
+    auto* b = new SentinelBinding{list, direction};
     if (direction != 0) {
-        auto* b = new SentinelBinding{list, direction};
         lv_obj_add_event_cb(s, &SentinelFocusCb, LV_EVENT_FOCUSED, b);
-        lv_obj_add_event_cb(s, &SentinelDeleteCb, LV_EVENT_DELETE, b);
+    } else {
+        lv_obj_add_event_cb(s, &SentinelClickCb, LV_EVENT_CLICKED, b);
     }
+    lv_obj_add_event_cb(s, &SentinelDeleteCb, LV_EVENT_DELETE, b);
     return s;
 }
 
@@ -390,6 +403,16 @@ void FocusList::HandleRowFocused(std::size_t index) {
     }
     if (onFocusChange_) {
         onFocusChange_(index);
+    }
+}
+
+void FocusList::HandleSentinelActivate() {
+    if (!windowed_ || !onActivate_ || items_.empty()) {
+        return;
+    }
+    const std::size_t idx = static_cast<std::size_t>(std::max<int32_t>(0, selectedRow_));
+    if (idx < items_.size()) {
+        onActivate_(idx);
     }
 }
 

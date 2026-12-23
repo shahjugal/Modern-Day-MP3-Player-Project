@@ -211,9 +211,16 @@ void WindowsAudio::FillCallbackBuffer(int16_t* out, std::size_t sample_count) {
         return;
     }
     const uint8_t intensity = click_intensity_.load(std::memory_order_relaxed);
-    const int32_t amp = (intensity >= 2U) ? 4200 : 1800;
+    const int32_t masterGainQ15 =
+        ComputeTargetGainQ15(volume_percent_.load(std::memory_order_relaxed),
+                             muted_.load(std::memory_order_relaxed));
+    const int32_t baseAmp = (intensity >= 2U) ? 4200 : 1800;
+    const int32_t amp = (baseAmp * masterGainQ15) >> 15;
     const std::size_t ch = std::max<std::size_t>(1U, channels_);
     for (std::size_t i = 0; i < sample_count && left > 0U; ++i, --left) {
+        if (amp == 0) {
+            continue;
+        }
         const std::size_t frame = i / ch;
         const int32_t env = static_cast<int32_t>(std::min<uint32_t>(left, 200U));
         const int32_t sign = ((frame & 8U) == 0U) ? 1 : -1;

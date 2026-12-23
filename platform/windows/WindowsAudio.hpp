@@ -46,6 +46,10 @@ public:
     // so UI key clicks (and future SFX) play regardless of playback state.
     void SetSfxEnabled(bool enabled);
     bool IsSfxEnabled() const;
+    // Deterministic helper for unit tests verifying mixing/volume scaling without hardware timing.
+    void RenderMixedSamplesForTest(int16_t* out, std::size_t sample_count) {
+        FillCallbackBuffer(out, sample_count);
+    }
 
     bool IsOpen() const { return device_id_ != 0U; }
     uint32_t SampleRateHz() const { return sample_rate_hz_; }

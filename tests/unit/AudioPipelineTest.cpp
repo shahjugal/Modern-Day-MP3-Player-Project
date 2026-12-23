@@ -234,6 +234,34 @@ TEST(AudioPipelineTest, WindowsAudioKeyClicksOpenDeviceAndSurvivePauseStop) {
     EXPECT_FALSE(audio.IsOpen());
 }
 
+TEST(AudioPipelineTest, WindowsAudioKeyClicksObeyMasterVolumeAndMute) {
+#ifdef _WIN32
+    _putenv_s("SDL_AUDIODRIVER", "dummy");
+#else
+    setenv("SDL_AUDIODRIVER", "dummy", 1);
+#endif
+    auto peakFor = [](uint8_t vol, bool muted) -> int32_t {
+        platform::WindowsAudio audio(1024);
+        audio.SetVolume(vol);
+        audio.SetMuted(muted);
+        audio.PlayKeyClick(2U);
+        std::vector<int16_t> buf(512, 0);
+        audio.RenderMixedSamplesForTest(buf.data(), buf.size());
+        int32_t peak = 0;
+        for (int16_t s : buf) {
+            peak = std::max(peak, static_cast<int32_t>(std::abs(static_cast<int>(s))));
+        }
+        audio.Close();
+        return peak;
+    };
+    EXPECT_EQ(peakFor(0U, false), 0);
+    EXPECT_EQ(peakFor(100U, true), 0);
+    const int32_t quiet = peakFor(25U, false);
+    const int32_t full = peakFor(100U, false);
+    EXPECT_GT(quiet, 0);
+    EXPECT_GT(full, quiet);
+}
+
 namespace {
 
 void PushBe24(std::vector<uint8_t>& out, uint32_t v) {

@@ -47,6 +47,7 @@ public:
     void HandleRowClicked(std::size_t slotOrIndex);
     void HandleRowFocused(std::size_t index);
     void HandleSentinelFocus(int direction);
+    void HandleSentinelActivate();
 
 private:
     struct RowRef {

@@ -1571,6 +1571,19 @@ void PickerSentinelFocusCb(lv_event_t* e) {
     }
 }
 
+void PickerSentinelClickCb(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+        return;
+    }
+    auto* b = static_cast<PickerSentinelBinding*>(lv_event_get_user_data(e));
+    if (b != nullptr && b->screen != nullptr) {
+        const std::size_t idx = b->screen->FocusIndex();
+        if (idx > 0U) {
+            b->screen->ToggleTrack(idx - 1U);
+        }
+    }
+}
+
 void PickerSentinelDeleteCb(lv_event_t* e) {
     if (lv_event_get_code(e) != LV_EVENT_DELETE) {
         return;
@@ -1588,15 +1601,18 @@ lv_obj_t* MakePickerSentinel(lv_obj_t* parent, WorkbenchPlaylistPickerScreen* sc
     lv_obj_set_size(s, 1, 1);
     lv_obj_set_ignore_layout(s, true);
     lv_obj_set_pos(s, -10, -10);
-    lv_obj_set_style_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
+    lv_obj_set_style_outline_width(s, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(s, 0, LV_PART_MAIN);
     lv_obj_set_scrollable(s, false);
+    auto* b = new PickerSentinelBinding{screen, direction};
     if (direction != 0) {
-        auto* b = new PickerSentinelBinding{screen, direction};
         lv_obj_add_event_cb(s, &PickerSentinelFocusCb, LV_EVENT_FOCUSED, b);
-        lv_obj_add_event_cb(s, &PickerSentinelDeleteCb, LV_EVENT_DELETE, b);
+    } else {
+        lv_obj_add_event_cb(s, &PickerSentinelClickCb, LV_EVENT_CLICKED, b);
     }
+    lv_obj_add_event_cb(s, &PickerSentinelDeleteCb, LV_EVENT_DELETE, b);
     return s;
 }
 

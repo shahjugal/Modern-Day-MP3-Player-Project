@@ -649,12 +649,13 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
         lv_obj_set_size(s, 1, 1);
         lv_obj_set_ignore_layout(s, true);
         lv_obj_set_pos(s, -10, -10);
-        lv_obj_set_style_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
+        lv_obj_set_style_outline_width(s, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(s, 0, LV_PART_MAIN);
         lv_obj_set_scrollable(s, false);
+        auto* b = new FlipSentinelBinding{this, dir};
         if (dir != 0) {
-            auto* b = new FlipSentinelBinding{this, dir};
             lv_obj_add_event_cb(
                 s,
                 [](lv_event_t* e) {
@@ -666,15 +667,28 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
                     }
                 },
                 LV_EVENT_FOCUSED, b);
+        } else {
             lv_obj_add_event_cb(
                 s,
                 [](lv_event_t* e) {
-                    if (lv_event_get_code(e) == LV_EVENT_DELETE) {
-                        delete static_cast<FlipSentinelBinding*>(lv_event_get_user_data(e));
+                    if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
+                        auto* d = static_cast<FlipSentinelBinding*>(lv_event_get_user_data(e));
+                        if (d != nullptr && d->screen != nullptr && d->screen->flipSelectedRow_ >= 0) {
+                            d->screen->HandleQueueJump(
+                                static_cast<std::size_t>(d->screen->flipSelectedRow_));
+                        }
                     }
                 },
-                LV_EVENT_DELETE, b);
+                LV_EVENT_CLICKED, b);
         }
+        lv_obj_add_event_cb(
+            s,
+            [](lv_event_t* e) {
+                if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+                    delete static_cast<FlipSentinelBinding*>(lv_event_get_user_data(e));
+                }
+            },
+            LV_EVENT_DELETE, b);
         return s;
     };
 
