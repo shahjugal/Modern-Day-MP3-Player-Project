@@ -41,6 +41,9 @@ else()
 endif()
 
 add_library(player_presentation STATIC
+    apps/MusicAppModule.cpp
+    apps/SettingsAppModule.cpp
+    apps/WorkoutAppModule.cpp
     common/components/BootScreen.cpp
     common/components/FocusList.cpp
     common/components/SentinelRing.cpp
@@ -48,6 +51,8 @@ add_library(player_presentation STATIC
     common/fs/LvglStorageBridge.cpp
     common/navigation/Navigator.cpp
     common/theme/Theme.cpp
+    shell/AppRegistry.cpp
+    shell/SystemSlotProviders.cpp
     home/HomeScreen.cpp
     home/layouts/HomeQvgaLayout.cpp
     home/layouts/HomeCompactLayout.cpp

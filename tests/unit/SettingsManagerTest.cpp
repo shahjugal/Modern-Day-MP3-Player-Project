@@ -123,6 +123,11 @@ TEST(SettingsManagerTest, RoundTripSaveAndReloadAllFields) {
     custom.workout_rest_seconds = 90;
     custom.workout_unit_metric = false;
     custom.workout_export_format = WorkoutExportFormat::Csv;
+    custom.home_slot_pill_wide_0 = "none";
+    custom.home_slot_widget_large_0 = "workout.summary";
+    custom.home_slot_widget_medium_0 = "music.shuffle_all";
+    custom.home_slot_pill_small_0 = "system.storage";
+    custom.home_slot_pill_small_1 = "system.storage";  // Duplicates allowed.
     writer.Update(custom);
 
     ASSERT_EQ(writer.Save(), StorageError::Ok);
@@ -131,6 +136,44 @@ TEST(SettingsManagerTest, RoundTripSaveAndReloadAllFields) {
     SettingsManager reader(storage);
     EXPECT_EQ(reader.Load(), SettingsLoadStatus::Loaded);
     EXPECT_EQ(reader.Get(), custom);
+}
+
+TEST(SettingsManagerTest, HomeSlotSanitizationPreservesOtherSettingsAndSupportsLegacyFiles) {
+    FakeInternalStorage storage;
+    // Legacy file with no home_slot_* keys keeps defaults.
+    storage.files[SettingsManager::kSettingsPath] = ToBytes("schema_version=1\nbrightness=55\n");
+    SettingsManager manager(storage);
+    ASSERT_EQ(manager.Load(), SettingsLoadStatus::Loaded);
+    EXPECT_EQ(manager.Get().brightness, 55u);
+    EXPECT_EQ(manager.Get().home_slot_pill_wide_0, "music.now_playing");
+    EXPECT_EQ(manager.Get().home_slot_widget_large_0, "music.now_playing");
+    EXPECT_EQ(manager.Get().home_slot_pill_small_0, "workout.status");
+    EXPECT_EQ(manager.Get().home_slot_pill_small_1, "system.storage");
+
+    // Corrupt/empty/uppercase/oversized slot lines must NOT reset unrelated settings.
+    const std::string tooLong(64U, 'a');
+    storage.files[SettingsManager::kSettingsPath] = ToBytes(
+        "schema_version=1\n"
+        "brightness=40\n"
+        "home_slot_pill_wide_0=\n"
+        "home_slot_widget_large_0=BAD UPPER\n"
+        "home_slot_widget_medium_0=" +
+        tooLong +
+        "\n"
+        "home_slot_pill_small_0=none\n"
+        "home_slot_pill_small_1=system.clock\n");
+    ASSERT_EQ(manager.Load(), SettingsLoadStatus::Loaded);
+    EXPECT_EQ(manager.Get().brightness, 40u);
+    EXPECT_EQ(manager.Get().home_slot_pill_wide_0, "music.now_playing");
+    EXPECT_EQ(manager.Get().home_slot_widget_large_0, "music.now_playing");
+    EXPECT_EQ(manager.Get().home_slot_widget_medium_0, "workout.summary");
+    EXPECT_EQ(manager.Get().home_slot_pill_small_0, "none");
+    EXPECT_EQ(manager.Get().home_slot_pill_small_1, "system.clock");
+
+    // ResetToDefaults restores default slot IDs cleanly.
+    manager.ResetToDefaults();
+    EXPECT_EQ(manager.Get().home_slot_pill_small_0, "workout.status");
+    EXPECT_EQ(manager.Get().home_slot_pill_small_1, "system.storage");
 }
 
 TEST(SettingsManagerTest, CorruptBinaryTruncatedAndWrongSchemaFallbackToDefaults) {

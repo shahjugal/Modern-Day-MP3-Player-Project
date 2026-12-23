@@ -183,20 +183,23 @@ const IScreen* Navigator::Current() const {
 void Navigator::DrainInputEvents() {
     platform::InputEvent event{};
     while (input_.PollEvent(event)) {
-        RouteInputEvent(event);
+        if (RouteInputEvent(event)) {
+            break;
+        }
     }
 }
 
-void Navigator::RouteInputEvent(platform::InputEvent event) {
+bool Navigator::RouteInputEvent(platform::InputEvent event) {
     using platform::InputEvent;
 
     if (interceptCb_ && interceptCb_(event)) {
         if (eventLogCb_) {
             eventLogCb_(event);
         }
-        return;
+        return false;
     }
 
+    bool stopDrain = false;
     switch (event) {
         case InputEvent::RotateCW:
             ++pendingEncDiff_;
@@ -207,14 +210,24 @@ void Navigator::RouteInputEvent(platform::InputEvent event) {
         case InputEvent::Select:
             pendingSelectPress_ = true;
             break;
+        case InputEvent::SelectLong:
+            if (auto* cur = Current(); cur != nullptr && cur->HandleSelectLong()) {
+                ResetPendingInputPulse();
+                stopDrain = true;
+            }
+            break;
         case InputEvent::Back:
             if (auto* cur = Current(); cur != nullptr && cur->HandleBack()) {
+                ResetPendingInputPulse();
+                stopDrain = true;
                 break;
             }
             queuedPop_ = true;
+            stopDrain = true;
             break;
         case InputEvent::BackLong:
             queuedPopToRoot_ = true;
+            stopDrain = true;
             break;
         default:
             break;
@@ -224,6 +237,7 @@ void Navigator::RouteInputEvent(platform::InputEvent event) {
     if (eventLogCb_) {
         eventLogCb_(event);
     }
+    return stopDrain;
 }
 
 void Navigator::PollEncoder(int16_t& outEncDiff, bool& outPressed) {

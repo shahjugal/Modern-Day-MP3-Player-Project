@@ -365,6 +365,34 @@ bool ApplySettingField(const std::string& key, const std::string& value, UserSet
         return true;
     }
 
+    // Always accept home_slot_* lines so one corrupt value never wipes unrelated settings;
+    // UserSettings::Clamp() sanitizes invalid IDs back to that slot's default.
+    if (key == "home_slot_pill_wide_0") {
+        out.home_slot_pill_wide_0 = value;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+    if (key == "home_slot_widget_large_0") {
+        out.home_slot_widget_large_0 = value;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+    if (key == "home_slot_widget_medium_0") {
+        out.home_slot_widget_medium_0 = value;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+    if (key == "home_slot_pill_small_0") {
+        out.home_slot_pill_small_0 = value;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+    if (key == "home_slot_pill_small_1") {
+        out.home_slot_pill_small_1 = value;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
     // Ignore unknown keys cleanly for forward compatibility.
     return true;
 }
@@ -458,7 +486,12 @@ std::vector<uint8_t> SerializeSettings(const UserSettings& s) {
         << (s.music_autoplay_on_headphones ? "true" : "false") << "\n"
         << "workout_rest_seconds=" << static_cast<unsigned>(s.workout_rest_seconds) << "\n"
         << "workout_unit_metric=" << (s.workout_unit_metric ? "true" : "false") << "\n"
-        << "workout_export_format=" << ToString(s.workout_export_format) << "\n";
+        << "workout_export_format=" << ToString(s.workout_export_format) << "\n"
+        << "home_slot_pill_wide_0=" << s.home_slot_pill_wide_0 << "\n"
+        << "home_slot_widget_large_0=" << s.home_slot_widget_large_0 << "\n"
+        << "home_slot_widget_medium_0=" << s.home_slot_widget_medium_0 << "\n"
+        << "home_slot_pill_small_0=" << s.home_slot_pill_small_0 << "\n"
+        << "home_slot_pill_small_1=" << s.home_slot_pill_small_1 << "\n";
     const std::string text = oss.str();
     return std::vector<uint8_t>(text.begin(), text.end());
 }

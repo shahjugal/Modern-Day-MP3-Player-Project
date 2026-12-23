@@ -26,6 +26,7 @@ public:
     virtual void OnShow() {}
     virtual void OnHide() {}
     virtual bool HandleBack() { return false; }
+    virtual bool HandleSelectLong() { return false; }
     virtual void OnResize(const core::DisplayProfile& profile) = 0;
     virtual void SyncFromState() {}
 };

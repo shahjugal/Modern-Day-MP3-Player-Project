@@ -64,7 +64,7 @@ public:
 
 private:
     void DrainInputEvents();
-    void RouteInputEvent(platform::InputEvent event);
+    bool RouteInputEvent(platform::InputEvent event);
     void TeardownActiveView();
     void MountActiveView(bool restoreFocus);
     void ResetPendingInputPulse();

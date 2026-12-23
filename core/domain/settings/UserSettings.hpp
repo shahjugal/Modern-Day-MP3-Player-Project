@@ -651,6 +651,29 @@ struct UserSettings {
     bool workout_unit_metric = true;  // true = kg, false = lbs
     WorkoutExportFormat workout_export_format = WorkoutExportFormat::Json;
 
+    // Modern Home slot assignments (shared across layouts; "none" = empty placeholder).
+    static constexpr const char* kEmptyHomeSlotId = "none";
+    static constexpr std::size_t kMaxHomeSlotIdLen = 48U;
+    std::string home_slot_pill_wide_0 = "music.now_playing";
+    std::string home_slot_widget_large_0 = "music.now_playing";
+    std::string home_slot_widget_medium_0 = "workout.summary";  // Backend-reserved (not shown yet).
+    std::string home_slot_pill_small_0 = "workout.status";
+    std::string home_slot_pill_small_1 = "system.storage";
+
+    static bool IsValidHomeSlotId(const std::string& id) {
+        if (id.empty() || id.size() > kMaxHomeSlotIdLen) {
+            return false;
+        }
+        for (char c : id) {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+                            c == '_' || c == '-';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     static bool IsValidSleepTimeout(uint16_t seconds) {
         return std::find(kValidSleepTimeouts.begin(), kValidSleepTimeouts.end(), seconds) !=
                kValidSleepTimeouts.end();
@@ -708,6 +731,21 @@ struct UserSettings {
             music_crossfade_sec = 0;
         }
         volume = std::min(volume, max_volume_cap);
+        if (!IsValidHomeSlotId(home_slot_pill_wide_0)) {
+            home_slot_pill_wide_0 = "music.now_playing";
+        }
+        if (!IsValidHomeSlotId(home_slot_widget_large_0)) {
+            home_slot_widget_large_0 = "music.now_playing";
+        }
+        if (!IsValidHomeSlotId(home_slot_widget_medium_0)) {
+            home_slot_widget_medium_0 = "workout.summary";
+        }
+        if (!IsValidHomeSlotId(home_slot_pill_small_0)) {
+            home_slot_pill_small_0 = "workout.status";
+        }
+        if (!IsValidHomeSlotId(home_slot_pill_small_1)) {
+            home_slot_pill_small_1 = "system.storage";
+        }
     }
 
     bool operator==(const UserSettings& other) const {
@@ -750,7 +788,12 @@ struct UserSettings {
                music_crossfade_sec == other.music_crossfade_sec &&
                workout_rest_seconds == other.workout_rest_seconds &&
                workout_unit_metric == other.workout_unit_metric &&
-               workout_export_format == other.workout_export_format;
+               workout_export_format == other.workout_export_format &&
+               home_slot_pill_wide_0 == other.home_slot_pill_wide_0 &&
+               home_slot_widget_large_0 == other.home_slot_widget_large_0 &&
+               home_slot_widget_medium_0 == other.home_slot_widget_medium_0 &&
+               home_slot_pill_small_0 == other.home_slot_pill_small_0 &&
+               home_slot_pill_small_1 == other.home_slot_pill_small_1;
     }
 
     bool operator!=(const UserSettings& other) const { return !(*this == other); }

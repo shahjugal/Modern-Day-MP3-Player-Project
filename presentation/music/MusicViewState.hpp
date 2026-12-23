@@ -113,6 +113,11 @@ struct MusicViewState {
     bool HasAnyTracks() const {
         return !tracks.empty() || hasActiveTrack || totalTrackCount > 0U;
     }
+    std::size_t TotalTrackCount() const {
+        return (isPagedLibrary || (totalTrackCount > 0U && tracks.empty()))
+                   ? static_cast<std::size_t>(totalTrackCount)
+                   : tracks.size();
+    }
 
     std::vector<std::string> UniqueAlbums() const;
     std::vector<std::string> UniqueArtists() const;
