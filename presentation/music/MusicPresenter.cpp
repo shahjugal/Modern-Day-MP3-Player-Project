@@ -132,11 +132,13 @@ void MusicPresenter::RebuildLibraryView() {
     viewState_.playlists.clear();
     for (const core::Playlist& pl : library_.ListPlaylists()) {
         viewState_.playlists.push_back(
-            PlaylistInfo{pl.id, pl.name, MapTrackIdsToIndices(pl.track_ids)});
+            PlaylistInfo{pl.id, pl.name, MapTrackIdsToIndices(pl.track_ids), pl.track_ids});
     }
 
     viewState_.recentlyPlayed.clear();
+    viewState_.recentTrackIds.clear();
     for (const core::Track& recent : library_.ListRecentlyPlayed()) {
+        viewState_.recentTrackIds.push_back(recent.id);
         const auto it = idToIndex_.find(recent.id);
         if (it != idToIndex_.end()) {
             viewState_.recentlyPlayed.push_back(it->second);
@@ -208,13 +210,101 @@ void MusicPresenter::PlaySubset(const std::vector<std::size_t>& trackIndices, st
     SyncFromPlayback();
     // Refresh Recently Played ordering after track start.
     viewState_.recentlyPlayed.clear();
+    viewState_.recentTrackIds.clear();
     for (const core::Track& recent : library_.ListRecentlyPlayed()) {
+        viewState_.recentTrackIds.push_back(recent.id);
         const auto it = idToIndex_.find(recent.id);
         if (it != idToIndex_.end()) {
             viewState_.recentlyPlayed.push_back(it->second);
         }
     }
 }
+
+void MusicPresenter::PlayTrackIds(const std::vector<uint32_t>& trackIds, std::size_t startPos,
+                                  bool shuffleNow) {
+    if (trackIds.empty()) {
+        return;
+    }
+    const std::size_t clampedStart = std::min(startPos, trackIds.size() - 1U);
+    playback_.PlayQueue(trackIds, clampedStart, shuffleNow);
+    SyncFromPlayback();
+    viewState_.recentlyPlayed.clear();
+    viewState_.recentTrackIds.clear();
+    for (const core::Track& recent : library_.ListRecentlyPlayed()) {
+        viewState_.recentTrackIds.push_back(recent.id);
+        const auto it = idToIndex_.find(recent.id);
+        if (it != idToIndex_.end()) {
+            viewState_.recentlyPlayed.push_back(it->second);
+        }
+    }
+}
+
+bool MusicPresenter::FetchTrackById(uint32_t trackId, TrackInfo& out) const {
+    if (trackId == 0U) {
+        return false;
+    }
+    const auto it = idToIndex_.find(trackId);
+    if (it != idToIndex_.end() && it->second < viewState_.tracks.size()) {
+        out = viewState_.tracks[it->second];
+        return true;
+    }
+    core::Track t{};
+    if (!library_.FindTrackCopy(trackId, t)) {
+        return false;
+    }
+    out = MapTrack(t);
+    return true;
+}
+
+bool MusicPresenter::FetchQueueTrackAt(std::size_t queuePos, TrackInfo& out) const {
+    if (queuePos < viewState_.queueTrackIds.size()) {
+        return FetchTrackById(viewState_.queueTrackIds[queuePos], out);
+    }
+    if (queuePos < viewState_.queue.size()) {
+        const std::size_t idx = viewState_.queue[queuePos];
+        if (idx < viewState_.tracks.size()) {
+            out = viewState_.tracks[idx];
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+template <typename FetchFn>
+void PlayWindowFromRange(uint32_t total, uint32_t focusIdx, FetchFn&& fetch,
+                         core::PlaybackService& playback, bool shuffleNow) {
+    if (focusIdx >= total) {
+        return;
+    }
+    static constexpr uint32_t kMaxWindowQueue = 500U;
+    uint32_t start = 0U;
+    uint32_t count = total;
+    if (total > kMaxWindowQueue) {
+        const uint32_t half = kMaxWindowQueue / 2U;
+        start = (focusIdx > half) ? (focusIdx - half) : 0U;
+        if (start + kMaxWindowQueue > total) {
+            start = total - kMaxWindowQueue;
+        }
+        count = kMaxWindowQueue;
+    }
+    std::vector<uint32_t> ids;
+    ids.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        core::Track t{};
+        if (fetch(start + i, t)) {
+            ids.push_back(t.id);
+        }
+    }
+    if (ids.empty()) {
+        return;
+    }
+    const std::size_t cursor = std::min<std::size_t>(focusIdx - start, ids.size() - 1U);
+    playback.PlayQueue(ids, cursor, shuffleNow);
+}
+
+}  // namespace
 
 bool MusicPresenter::FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out) {
     core::Track t{};
@@ -226,34 +316,12 @@ bool MusicPresenter::FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out) {
 }
 
 void MusicPresenter::PlayPagedTrackAt(uint32_t sortedIndex, bool shuffleNow) {
-    const uint32_t total = library_.GetIndexedTrackCount();
-    if (sortedIndex >= total) {
-        return;
-    }
-    static constexpr uint32_t kMaxWindowQueue = 500U;
-    uint32_t start = 0U;
-    uint32_t count = total;
-    if (total > kMaxWindowQueue) {
-        const uint32_t half = kMaxWindowQueue / 2U;
-        start = (sortedIndex > half) ? (sortedIndex - half) : 0U;
-        if (start + kMaxWindowQueue > total) {
-            start = total - kMaxWindowQueue;
-        }
-        count = kMaxWindowQueue;
-    }
-    std::vector<uint32_t> ids;
-    ids.reserve(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        core::Track t{};
-        if (library_.ReadSortedTrackAt(core::SortOrder::Title, start + i, t)) {
-            ids.push_back(t.id);
-        }
-    }
-    if (ids.empty()) {
-        return;
-    }
-    const std::size_t cursor = std::min<std::size_t>(sortedIndex - start, ids.size() - 1U);
-    playback_.PlayQueue(ids, cursor, shuffleNow);
+    PlayWindowFromRange(
+        library_.GetIndexedTrackCount(), sortedIndex,
+        [this](uint32_t idx, core::Track& t) {
+            return library_.ReadSortedTrackAt(core::SortOrder::Title, idx, t);
+        },
+        playback_, shuffleNow);
     SyncFromPlayback();
 }
 
@@ -301,34 +369,15 @@ void MusicPresenter::PlayPagedGroupTrackAt(MusicCategory category, uint32_t grou
         return;
     }
     core::GroupEntry g{};
-    if (!library_.ReadGroupAt(order, groupIndex, g) || trackOffset >= g.trackCount) {
+    if (!library_.ReadGroupAt(order, groupIndex, g)) {
         return;
     }
-    static constexpr uint32_t kMaxWindowQueue = 500U;
-    const uint32_t total = g.trackCount;
-    uint32_t start = 0U;
-    uint32_t count = total;
-    if (total > kMaxWindowQueue) {
-        const uint32_t half = kMaxWindowQueue / 2U;
-        start = (trackOffset > half) ? (trackOffset - half) : 0U;
-        if (start + kMaxWindowQueue > total) {
-            start = total - kMaxWindowQueue;
-        }
-        count = kMaxWindowQueue;
-    }
-    std::vector<uint32_t> ids;
-    ids.reserve(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        core::Track t{};
-        if (library_.ReadGroupTrackAt(order, groupIndex, start + i, t)) {
-            ids.push_back(t.id);
-        }
-    }
-    if (ids.empty()) {
-        return;
-    }
-    const std::size_t cursor = std::min<std::size_t>(trackOffset - start, ids.size() - 1U);
-    playback_.PlayQueue(ids, cursor, shuffleNow);
+    PlayWindowFromRange(
+        g.trackCount, trackOffset,
+        [this, order, groupIndex](uint32_t idx, core::Track& t) {
+            return library_.ReadGroupTrackAt(order, groupIndex, idx, t);
+        },
+        playback_, shuffleNow);
     SyncFromPlayback();
 }
 
@@ -551,13 +600,15 @@ void MusicPresenter::SyncQueueIfChanged(const core::PlaybackSnapshot& snap) {
     const std::vector<uint32_t> qIds = playback_.GetQueue();
     if (qIds != lastQueueIds_) {
         lastQueueIds_ = qIds;
+        viewState_.queueTrackIds = qIds;
         viewState_.queue = MapTrackIdsToIndices(qIds);
     }
-    if (viewState_.queue.empty()) {
+    const std::size_t qSize = MusicViewState::QueueSize(viewState_);
+    if (qSize == 0U) {
         viewState_.queueCursor = 0;
         return;
     }
-    viewState_.queueCursor = std::min(snap.queue_index, viewState_.queue.size() - 1);
+    viewState_.queueCursor = std::min(snap.queue_index, qSize - 1U);
 }
 
 void MusicPresenter::RefreshStatusMessage(const std::string& playbackError) {

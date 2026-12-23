@@ -31,6 +31,7 @@
 #include "core/App.hpp"
 #include "home/HomeScreen.hpp"
 #include "music/MusicViewState.hpp"
+#include "music/QueueAndRateScreen.hpp"
 #include "music/ThumbnailCache.hpp"
 #include "settings/SettingsPresenter.hpp"
 #include "settings/SettingsScreen.hpp"
@@ -1305,6 +1306,57 @@ TEST(WorkbenchFlowTest, PagedLibraryOver2000TracksUsesVirtualSourceAndFindTrackC
     h.display.ForceRefresh();
     EXPECT_EQ(list.VirtualSelectedRow(), 1500U);
     list.DestroyView();
+    lv_obj_clean(h.host);
+
+    // Collect rendered label text helper for end-to-end >2k assertions.
+    std::function<void(lv_obj_t*, std::string&)> collectLabels =
+        [&](lv_obj_t* obj, std::string& outTxt) {
+            if (obj == nullptr || lv_obj_is_hidden(obj)) {
+                return;
+            }
+            if (lv_obj_check_type(obj, &lv_label_class)) {
+                outTxt += lv_label_get_text(obj);
+                outTxt += '\n';
+            }
+            const uint32_t n = lv_obj_get_child_count(obj);
+            for (uint32_t i = 0; i < n; ++i) {
+                collectLabels(lv_obj_get_child(obj, static_cast<int32_t>(i)), outTxt);
+            }
+        };
+
+    // Music Menu displays real >2k counts (never 0) via presenter_.
+    WorkbenchMusicMenuScreen menu(h.wbTheme, musicState, {}, {}, &presenter);
+    menu.BuildView(h.host, h.app.State().displayProfile);
+    std::string menuText;
+    collectLabels(h.host, menuText);
+    EXPECT_NE(menuText.find("2050 Songs"), std::string::npos);
+    EXPECT_NE(menuText.find("25 Artists"), std::string::npos);
+    EXPECT_NE(menuText.find("205 Albums"), std::string::npos);
+    EXPECT_NE(menuText.find("2 Genres"), std::string::npos);
+    menu.DestroyView();
+    lv_obj_clean(h.host);
+
+    // Playlists keep accurate counts via trackIds even when musicState.tracks is empty.
+    ASSERT_TRUE(presenter.CreatePlaylistWithTracks("Mega Mix", {10U, 11U}));
+    ASSERT_EQ(musicState.playlists.size(), 1U);
+    EXPECT_EQ(MusicViewState::PlaylistTrackCount(musicState.playlists[0]), 2U);
+
+    // Playing sorted track 0 queues window + fills activeTrack/queueTrackIds/recentTrackIds.
+    presenter.PlayPagedTrackAt(0U, false);
+    EXPECT_TRUE(musicState.HasAnyTracks());
+    EXPECT_FALSE(musicState.queueTrackIds.empty());
+    EXPECT_EQ(musicState.CurrentTrack().title, "Track 0000");
+
+    // Flip Queue renders actual track titles even when musicState.tracks is empty.
+    WorkbenchNowPlayingScreen np(h.wbTheme, musicState, &presenter);
+    np.BuildView(h.host, h.app.State().displayProfile);
+    np.HandleAction(1);  // kActFlip
+    np.SyncFromState();
+    std::string flipText;
+    collectLabels(h.host, flipText);
+    EXPECT_NE(flipText.find("Track 0000"), std::string::npos);
+    np.DestroyView();
+    lv_obj_clean(h.host);
 }
 
 TEST(WorkbenchFlowTest, LibraryIndexStoreConcurrentReadsAreRaceFree) {
@@ -1582,6 +1634,53 @@ TEST(WorkbenchFlowTest, UnifiedDiskIndexSortsAlphabeticallyAndWindowsAllLists) {
     classicList.FocusIndex(30U);
     EXPECT_EQ(classicList.FocusedIndex(), 30U);
     lv_group_delete(grp);
+}
+
+TEST(WorkbenchFlowTest, FlipQueueAndClassicQueueAndRateTraverseExternalsWithoutFocusTrap) {
+    HeadlessHarness h(320, 240);
+    ASSERT_TRUE(h.display.IsInitialized());
+    MusicViewState musicState{};
+    for (uint32_t i = 0; i < 20U; ++i) {
+        musicState.tracks.push_back(
+            TrackInfo{1U + i, "Track " + std::to_string(i), "Artist", "Album", "Genre", 90});
+        musicState.queue.push_back(i);
+    }
+    musicState.queueCursor = 0;
+
+    // 1. Modern Flip Queue: real encoder walk from +Playlist (index 6) crosses cleanly into
+    //    queue row 0 (index 7) -> row 1 (index 8) -> row 0 (index 7) -> +Playlist (index 6).
+    WorkbenchNowPlayingScreen np(h.wbTheme, musicState);
+    np.BuildView(h.host, h.app.State().displayProfile);
+    np.HandleAction(1);  // kActFlip
+    np.SyncFromState();
+    np.SetFocusIndex(6U);  // +Playlist
+    EXPECT_EQ(np.FocusIndex(), 6U);
+    lv_group_focus_next(np.Group());
+    EXPECT_EQ(np.FocusIndex(), 7U);  // Queue row 0 (no bounce-back!)
+    lv_group_focus_next(np.Group());
+    EXPECT_EQ(np.FocusIndex(), 8U);  // Queue row 1
+    lv_group_focus_prev(np.Group());
+    EXPECT_EQ(np.FocusIndex(), 7U);  // Queue row 0
+    lv_group_focus_prev(np.Group());
+    EXPECT_EQ(np.FocusIndex(), 6U);  // Back onto +Playlist cleanly
+    np.DestroyView();
+    lv_obj_clean(h.host);
+
+    // 2. Classic QueueAndRateScreen: Star 5 (index 4) crosses cleanly into row 0 (index 5)
+    //    -> row 1 (index 6) -> row 0 (index 5) -> Star 5 (index 4).
+    QueueAndRateScreen classicQueue(h.classicTheme, musicState);
+    classicQueue.BuildView(h.host, h.app.State().displayProfile);
+    classicQueue.SetFocusIndex(4U);  // Star 5
+    EXPECT_EQ(classicQueue.FocusIndex(), 4U);
+    lv_group_focus_next(classicQueue.Group());
+    EXPECT_EQ(classicQueue.FocusIndex(), 5U);  // Queue row 0 (no bounce-back!)
+    lv_group_focus_next(classicQueue.Group());
+    EXPECT_EQ(classicQueue.FocusIndex(), 6U);  // Queue row 1
+    lv_group_focus_prev(classicQueue.Group());
+    EXPECT_EQ(classicQueue.FocusIndex(), 5U);  // Queue row 0
+    lv_group_focus_prev(classicQueue.Group());
+    EXPECT_EQ(classicQueue.FocusIndex(), 4U);  // Back onto Star 5 cleanly
+    classicQueue.DestroyView();
 }
 
 }  // namespace

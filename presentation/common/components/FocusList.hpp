@@ -72,6 +72,7 @@ private:
     lv_obj_t* nextSentinel_ = nullptr;
     bool windowed_ = false;
     bool suppressSentinel_ = false;
+    bool poolHasFocus_ = false;
     int32_t selectedRow_ = 0;
     int32_t topRow_ = 0;
     std::size_t activeIndex_ = 0;

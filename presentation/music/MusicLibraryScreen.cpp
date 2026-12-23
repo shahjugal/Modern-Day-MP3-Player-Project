@@ -104,29 +104,74 @@ void MusicLibraryScreen::PopulateItems() {
         actions_.push_back(RowAction{RowKind::Info, {}, 0, 0});
     }
 
+    const bool useDisk = (presenter_ != nullptr && presenter_->UseDiskIndex());
     const bool showGroups =
         filter_.empty() &&
         (category_ == MusicCategory::Albums || category_ == MusicCategory::Artists ||
          category_ == MusicCategory::Genres || category_ == MusicCategory::Playlists);
 
-    if (!showGroups) {
-        subsetIndices_ = state_.TracksMatching(category_, filter_);
-    }
-
-    if (!subsetIndices_.empty() || !state_.tracks.empty()) {
-        items.push_back({LV_SYMBOL_SHUFFLE, "Shuffle", ""});
-        actions_.push_back(RowAction{RowKind::Shuffle, {}, 0, 0});
-    }
-
-    if (category_ == MusicCategory::Playlists && filter_.empty()) {
-        items.push_back({LV_SYMBOL_PLUS, "+ New Playlist", ""});
-        actions_.push_back(RowAction{RowKind::NewPlaylist, {}, 0, 0});
-    }
-
-    if (showGroups) {
-        AppendGroupRows(items);
+    if (useDisk && category_ == MusicCategory::AllSongs && filter_.empty()) {
+        const uint32_t total = presenter_->TotalTrackCount();
+        if (total > 1U) {
+            items.push_back({LV_SYMBOL_SHUFFLE, "Shuffle All", ""});
+            actions_.push_back(RowAction{RowKind::Shuffle, {}, 0, 0});
+        }
+        for (uint32_t i = 0; i < total; ++i) {
+            TrackInfo t{};
+            if (presenter_->FetchPagedTrackAt(i, t)) {
+                items.push_back(
+                    {LV_SYMBOL_AUDIO, t.title, MusicViewState::FormatDuration(t.durationSec)});
+                actions_.push_back(RowAction{RowKind::Track, {}, i, i});
+            }
+        }
+    } else if (useDisk && showGroups && category_ != MusicCategory::Playlists) {
+        const uint32_t count = presenter_->GroupCount(category_);
+        for (uint32_t i = 0; i < count; ++i) {
+            PagedGroupInfo g{};
+            if (presenter_->FetchPagedGroupAt(category_, i, g)) {
+                items.push_back({LV_SYMBOL_LIST, g.name, LV_SYMBOL_RIGHT});
+                actions_.push_back(RowAction{RowKind::SubGroup,
+                                             "#grp:" + std::to_string(i) + ":" + g.name, 0, 0});
+            }
+        }
+    } else if (useDisk && !filter_.empty() && filter_.compare(0, 5, "#grp:") == 0) {
+        const std::size_t sep = filter_.find(':', 5);
+        uint32_t grpIdx = 0U;
+        if (sep != std::string::npos) {
+            grpIdx = static_cast<uint32_t>(std::stoul(filter_.substr(5, sep - 5)));
+        }
+        PagedGroupInfo g{};
+        const uint32_t grpCount =
+            presenter_->FetchPagedGroupAt(category_, grpIdx, g) ? g.trackCount : 0U;
+        if (grpCount > 1U) {
+            items.push_back({LV_SYMBOL_SHUFFLE, "Shuffle " + g.name, ""});
+            actions_.push_back(RowAction{RowKind::Shuffle, filter_, grpIdx, 0});
+        }
+        for (uint32_t i = 0; i < grpCount; ++i) {
+            TrackInfo t{};
+            if (presenter_->FetchPagedGroupTrackAt(category_, grpIdx, i, t)) {
+                items.push_back(
+                    {LV_SYMBOL_AUDIO, t.title, MusicViewState::FormatDuration(t.durationSec)});
+                actions_.push_back(RowAction{RowKind::Track, filter_, grpIdx, i});
+            }
+        }
     } else {
-        AppendTrackRows(items, subsetIndices_);
+        if (!showGroups) {
+            subsetIndices_ = state_.TracksMatching(category_, filter_);
+        }
+        if (!showGroups && subsetIndices_.size() > 1U) {
+            items.push_back({LV_SYMBOL_SHUFFLE, "Shuffle", ""});
+            actions_.push_back(RowAction{RowKind::Shuffle, {}, 0, 0});
+        }
+        if (category_ == MusicCategory::Playlists && filter_.empty()) {
+            items.push_back({LV_SYMBOL_PLUS, "+ New Playlist", ""});
+            actions_.push_back(RowAction{RowKind::NewPlaylist, {}, 0, 0});
+        }
+        if (showGroups) {
+            AppendGroupRows(items);
+        } else {
+            AppendTrackRows(items, subsetIndices_);
+        }
     }
 
     if (items.empty()) {
@@ -183,7 +228,11 @@ void MusicLibraryScreen::HandleRowActivated(std::size_t index) {
     }
 
     if (action.kind == RowKind::Shuffle) {
-        if (presenter_ != nullptr && !subsetIndices_.empty()) {
+        if (presenter_ != nullptr && presenter_->UseDiskIndex() &&
+            action.filter.compare(0, 5, "#grp:") == 0) {
+            presenter_->PlayPagedGroupTrackAt(category_, static_cast<uint32_t>(action.trackIndex),
+                                              0U, /*shuffleNow=*/true);
+        } else if (presenter_ != nullptr && !subsetIndices_.empty()) {
             presenter_->PlaySubset(subsetIndices_, 0, true);
         } else if (presenter_ != nullptr) {
             presenter_->ShuffleAll();
@@ -214,7 +263,14 @@ void MusicLibraryScreen::HandleRowActivated(std::size_t index) {
         return;
     }
 
-    if (presenter_ != nullptr) {
+    if (presenter_ != nullptr && presenter_->UseDiskIndex() &&
+        action.filter.compare(0, 5, "#grp:") == 0) {
+        presenter_->PlayPagedGroupTrackAt(category_, static_cast<uint32_t>(action.trackIndex),
+                                          static_cast<uint32_t>(action.subsetPos), false);
+    } else if (presenter_ != nullptr && presenter_->UseDiskIndex() &&
+               category_ == MusicCategory::AllSongs && filter_.empty()) {
+        presenter_->PlayPagedTrackAt(static_cast<uint32_t>(action.subsetPos), false);
+    } else if (presenter_ != nullptr) {
         presenter_->PlaySubset(subsetIndices_, action.subsetPos, false);
     } else {
         state_.SelectTrack(action.trackIndex);

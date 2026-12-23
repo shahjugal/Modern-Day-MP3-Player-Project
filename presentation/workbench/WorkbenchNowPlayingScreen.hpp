@@ -175,6 +175,7 @@ private:
     int32_t flipSelectedRow_ = 0;
     int32_t flipTopRow_ = 0;
     bool flipSuppressSentinel_ = false;
+    bool flipPoolHasFocus_ = false;
     void BindFlipQueueWindow();
     std::array<lv_obj_t*, 3> queueEqBars_{};
     uint8_t queueEqPhase_ = 0;

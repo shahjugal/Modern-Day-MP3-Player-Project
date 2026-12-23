@@ -76,6 +76,13 @@ core::NowPlayingLayout WorkbenchNowPlayingScreen::ActiveLayout() const {
 
 uint64_t WorkbenchNowPlayingScreen::ComputeQueueSignature() const {
     uint64_t h = 1469598103934665603ULL;
+    if (!state_.queueTrackIds.empty()) {
+        for (uint32_t id : state_.queueTrackIds) {
+            h ^= static_cast<uint64_t>(id + 1U);
+            h *= 1099511628211ULL;
+        }
+        return h;
+    }
     for (std::size_t idx : state_.queue) {
         h ^= static_cast<uint64_t>(idx + 1U);
         h *= 1099511628211ULL;
@@ -205,6 +212,7 @@ void WorkbenchNowPlayingScreen::DestroyView() {
     flipPrevSentinel_ = nullptr;
     flipAnchorSentinel_ = nullptr;
     flipNextSentinel_ = nullptr;
+    flipPoolHasFocus_ = false;
     queueEqBars_.fill(nullptr);
     bgHost_ = nullptr;
     bgGif_ = nullptr;
@@ -262,10 +270,10 @@ std::size_t WorkbenchNowPlayingScreen::FocusIndex() const {
 }
 
 void WorkbenchNowPlayingScreen::SetFocusIndex(std::size_t index) {
+    const std::size_t qSize = MusicViewState::QueueSize(state_);
     if (flipped_ && !flipPool_.empty() && index >= focusables_.size()) {
-        const std::size_t qSize = state_.queue.size();
-        const std::size_t rel = std::min<std::size_t>(index - focusables_.size(),
-                                                      qSize > 0U ? qSize - 1U : 0U);
+        const std::size_t rel =
+            std::min<std::size_t>(index - focusables_.size(), qSize > 0U ? qSize - 1U : 0U);
         flipSelectedRow_ = static_cast<int32_t>(rel);
         const int32_t poolSz = static_cast<int32_t>(flipPool_.size());
         const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(qSize) - poolSz);
@@ -276,6 +284,7 @@ void WorkbenchNowPlayingScreen::SetFocusIndex(std::size_t index) {
         }
         flipTopRow_ = std::clamp<int32_t>(flipTopRow_, 0, maxTop);
         savedFocusIndex_ = focusables_.size() + rel;
+        flipPoolHasFocus_ = true;
         if (group_ != nullptr && flipAnchorSentinel_ != nullptr) {
             flipSuppressSentinel_ = true;
             lv_group_focus_obj(flipAnchorSentinel_);
@@ -284,6 +293,7 @@ void WorkbenchNowPlayingScreen::SetFocusIndex(std::size_t index) {
         BindFlipQueueWindow();
         return;
     }
+    flipPoolHasFocus_ = false;
     if (focusables_.empty()) {
         savedFocusIndex_ = 0;
         return;
@@ -371,7 +381,7 @@ void WorkbenchNowPlayingScreen::SyncFromState() {
         lastDisplayAwake_ = state_.displayAwake;
         UpdatePlaybackPausing();
     }
-    const uint32_t curId = state_.tracks.empty() ? 0U : state_.CurrentTrack().id;
+    const uint32_t curId = state_.HasAnyTracks() ? state_.CurrentTrack().id : 0U;
     const bool needArtRefresh = (curId != lastTrackId_) || !artAttempted_ ||
                                 (state_.animatedArtworkEnabled != lastAnimEnabled_);
     if (needArtRefresh) {
@@ -458,7 +468,7 @@ void WorkbenchNowPlayingScreen::HandlePickPlaylist(uint32_t playlistId) {
 }
 
 void WorkbenchNowPlayingScreen::HandleSeekRatio(float ratio) {
-    if (state_.tracks.empty()) {
+    if (!state_.HasAnyTracks()) {
         return;
     }
     const int64_t targetMs =
@@ -620,7 +630,8 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
     lv_obj_set_flex_flow(scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(scroll, LV_DIR_NONE);
 
-    if (state_.queue.empty()) {
+    const std::size_t qSize = MusicViewState::QueueSize(state_);
+    if (qSize == 0U) {
         lv_obj_t* empty = lv_label_create(scroll);
         lv_label_set_text(empty, "Queue is empty");
         lv_obj_set_style_text_color(empty, lv_color_hex(kNpMuted), LV_PART_MAIN);
@@ -684,7 +695,7 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
     const std::size_t fitRows =
         std::max<std::size_t>(1U, static_cast<std::size_t>(availH / (rowH + rowGap)));
     const std::size_t cap = std::min<std::size_t>(
-        state_.queue.size(),
+        qSize,
         std::min(fitRows, ListWindowMetrics::ForLayout(profile_.layoutClass).maxVisibleRows));
     flipPool_.clear();
     flipPool_.reserve(cap);
@@ -743,9 +754,9 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
         flipPool_.push_back(r);
     }
 
-    flipSelectedRow_ = static_cast<int32_t>(std::min(state_.queueCursor, state_.queue.size() - 1U));
+    flipSelectedRow_ = static_cast<int32_t>(std::min(state_.queueCursor, qSize - 1U));
     const int32_t poolSz = static_cast<int32_t>(flipPool_.size());
-    const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(state_.queue.size()) - poolSz);
+    const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(qSize) - poolSz);
     flipTopRow_ = std::clamp<int32_t>(flipSelectedRow_ - poolSz / 2, 0, maxTop);
     BindFlipQueueWindow();
     if (state_.isPlaying) {
@@ -755,23 +766,33 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
 
 void WorkbenchNowPlayingScreen::BindFlipQueueWindow() {
     queueEqBars_.fill(nullptr);
-    const bool queueHasFocus = (group_ != nullptr && flipAnchorSentinel_ != nullptr &&
-                                lv_group_get_focused(group_) == flipAnchorSentinel_);
+    const std::size_t qSize = MusicViewState::QueueSize(state_);
+    const bool queueHasFocus = flipPoolHasFocus_ && (group_ != nullptr && flipAnchorSentinel_ != nullptr &&
+                                                     lv_group_get_focused(group_) == flipAnchorSentinel_);
     for (std::size_t s = 0; s < flipPool_.size(); ++s) {
         FlipQueueRow& r = flipPool_[s];
         const int32_t qPos = flipTopRow_ + static_cast<int32_t>(s);
-        if (qPos < 0 || static_cast<std::size_t>(qPos) >= state_.queue.size()) {
+        if (qPos < 0 || static_cast<std::size_t>(qPos) >= qSize) {
             lv_obj_set_hidden(r.btn, true);
             r.boundQueuePos = -1;
             continue;
         }
-        const std::size_t tIdx = state_.queue[static_cast<std::size_t>(qPos)];
-        if (tIdx >= state_.tracks.size()) {
+        TrackInfo qt{};
+        bool ok = false;
+        if (presenter_ != nullptr) {
+            ok = presenter_->FetchQueueTrackAt(static_cast<std::size_t>(qPos), qt);
+        } else if (static_cast<std::size_t>(qPos) < state_.queue.size()) {
+            const std::size_t tIdx = state_.queue[static_cast<std::size_t>(qPos)];
+            if (tIdx < state_.tracks.size()) {
+                qt = state_.tracks[tIdx];
+                ok = true;
+            }
+        }
+        if (!ok) {
             lv_obj_set_hidden(r.btn, true);
             continue;
         }
         lv_obj_set_hidden(r.btn, false);
-        const TrackInfo& qt = state_.tracks[tIdx];
         const bool isCur = (static_cast<std::size_t>(qPos) == state_.queueCursor);
         const bool isFocused = queueHasFocus && (qPos == flipSelectedRow_);
 
@@ -803,7 +824,13 @@ void WorkbenchNowPlayingScreen::BindFlipQueueWindow() {
 }
 
 void WorkbenchNowPlayingScreen::HandleFlipSentinel(int direction) {
-    if (flipSuppressSentinel_ || state_.queue.empty()) {
+    const std::size_t qSize = MusicViewState::QueueSize(state_);
+    if (flipSuppressSentinel_ || qSize == 0U) {
+        return;
+    }
+    // Entering from an external sibling (e.g., +Playlist or Cover): land cleanly on row 0 / last.
+    if (!flipPoolHasFocus_) {
+        SetFocusIndex(focusables_.size() + (direction < 0 ? 0U : (qSize - 1U)));
         return;
     }
     const int32_t next = flipSelectedRow_ + direction;
@@ -813,16 +840,20 @@ void WorkbenchNowPlayingScreen::HandleFlipSentinel(int direction) {
         }
         return;
     }
-    const int32_t clamped = std::min<int32_t>(next, static_cast<int32_t>(state_.queue.size()) - 1);
-    SetFocusIndex(focusables_.size() + static_cast<std::size_t>(clamped));
+    if (next >= static_cast<int32_t>(qSize)) {
+        SetFocusIndex(0U);
+        return;
+    }
+    SetFocusIndex(focusables_.size() + static_cast<std::size_t>(next));
 }
 
 void WorkbenchNowPlayingScreen::ClickFlipSlot(std::size_t slotIndex) {
     if (slotIndex >= flipPool_.size()) {
         return;
     }
+    const std::size_t qSize = MusicViewState::QueueSize(state_);
     const std::size_t qPos = static_cast<std::size_t>(std::max<int32_t>(0, flipTopRow_)) + slotIndex;
-    if (qPos < state_.queue.size()) {
+    if (qPos < qSize) {
         HandleQueueJump(qPos);
     }
 }
@@ -915,7 +946,8 @@ void WorkbenchNowPlayingScreen::BuildPlaylistPickerOverlay(lv_obj_t* parent) {
     };
 
     for (const PlaylistInfo& pl : state_.playlists) {
-        addRow(pl.name, std::to_string(pl.trackIndices.size()) + " tracks", pl.id, false);
+        addRow(pl.name, PluralizeCount(MusicViewState::PlaylistTrackCount(pl), "track", "tracks"),
+               pl.id, false);
     }
     addRow("+ New Playlist", "", 0U, true);
 }
@@ -1118,7 +1150,8 @@ void WorkbenchNowPlayingScreen::RefreshArtBadge(const TrackInfo& track) {
 }
 
 void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
-    const bool hasTracks = !state_.tracks.empty();
+    const bool hasTracks = state_.HasAnyTracks();
+    const std::size_t qSize = MusicViewState::QueueSize(state_);
     const TrackInfo empty{};
     const TrackInfo& tr = hasTracks ? state_.CurrentTrack() : empty;
     const uint32_t dur = std::max<uint32_t>(1U, tr.durationSec);
@@ -1127,7 +1160,7 @@ void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
 
     const bool first = !lastDynamic_.valid;
     const bool queueChanged = first || lastDynamic_.queueCursor != state_.queueCursor ||
-                              lastDynamic_.queueSize != state_.queue.size();
+                              lastDynamic_.queueSize != qSize;
     const bool metaChanged =
         first || lastDynamic_.hasTracks != hasTracks || lastDynamic_.trackId != tr.id;
     const bool progressChanged = metaChanged || lastDynamic_.elapsedSec != elapsed ||
@@ -1150,7 +1183,7 @@ void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
                                 elapsed,
                                 tr.durationSec,
                                 state_.queueCursor,
-                                state_.queue.size(),
+                                qSize,
                                 state_.isPlaying,
                                 state_.shuffleEnabled,
                                 state_.repeatMode,
@@ -1159,7 +1192,7 @@ void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
                                 state_.animatedArtworkEnabled};
 
     if (queueChanged && queueCountLbl_ != nullptr) {
-        const std::size_t total = state_.queue.size();
+        const std::size_t total = qSize;
         const std::size_t pos = total == 0 ? 0 : (state_.queueCursor + 1);
         lv_label_set_text(queueCountLbl_,
                           (std::to_string(pos) + " / " + std::to_string(total)).c_str());

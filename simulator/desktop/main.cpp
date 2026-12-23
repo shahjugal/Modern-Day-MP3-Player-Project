@@ -915,8 +915,10 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                                         classicTheme, states.music, states.settings);
     settingsPresenter.SetSystemStats(&sysStats);
 
+    auto prevClickSound = std::make_shared<player::core::KeyClickSound>(
+        settingsManager.Get().key_click_sound);
     auto applyPolicySettings = [&settingsManager, &input, &wbTheme, &classicTheme, &playback,
-                                &fileSink, &states]() {
+                                &fileSink, &states, &audioOutput, prevClickSound]() {
         const auto& cfg = settingsManager.Get();
         input.SetLongPressThresholdMs(cfg.long_press_ms);
         wbTheme.SetLargeText(cfg.large_text);
@@ -928,6 +930,12 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         }
         playback.SetAudioOptions(cfg.eq_preset, cfg.audio_balance, cfg.mono_audio,
                                  cfg.music_crossfade_sec);
+        const bool sfxOn = (cfg.key_click_sound != player::core::KeyClickSound::Off);
+        audioOutput.SetSfxEnabled(sfxOn);
+        if (cfg.key_click_sound != *prevClickSound && sfxOn) {
+            audioOutput.PlayKeyClick(static_cast<uint8_t>(cfg.key_click_sound));
+        }
+        *prevClickSound = cfg.key_click_sound;
         fileSink.SetAutoPrune(cfg.log_auto_prune);
         states.music.experimentalListThumbnails = cfg.experimental_list_thumbnails;
         states.workout.defaultRestSec = cfg.workout_rest_seconds;
@@ -1190,13 +1198,13 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     navigator.Push(MakeHomeRootScreen(navigator, uiCtx));
     const player::core::StartupScreen startup = settingsManager.Get().startup_screen;
     if (startup == player::core::StartupScreen::NowPlaying && uiCtx.musicState.sdAvailable &&
-        !uiCtx.musicState.tracks.empty()) {
+        uiCtx.musicState.HasAnyTracks()) {
         QueueNowPlaying(navigator, uiCtx);
         navigator.FlushPending();
     } else if (startup == player::core::StartupScreen::Last) {
         const std::string lastScreen = LoadLastTopScreen(internalStorage);
         if (lastScreen == "NowPlaying" && uiCtx.musicState.sdAvailable &&
-            !uiCtx.musicState.tracks.empty()) {
+            uiCtx.musicState.HasAnyTracks()) {
             QueueNowPlaying(navigator, uiCtx);
             navigator.FlushPending();
         } else if (lastScreen == "Music" && uiCtx.musicState.sdAvailable) {

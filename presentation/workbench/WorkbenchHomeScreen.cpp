@@ -743,7 +743,7 @@ std::string WorkbenchHomeScreen::SettingsSubtitle() const {
 }
 
 std::string WorkbenchHomeScreen::PlayingTimeText() const {
-    return musicState_.tracks.empty() ? "0:00"
+    return !musicState_.HasAnyTracks() ? "0:00"
                                       : MusicViewState::FormatDuration(musicState_.elapsedSec);
 }
 
@@ -770,7 +770,7 @@ void WorkbenchHomeScreen::ApplyTextUpdates() {
     const std::string wwText = WideWorkoutCardText();
     const std::string wsText = WideStorageCardText();
 
-    const bool hasTracks = !musicState_.tracks.empty();
+    const bool hasTracks = musicState_.HasAnyTracks();
     const TrackInfo empty{};
     const TrackInfo& tr = hasTracks ? musicState_.CurrentTrack() : empty;
     const std::string npTitle = hasTracks ? tr.title : "No Music Found";
@@ -1004,7 +1004,7 @@ void WorkbenchHomeScreen::UpdateCoverArtwork() {
     if (artBox_ == nullptr || artSizePx_ == 0U) {
         return;
     }
-    if (musicState_.tracks.empty() || !musicState_.sdAvailable) {
+    if (!musicState_.HasAnyTracks() || !musicState_.sdAvailable) {
         if (artAttempted_ || lastTrackId_ != 0U) {
             lastTrackId_ = 0U;
             artAttempted_ = false;

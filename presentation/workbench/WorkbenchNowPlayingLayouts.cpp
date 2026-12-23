@@ -504,12 +504,19 @@ void WorkbenchNowPlayingScreen::BuildUpNextCard(lv_obj_t* parent) {
     lv_obj_set_style_text_font(hdr, &lv_font_montserrat_10, LV_PART_MAIN);
 
     int added = 0;
-    for (std::size_t q = state_.queueCursor + 1; q < state_.queue.size() && added < 8; ++q) {
-        const std::size_t idx = state_.queue[q];
-        if (idx >= state_.tracks.size()) {
+    const std::size_t qSize = MusicViewState::QueueSize(state_);
+    for (std::size_t q = state_.queueCursor + 1; q < qSize && added < 8; ++q) {
+        TrackInfo nt{};
+        bool ok = false;
+        if (presenter_ != nullptr) {
+            ok = presenter_->FetchQueueTrackAt(q, nt);
+        } else if (q < state_.queue.size() && state_.queue[q] < state_.tracks.size()) {
+            nt = state_.tracks[state_.queue[q]];
+            ok = true;
+        }
+        if (!ok) {
             continue;
         }
-        const TrackInfo& nt = state_.tracks[idx];
         lv_obj_t* item = lv_button_create(card);
         lv_obj_set_size(item, LV_PCT(100), LV_SIZE_CONTENT);
         lv_obj_set_style_radius(item, 8, LV_PART_MAIN);

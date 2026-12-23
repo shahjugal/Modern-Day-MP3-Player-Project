@@ -279,8 +279,13 @@ void PickerBackDispatch(void* screen, std::size_t) {
 
 WorkbenchMusicMenuScreen::WorkbenchMusicMenuScreen(WorkbenchTheme& theme, MusicViewState& state,
                                                    ActionCallback onAction,
-                                                   std::function<void()> onBack)
-    : theme_(theme), state_(state), onAction_(std::move(onAction)), onBack_(std::move(onBack)) {}
+                                                   std::function<void()> onBack,
+                                                   MusicPresenter* presenter)
+    : theme_(theme),
+      state_(state),
+      onAction_(std::move(onAction)),
+      onBack_(std::move(onBack)),
+      presenter_(presenter) {}
 
 WorkbenchMusicMenuScreen::~WorkbenchMusicMenuScreen() {
     DestroyView();
@@ -289,13 +294,14 @@ WorkbenchMusicMenuScreen::~WorkbenchMusicMenuScreen() {
 void WorkbenchMusicMenuScreen::BuildView(lv_obj_t* root, const core::DisplayProfile& profile) {
     root_ = root;
     profile_ = profile;
+    const bool useDisk = (presenter_ != nullptr && presenter_->UseDiskIndex());
     builtSdAvailable_ = state_.sdAvailable;
-    lastTrackCount_ = state_.tracks.size();
+    lastTrackCount_ = useDisk ? presenter_->TotalTrackCount() : state_.tracks.size();
     lastPlaylistCount_ = state_.playlists.size();
-    lastRecentCount_ = state_.recentlyPlayed.size();
-    lastCurrentTrackId_ =
-        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
-    lastCurrentTrackTitle_ = state_.tracks.empty() ? std::string() : state_.CurrentTrack().title;
+    lastRecentCount_ =
+        !state_.recentTrackIds.empty() ? state_.recentTrackIds.size() : state_.recentlyPlayed.size();
+    lastCurrentTrackId_ = state_.HasAnyTracks() ? state_.CurrentTrack().id : 0U;
+    lastCurrentTrackTitle_ = state_.HasAnyTracks() ? state_.CurrentTrack().title : std::string();
     lastLightMode_ = theme_.IsLightMode();
     lastLargeText_ = theme_.IsLargeText();
     focusables_.clear();
@@ -353,13 +359,17 @@ void WorkbenchMusicMenuScreen::SyncFromState() {
     if (root_ == nullptr) {
         return;
     }
-    const uint32_t curId =
-        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
-    const std::string curTitle = state_.tracks.empty() ? std::string() : state_.CurrentTrack().title;
+    const bool useDisk = (presenter_ != nullptr && presenter_->UseDiskIndex());
+    const std::size_t trackCount = useDisk ? presenter_->TotalTrackCount() : state_.tracks.size();
+    const std::size_t recentCount =
+        !state_.recentTrackIds.empty() ? state_.recentTrackIds.size() : state_.recentlyPlayed.size();
+    const uint32_t curId = state_.HasAnyTracks() ? state_.CurrentTrack().id : 0U;
+    const std::string curTitle =
+        state_.HasAnyTracks() ? state_.CurrentTrack().title : std::string();
     const bool changed = (state_.sdAvailable != builtSdAvailable_) ||
-                         (state_.tracks.size() != lastTrackCount_) ||
+                         (trackCount != lastTrackCount_) ||
                          (state_.playlists.size() != lastPlaylistCount_) ||
-                         (state_.recentlyPlayed.size() != lastRecentCount_) ||
+                         (recentCount != lastRecentCount_) ||
                          (curId != lastCurrentTrackId_) ||
                          (curTitle != lastCurrentTrackTitle_) ||
                          (theme_.IsLightMode() != lastLightMode_) ||
@@ -403,25 +413,34 @@ void WorkbenchMusicMenuScreen::BuildMenuRows(lv_obj_t* scroll, bool isQvga) {
         MusicMenuAction action;
         bool accent;
     };
+    const bool useDisk = (presenter_ != nullptr && presenter_->UseDiskIndex());
+    const std::size_t artistCount =
+        useDisk ? presenter_->GroupCount(MusicCategory::Artists) : state_.UniqueArtists().size();
+    const std::size_t albumCount =
+        useDisk ? presenter_->GroupCount(MusicCategory::Albums) : state_.UniqueAlbums().size();
+    const std::size_t songCount = useDisk ? presenter_->TotalTrackCount() : state_.tracks.size();
+    const std::size_t genreCount =
+        useDisk ? presenter_->GroupCount(MusicCategory::Genres) : state_.UniqueGenres().size();
+    const std::size_t recentCount =
+        !state_.recentTrackIds.empty() ? state_.recentTrackIds.size() : state_.recentlyPlayed.size();
     const std::string curTitle =
-        state_.tracks.empty() ? "No track loaded" : state_.CurrentTrack().title;
+        state_.HasAnyTracks() ? state_.CurrentTrack().title : "No track loaded";
     const std::vector<EntryDef> entries = {
         {"Now Playing", nullptr, MediaIcon::Play, true, theme_.AccentHex(), curTitle,
          MusicMenuAction::NowPlaying, true},
         {"Playlists", LV_SYMBOL_LIST, MediaIcon::MusicNote, false, 0xBF5AF2U,
-         std::to_string(state_.playlists.size()) + " Playlists", MusicMenuAction::Playlists, false},
+         PluralizeCount(state_.playlists.size(), "Playlist", "Playlists"),
+         MusicMenuAction::Playlists, false},
         {"Artists", nullptr, MediaIcon::Artist, true, 0xFF375FU,
-         std::to_string(state_.UniqueArtists().size()) + " Artists", MusicMenuAction::Artists,
-         false},
+         PluralizeCount(artistCount, "Artist", "Artists"), MusicMenuAction::Artists, false},
         {"Albums", nullptr, MediaIcon::AlbumDisc, true, 0x0A84FFU,
-         std::to_string(state_.UniqueAlbums().size()) + " Albums", MusicMenuAction::Albums, false},
+         PluralizeCount(albumCount, "Album", "Albums"), MusicMenuAction::Albums, false},
         {"Songs", nullptr, MediaIcon::MusicNote, true, 0xFF453AU,
-         std::to_string(state_.tracks.size()) + " Songs", MusicMenuAction::AllSongs, false},
+         PluralizeCount(songCount, "Song", "Songs"), MusicMenuAction::AllSongs, false},
         {"Genres", nullptr, MediaIcon::Tag, true, 0xFF9F0AU,
-         std::to_string(state_.UniqueGenres().size()) + " Genres", MusicMenuAction::Genres, false},
+         PluralizeCount(genreCount, "Genre", "Genres"), MusicMenuAction::Genres, false},
         {"Recently Played", nullptr, MediaIcon::Clock, true, 0x30D158U,
-         std::to_string(state_.recentlyPlayed.size()) + " Tracks", MusicMenuAction::RecentlyPlayed,
-         false},
+         PluralizeCount(recentCount, "Track", "Tracks"), MusicMenuAction::RecentlyPlayed, false},
         {"Shuffle All", nullptr, MediaIcon::Shuffle, true, 0x06B6D4U, "Play library shuffled",
          MusicMenuAction::ShuffleAll, false},
         {"Rescan Library", LV_SYMBOL_REFRESH, MediaIcon::MusicNote, false, 0x8E8E93U,
@@ -588,7 +607,7 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
             }
             out.id = (category_ == MusicCategory::Albums) ? g.coverTrackId : 0U;
             out.title = g.name;
-            out.artist = std::to_string(g.trackCount) + " songs";
+            out.artist = PluralizeCount(g.trackCount, "song", "songs");
             out.durationSec = g.trackCount;
             out.coverPath = (category_ == MusicCategory::Albums) ? g.coverPath : std::string{};
             out.hasEmbeddedArt = (category_ == MusicCategory::Albums) && g.hasEmbeddedArt;
@@ -644,7 +663,7 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
             const GroupRowCache& g = groupRows_[i];
             out = g.coverTrack;
             out.title = g.name;
-            out.artist = std::to_string(g.trackCount) + " tracks";
+            out.artist = PluralizeCount(g.trackCount, "track", "tracks");
             out.durationSec = g.trackCount;
             return true;
         };
@@ -675,7 +694,7 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
                 }
                 const PlaylistInfo& pl = state_.playlists[pIdx];
                 out.title = pl.name;
-                out.artist = std::to_string(pl.trackIndices.size()) + " songs";
+                out.artist = PluralizeCount(MusicViewState::PlaylistTrackCount(pl), "song", "songs");
                 return true;
             };
             src.onPlayAt = [this](uint32_t i) {
@@ -946,7 +965,8 @@ void WorkbenchMusicLibraryScreen::BuildPlaylistRows(lv_obj_t* scroll, bool isQvg
         SetSingleLineLabel(t, &lv_font_montserrat_12);
 
         lv_obj_t* s = lv_label_create(col);
-        lv_label_set_text(s, (std::to_string(pl.trackIndices.size()) + " songs").c_str());
+        lv_label_set_text(
+            s, PluralizeCount(MusicViewState::PlaylistTrackCount(pl), "song", "songs").c_str());
         lv_obj_add_style(s, theme_.LabelMuted(), LV_PART_MAIN);
         SetSingleLineLabel(s, &lv_font_montserrat_12);
 
@@ -959,100 +979,6 @@ void WorkbenchMusicLibraryScreen::BuildPlaylistRows(lv_obj_t* scroll, bool isQvg
         lv_group_add_obj(group_, btn);
         focusables_.push_back(btn);
         actions_.push_back(RowAction{RowKind::SubGroup, pl.name, 0, 0});
-    }
-}
-
-void WorkbenchMusicLibraryScreen::BuildGroupRows(lv_obj_t* scroll, bool isQvga) {
-    std::vector<std::string> names;
-    const char* emptyMsg = "No items yet.";
-    if (category_ == MusicCategory::Albums) {
-        names = state_.UniqueAlbums();
-        emptyMsg = "No albums yet. Add audio files to microSD.";
-    } else if (category_ == MusicCategory::Artists) {
-        names = state_.UniqueArtists();
-        emptyMsg = "No artists yet. Add audio files to microSD.";
-    } else {
-        names = state_.UniqueGenres();
-        emptyMsg = "No genres yet. Add audio files to microSD.";
-    }
-    if (names.empty()) {
-        lv_obj_t* empty = lv_label_create(scroll);
-        lv_label_set_text(empty, emptyMsg);
-        lv_obj_add_style(empty, theme_.LabelMuted(), LV_PART_MAIN);
-        lv_obj_set_style_text_font(empty, theme_.ScaleFont(&lv_font_montserrat_12), LV_PART_MAIN);
-        lv_obj_set_style_pad_all(empty, 8, LV_PART_MAIN);
-        return;
-    }
-
-    int decodeBudget = 4;
-    for (const std::string& name : names) {
-        const auto matchIdx = state_.TracksMatching(category_, name);
-        const std::size_t count = matchIdx.size();
-        lv_obj_t* btn = lv_button_create(scroll);
-        theme_.ApplyContentRowButton(btn, isQvga);
-        lv_obj_set_size(btn, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(btn, isQvga ? 6 : 8, LV_PART_MAIN);
-        lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                              LV_FLEX_ALIGN_CENTER);
-
-        if (category_ == MusicCategory::Albums) {
-            TrackInfo coverTr{};
-            for (std::size_t idx : matchIdx) {
-                if (idx < state_.tracks.size() &&
-                    (!state_.tracks[idx].coverPath.empty() || state_.tracks[idx].hasEmbeddedArt)) {
-                    coverTr = state_.tracks[idx];
-                    break;
-                }
-            }
-            const int32_t boxSz = isQvga ? 30 : 36;
-            lv_obj_t* box = lv_obj_create(btn);
-            lv_obj_set_size(box, boxSz, boxSz);
-            lv_obj_set_style_radius(box, isQvga ? 6 : 8, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(
-                box, lv_color_hex(theme_.IsLightMode() ? 0xE2E8F0U : 0x1F2533U), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_border_width(box, 0, LV_PART_MAIN);
-            lv_obj_set_style_pad_all(box, 0, LV_PART_MAIN);
-            lv_obj_set_style_clip_corner(box, true, LV_PART_MAIN);
-            lv_obj_set_scrollable(box, false);
-            lv_obj_set_clickable(box, false);
-            const lv_image_dsc_t* dsc = nullptr;
-            const bool canArt = state_.experimentalListThumbnails && presenter_ != nullptr &&
-                                (!coverTr.coverPath.empty() || coverTr.hasEmbeddedArt);
-            if (canArt && thumbCache_.LookupOrDecode(coverTr, presenter_, decodeBudget, dsc) &&
-                dsc != nullptr) {
-                lv_obj_t* img = lv_image_create(box);
-                lv_image_set_src(img, dsc);
-                lv_obj_set_size(img, boxSz, boxSz);
-                lv_obj_center(img);
-            } else {
-                lv_obj_t* ico = CreateMediaIcon(box, MediaIcon::AlbumDisc, theme_.MutedHex(),
-                                                isQvga ? 16 : 18);
-                lv_obj_center(ico);
-            }
-        }
-
-        lv_obj_t* col = MakeTextColumn(btn);
-        lv_obj_t* t = lv_label_create(col);
-        lv_label_set_text(t, name.c_str());
-        lv_obj_add_style(t, theme_.LabelPrimary(), LV_PART_MAIN);
-        SetSingleLineLabel(t, &lv_font_montserrat_12);
-
-        lv_obj_t* s = lv_label_create(col);
-        lv_label_set_text(s, (std::to_string(count) + " tracks").c_str());
-        lv_obj_add_style(s, theme_.LabelMuted(), LV_PART_MAIN);
-        SetSingleLineLabel(s, &lv_font_montserrat_12);
-
-        lv_obj_t* chev = lv_label_create(btn);
-        lv_label_set_text(chev, LV_SYMBOL_RIGHT);
-        lv_obj_add_style(chev, theme_.LabelMuted(), LV_PART_MAIN);
-        lv_obj_set_style_text_font(chev, &lv_font_montserrat_12, LV_PART_MAIN);
-
-        AttachClick(btn, this, actions_.size(), &LibRowDispatch);
-        lv_group_add_obj(group_, btn);
-        focusables_.push_back(btn);
-        actions_.push_back(RowAction{RowKind::SubGroup, name, 0, 0});
     }
 }
 
@@ -1167,6 +1093,58 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
             }
         };
         SetVirtualTrackSource(std::move(src));
+    } else if (!hasVirtualSource_ && presenter_ != nullptr &&
+               category_ == MusicCategory::RecentlyPlayed && !state_.recentTrackIds.empty()) {
+        const std::vector<uint32_t> ids = state_.recentTrackIds;
+        VirtualTrackSource src{};
+        src.totalCount = static_cast<uint32_t>(ids.size());
+        src.allowShuffle = (src.totalCount > 1U);
+        src.shuffleLabel = "Shuffle Recent";
+        src.fetchAt = [this, ids](uint32_t i, TrackInfo& out) {
+            return i < ids.size() && presenter_->FetchTrackById(ids[i], out);
+        };
+        src.onPlayAt = [this, ids](uint32_t i) {
+            presenter_->PlayTrackIds(ids, i, false);
+            if (onOpenNowPlaying_) {
+                onOpenNowPlaying_();
+            }
+        };
+        src.onShuffle = [this, ids]() {
+            presenter_->PlayTrackIds(ids, 0U, true);
+            if (onOpenNowPlaying_) {
+                onOpenNowPlaying_();
+            }
+        };
+        SetVirtualTrackSource(std::move(src));
+    } else if (!hasVirtualSource_ && presenter_ != nullptr &&
+               category_ == MusicCategory::Playlists && !filter_.empty()) {
+        for (const PlaylistInfo& pl : state_.playlists) {
+            if (pl.name != filter_ || pl.trackIds.empty()) {
+                continue;
+            }
+            const std::vector<uint32_t> ids = pl.trackIds;
+            VirtualTrackSource src{};
+            src.totalCount = static_cast<uint32_t>(ids.size());
+            src.allowShuffle = (src.totalCount > 1U);
+            src.shuffleLabel = "Shuffle " + pl.name;
+            src.fetchAt = [this, ids](uint32_t i, TrackInfo& out) {
+                return i < ids.size() && presenter_->FetchTrackById(ids[i], out);
+            };
+            src.onPlayAt = [this, ids](uint32_t i) {
+                presenter_->PlayTrackIds(ids, i, false);
+                if (onOpenNowPlaying_) {
+                    onOpenNowPlaying_();
+                }
+            };
+            src.onShuffle = [this, ids]() {
+                presenter_->PlayTrackIds(ids, 0U, true);
+                if (onOpenNowPlaying_) {
+                    onOpenNowPlaying_();
+                }
+            };
+            SetVirtualTrackSource(std::move(src));
+            break;
+        }
     }
     isTrackListMode_ = true;
     uint32_t trackCount = 0;
@@ -1349,7 +1327,7 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
                               : static_cast<uint32_t>(subsetIndices_.size());
         lv_label_set_text(row.titleLbl, shLabel.c_str());
         lv_obj_add_style(row.titleLbl, theme_.LabelAccent(), LV_PART_MAIN);
-        lv_label_set_text(row.artistLbl, (std::to_string(shCount) + " tracks").c_str());
+        lv_label_set_text(row.artistLbl, PluralizeCount(shCount, "track", "tracks").c_str());
         lv_obj_set_hidden(row.badge, true);
         lv_label_set_text(row.durLbl, "");
         return;
@@ -1362,9 +1340,7 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
     row.hasTrack = true;
     const bool isGroupMode = hasVirtualSource_ && virtualSource_.isGroupRows;
     const uint32_t curId =
-        (isGroupMode || (state_.tracks.empty() && !state_.hasActiveTrack))
-            ? 0U
-            : state_.CurrentTrack().id;
+        (isGroupMode || !state_.HasAnyTracks()) ? 0U : state_.CurrentTrack().id;
     const bool isCur = (!isGroupMode && tr.id != 0U && tr.id == curId);
     row.isCurrent = isCur;
     if (isCur) {
@@ -1724,9 +1700,12 @@ void WorkbenchPlaylistPickerScreen::BuildView(lv_obj_t* root, const core::Displa
     lv_obj_set_style_bg_opa(scroll_, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(scroll_, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(scroll_, 3, LV_PART_MAIN);
+    lv_obj_set_style_pad_right(scroll_, 10, LV_PART_MAIN);
     lv_obj_set_style_pad_row(scroll_, 4, LV_PART_MAIN);
     lv_obj_set_flex_flow(scroll_, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(scroll_, LV_DIR_NONE);
+    scrollTrack_ = nullptr;
+    scrollThumb_ = nullptr;
     RebuildTrackList();
     SetFocusIndex(savedFocusIndex_);
 }
@@ -1738,6 +1717,8 @@ void WorkbenchPlaylistPickerScreen::DestroyView() {
     prevSentinel_ = nullptr;
     anchorSentinel_ = nullptr;
     nextSentinel_ = nullptr;
+    scrollTrack_ = nullptr;
+    scrollThumb_ = nullptr;
     saveBtn_ = nullptr;
     saveBtnLabel_ = nullptr;
     scroll_ = nullptr;
@@ -1949,11 +1930,54 @@ void WorkbenchPlaylistPickerScreen::RebuildTrackList() {
         AttachClick(r.btn, this, s, &PickerPoolClickDispatch);
         pickerPool_.push_back(r);
     }
+    const int32_t trackH = std::max<int32_t>(24, availH);
+    scrollTrack_ = lv_obj_create(scroll_);
+    lv_obj_set_ignore_layout(scrollTrack_, true);
+    lv_obj_set_size(scrollTrack_, 4, trackH);
+    lv_obj_align(scrollTrack_, LV_ALIGN_TOP_RIGHT, 8, 0);
+    lv_obj_set_style_bg_color(scrollTrack_, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scrollTrack_, theme_.IsLightMode() ? 22U : 26U, LV_PART_MAIN);
+    lv_obj_set_style_radius(scrollTrack_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_border_width(scrollTrack_, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(scrollTrack_, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(scrollTrack_, false);
+    lv_obj_set_clickable(scrollTrack_, false);
+    scrollThumb_ = lv_obj_create(scrollTrack_);
+    lv_obj_set_size(scrollThumb_, 4, 20);
+    lv_obj_set_style_bg_color(scrollThumb_,
+                              lv_color_hex(theme_.IsLightMode() ? 0x475569U : 0x94A3B8U),
+                              LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scrollThumb_, 170U, LV_PART_MAIN);
+    lv_obj_set_style_radius(scrollThumb_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_border_width(scrollThumb_, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(scrollThumb_, false);
+    lv_obj_set_clickable(scrollThumb_, false);
+    lv_obj_set_hidden(scrollTrack_, totalRows_ <= pickerPool_.size());
     BindPickerWindow();
 }
 
 void WorkbenchPlaylistPickerScreen::BindPickerWindow() {
     RefreshMetaWindow();
+    if (scrollTrack_ != nullptr && scrollThumb_ != nullptr && !pickerPool_.empty()) {
+        const uint32_t poolSz = static_cast<uint32_t>(pickerPool_.size());
+        if (totalRows_ <= poolSz) {
+            lv_obj_set_hidden(scrollTrack_, true);
+        } else {
+            lv_obj_set_hidden(scrollTrack_, false);
+            const int32_t trackH =
+                std::max<int32_t>(24, lv_obj_get_style_height(scrollTrack_, LV_PART_MAIN));
+            const int32_t thumbH = std::max<int32_t>(
+                16, static_cast<int32_t>((static_cast<uint64_t>(trackH) * poolSz) / totalRows_));
+            const int32_t maxTop = static_cast<int32_t>(totalRows_ - poolSz);
+            const int32_t y = (maxTop > 0)
+                                  ? static_cast<int32_t>(
+                                        (static_cast<uint64_t>(topRow_) * (trackH - thumbH)) /
+                                        static_cast<uint64_t>(maxTop))
+                                  : 0;
+            lv_obj_set_height(scrollThumb_, thumbH);
+            lv_obj_set_y(scrollThumb_, y);
+        }
+    }
     const int32_t focusTrack = selectedRow_ - 1;
     for (std::size_t s = 0; s < pickerPool_.size(); ++s) {
         PickerRow& r = pickerPool_[s];

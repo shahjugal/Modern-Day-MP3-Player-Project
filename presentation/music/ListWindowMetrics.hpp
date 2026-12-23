@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "core/DisplayProfile.hpp"
 
@@ -29,5 +30,9 @@ struct ListWindowMetrics {
         return {6U, 6};
     }
 };
+
+inline std::string PluralizeCount(std::size_t count, const char* singular, const char* plural) {
+    return std::to_string(count) + " " + (count == 1U ? singular : plural);
+}
 
 }  // namespace player::presentation

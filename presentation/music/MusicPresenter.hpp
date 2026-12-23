@@ -40,7 +40,11 @@ public:
 
     void PlaySubset(const std::vector<std::size_t>& trackIndices, std::size_t startPos,
                     bool shuffleNow);
+    void PlayTrackIds(const std::vector<uint32_t>& trackIds, std::size_t startPos,
+                      bool shuffleNow);
     bool FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out);
+    bool FetchTrackById(uint32_t trackId, TrackInfo& out) const;
+    bool FetchQueueTrackAt(std::size_t queuePos, TrackInfo& out) const;
     void PlayPagedTrackAt(uint32_t sortedIndex, bool shuffleNow = false);
     uint32_t GroupCount(MusicCategory category) const;
     bool FetchPagedGroupAt(MusicCategory category, uint32_t groupIndex, PagedGroupInfo& out) const;

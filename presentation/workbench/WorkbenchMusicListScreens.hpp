@@ -31,7 +31,8 @@ public:
     using ActionCallback = std::function<void(MusicMenuAction)>;
 
     WorkbenchMusicMenuScreen(WorkbenchTheme& theme, MusicViewState& state, ActionCallback onAction,
-                             std::function<void()> onBack = {});
+                             std::function<void()> onBack = {},
+                             MusicPresenter* presenter = nullptr);
     ~WorkbenchMusicMenuScreen() override;
 
     std::string Title() const override { return "Music"; }
@@ -55,6 +56,7 @@ private:
     MusicViewState& state_;
     ActionCallback onAction_;
     std::function<void()> onBack_;
+    MusicPresenter* presenter_ = nullptr;
 
     core::DisplayProfile profile_ = core::DisplayProfile::FromDimensions(480, 320);
     lv_obj_t* root_ = nullptr;
@@ -155,7 +157,6 @@ private:
     };
 
     void BuildSdRemovedCard(lv_obj_t* root);
-    void BuildGroupRows(lv_obj_t* scroll, bool isQvga);
     void BuildPlaylistRows(lv_obj_t* scroll, bool isQvga);
     void BuildTrackRows(lv_obj_t* root, bool isQvga);
     void BindVirtualWindow(int decodeBudget);
@@ -286,6 +287,8 @@ private:
     lv_obj_t* saveBtn_ = nullptr;
     lv_obj_t* saveBtnLabel_ = nullptr;
     lv_obj_t* scroll_ = nullptr;
+    lv_obj_t* scrollTrack_ = nullptr;
+    lv_obj_t* scrollThumb_ = nullptr;
     lv_obj_t* prevSentinel_ = nullptr;
     lv_obj_t* anchorSentinel_ = nullptr;
     lv_obj_t* nextSentinel_ = nullptr;

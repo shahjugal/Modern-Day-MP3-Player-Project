@@ -49,6 +49,7 @@ struct PlaylistInfo {
     uint32_t id = 0;
     std::string name;
     std::vector<std::size_t> trackIndices;
+    std::vector<uint32_t> trackIds;
 };
 
 // Pure non-LVGL dummy state shared across Music screens and global transport hotkeys.
@@ -56,7 +57,9 @@ struct MusicViewState {
     std::vector<TrackInfo> tracks;
     std::vector<PlaylistInfo> playlists;
     std::vector<std::size_t> queue;
+    std::vector<uint32_t> queueTrackIds;
     std::vector<std::size_t> recentlyPlayed;
+    std::vector<uint32_t> recentTrackIds;
 
     std::size_t queueCursor = 0;
     uint32_t elapsedSec = 74;
@@ -100,6 +103,15 @@ struct MusicViewState {
     static const char* BgTierName(ArtworkBgTier tier);
     static const char* CategoryTitle(MusicCategory category);
     static std::string FormatDuration(uint32_t totalSec);
+    static std::size_t PlaylistTrackCount(const PlaylistInfo& pl) {
+        return !pl.trackIds.empty() ? pl.trackIds.size() : pl.trackIndices.size();
+    }
+    static std::size_t QueueSize(const MusicViewState& st) {
+        return !st.queueTrackIds.empty() ? st.queueTrackIds.size() : st.queue.size();
+    }
+    bool HasAnyTracks() const {
+        return !tracks.empty() || hasActiveTrack || totalTrackCount > 0U;
+    }
 
     std::vector<std::string> UniqueAlbums() const;
     std::vector<std::string> UniqueArtists() const;

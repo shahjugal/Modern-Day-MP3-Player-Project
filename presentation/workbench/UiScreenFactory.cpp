@@ -31,7 +31,8 @@ std::unique_ptr<IScreen> UiScreenFactory::MakeMusicMenu(
     std::function<void()> onBack) {
     if (ctx.style == core::UiStyle::Modern) {
         return std::make_unique<WorkbenchMusicMenuScreen>(ctx.wbTheme, ctx.musicState,
-                                                          std::move(onAction), std::move(onBack));
+                                                          std::move(onAction), std::move(onBack),
+                                                          &ctx.musicPresenter);
     }
     return std::make_unique<MusicMenuScreen>(ctx.classicTheme, ctx.musicState, std::move(onAction),
                                              /*showRescan=*/true);

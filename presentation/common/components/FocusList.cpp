@@ -333,6 +333,7 @@ void FocusList::FocusIndex(std::size_t index) {
             suppressSentinel_ = true;
             lv_group_focus_obj(anchorSentinel_);
             suppressSentinel_ = false;
+            poolHasFocus_ = true;
         }
         BindPoolWindow();
         if (onFocusChange_) {
@@ -396,8 +397,32 @@ void FocusList::HandleSentinelFocus(int direction) {
     if (suppressSentinel_ || !windowed_ || items_.empty()) {
         return;
     }
-    const int32_t maxRow = static_cast<int32_t>(items_.size()) - 1;
-    const int32_t next = std::clamp<int32_t>(selectedRow_ + direction, 0, maxRow);
+    // Entering from an external sibling (e.g., Star 5 on QueueAndRateScreen): land cleanly
+    // on row 0 (from prevSentinel_) or last row (from nextSentinel_) instead of bouncing back.
+    if (!poolHasFocus_) {
+        FocusIndex(direction < 0 ? 0U : (items_.size() - 1U));
+        return;
+    }
+    const int32_t next = selectedRow_ + direction;
+    if (next < 0 || next >= static_cast<int32_t>(items_.size())) {
+        poolHasFocus_ = false;
+        if (group_ != nullptr) {
+            suppressSentinel_ = true;
+            if (direction < 0) {
+                lv_group_focus_prev(group_);
+            } else {
+                lv_group_focus_next(group_);
+            }
+            lv_obj_t* landed = lv_group_get_focused(group_);
+            suppressSentinel_ = false;
+            if (landed == prevSentinel_ || landed == nextSentinel_ || landed == anchorSentinel_) {
+                FocusIndex(direction < 0 ? (items_.size() - 1U) : 0U);
+                return;
+            }
+            BindPoolWindow();
+        }
+        return;
+    }
     FocusIndex(static_cast<std::size_t>(next));
 }
 
