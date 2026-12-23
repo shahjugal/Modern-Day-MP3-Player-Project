@@ -128,6 +128,7 @@ if(PLAYER_BUILD_SIMULATOR)
 
     add_executable(player_integration_tests
         integration/WorkbenchFlowTest.cpp
+        integration/WorkoutServiceTest.cpp
     )
 
     target_link_libraries(player_integration_tests

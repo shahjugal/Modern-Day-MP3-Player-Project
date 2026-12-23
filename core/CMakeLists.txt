@@ -13,6 +13,9 @@ add_library(player_core STATIC
     application/settings/SettingsManager.cpp
     application/workout/WorkoutDefaults.cpp
     application/workout/WorkoutJson.cpp
+    application/workout/WorkoutService.cpp
+    application/workout/WorkoutStore.cpp
+    application/workout/WorkoutTransferService.cpp
     src/App.cpp
     src/DisplayProfile.cpp
 )
