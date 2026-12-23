@@ -43,6 +43,7 @@ endif()
 add_library(player_presentation STATIC
     common/components/BootScreen.cpp
     common/components/FocusList.cpp
+    common/components/SentinelRing.cpp
     common/components/StatusBar.cpp
     common/fs/LvglStorageBridge.cpp
     common/navigation/Navigator.cpp

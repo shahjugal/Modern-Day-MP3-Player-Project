@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "application/music/ArtworkPolicy.hpp"
+#include "common/components/SentinelRing.hpp"
 #include "common/navigation/IScreen.hpp"
 #include "domain/settings/UserSettings.hpp"
 #include "music/MusicPresenter.hpp"
@@ -51,9 +52,10 @@ public:
     void HandleQueueJump(std::size_t queuePos);
     void HandlePickPlaylist(uint32_t playlistId);
     void HandleSeekRatio(float ratio);
-    void HandleFlipSentinel(int direction);
     void ClickFlipSlot(std::size_t slotIndex);
+    void ClickPickerPoolSlot(std::size_t slotIndex);
     std::size_t FlipQueuePooledRowCount() const { return flipPool_.size(); }
+    std::size_t PlaylistPickerPooledRowCount() const { return pickerPool_.size(); }
 
 private:
     struct CoverStorage;
@@ -169,14 +171,24 @@ private:
         int32_t boundQueuePos = -1;
     };
     std::vector<FlipQueueRow> flipPool_;
-    lv_obj_t* flipPrevSentinel_ = nullptr;
-    lv_obj_t* flipAnchorSentinel_ = nullptr;
-    lv_obj_t* flipNextSentinel_ = nullptr;
+    SentinelRing flipRing_;
     int32_t flipSelectedRow_ = 0;
     int32_t flipTopRow_ = 0;
-    bool flipSuppressSentinel_ = false;
-    bool flipPoolHasFocus_ = false;
     void BindFlipQueueWindow();
+    struct PickerPoolRow {
+        lv_obj_t* btn = nullptr;
+        lv_obj_t* titleLbl = nullptr;
+        lv_obj_t* rightLbl = nullptr;
+        int32_t boundLogicalRow = -1;
+        bool boundAccent = false;
+    };
+    std::vector<PickerPoolRow> pickerPool_;
+    SentinelRing pickerRing_;
+    lv_obj_t* pickerScrollTrack_ = nullptr;
+    lv_obj_t* pickerScrollThumb_ = nullptr;
+    int32_t pickerSelectedRow_ = 0;
+    int32_t pickerTopRow_ = 0;
+    void BindPlaylistPickerWindow();
     std::array<lv_obj_t*, 3> queueEqBars_{};
     uint8_t queueEqPhase_ = 0;
     uint32_t ambientPhase_ = 0;

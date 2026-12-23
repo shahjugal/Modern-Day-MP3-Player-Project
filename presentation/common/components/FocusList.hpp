@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "common/components/SentinelRing.hpp"
 #include "common/theme/Theme.hpp"
 #include "core/DisplayProfile.hpp"
 
@@ -46,8 +47,6 @@ public:
 
     void HandleRowClicked(std::size_t slotOrIndex);
     void HandleRowFocused(std::size_t index);
-    void HandleSentinelFocus(int direction);
-    void HandleSentinelActivate();
 
 private:
     struct RowRef {
@@ -68,12 +67,8 @@ private:
     lv_obj_t* list_ = nullptr;
     std::vector<FocusListItem> items_;
     std::vector<RowRef> pool_;
-    lv_obj_t* prevSentinel_ = nullptr;
-    lv_obj_t* anchorSentinel_ = nullptr;
-    lv_obj_t* nextSentinel_ = nullptr;
+    SentinelRing ring_;
     bool windowed_ = false;
-    bool suppressSentinel_ = false;
-    bool poolHasFocus_ = false;
     int32_t selectedRow_ = 0;
     int32_t topRow_ = 0;
     std::size_t activeIndex_ = 0;

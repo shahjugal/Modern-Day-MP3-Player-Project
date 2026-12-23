@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "common/components/SentinelRing.hpp"
 #include "common/navigation/IScreen.hpp"
 #include "music/ListWindowMetrics.hpp"
 #include "music/MusicLibraryScreen.hpp"
@@ -113,7 +114,6 @@ public:
     void StepVirtualSelection(int32_t delta);
     void ActivateVirtualSelected();
     void ClickVirtualSlot(std::size_t slotIndex);
-    void HandleSentinelFocus(int direction);  // -1 = prev, +1 = next
     std::size_t PooledRowWidgetCount() const { return pool_.size(); }
     uint32_t VirtualSelectedRow() const { return static_cast<uint32_t>(selectedRow_); }
     uint32_t VirtualTotalRows() const { return totalVirtualRows_; }
@@ -201,12 +201,9 @@ private:
     uint32_t totalVirtualRows_ = 0;
     int32_t selectedRow_ = 0;
     int32_t topRow_ = 0;
-    bool suppressSentinel_ = false;
     bool isQvga_ = false;
     int32_t thumbSizePx_ = 36;
-    lv_obj_t* prevSentinel_ = nullptr;
-    lv_obj_t* anchorSentinel_ = nullptr;
-    lv_obj_t* nextSentinel_ = nullptr;
+    SentinelRing ring_;
     lv_obj_t* vScrollTrack_ = nullptr;
     lv_obj_t* vScrollThumb_ = nullptr;
     std::vector<PooledRow> pool_;
@@ -252,7 +249,6 @@ public:
     void TriggerSave();
     void TriggerBack();
     void ToggleTrack(std::size_t trackIndex);
-    void HandleSentinelFocus(int direction);
     void ClickPoolSlot(std::size_t slotIndex);
     std::size_t PooledRowWidgetCount() const { return pickerPool_.size(); }
 
@@ -289,16 +285,13 @@ private:
     lv_obj_t* scroll_ = nullptr;
     lv_obj_t* scrollTrack_ = nullptr;
     lv_obj_t* scrollThumb_ = nullptr;
-    lv_obj_t* prevSentinel_ = nullptr;
-    lv_obj_t* anchorSentinel_ = nullptr;
-    lv_obj_t* nextSentinel_ = nullptr;
+    SentinelRing pickerRing_;
     std::vector<PickerRow> pickerPool_;
     mutable std::unordered_map<uint32_t, TrackInfo> metaWindow_;
     std::unordered_set<uint32_t> selectedIds_;
     uint32_t totalRows_ = 0;
     int32_t selectedRow_ = 0;  // 0 = Save button, 1..totalRows_ = track rows
     int32_t topRow_ = 0;
-    bool suppressSentinel_ = false;
     std::string draftName_;
     std::size_t savedFocusIndex_ = 0;
 };

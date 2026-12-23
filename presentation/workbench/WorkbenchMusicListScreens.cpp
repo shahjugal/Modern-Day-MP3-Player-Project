@@ -193,57 +193,6 @@ void VirtualSlotDispatch(void* screen, std::size_t slotIndex) {
     static_cast<WorkbenchMusicLibraryScreen*>(screen)->ClickVirtualSlot(slotIndex);
 }
 
-struct SentinelBinding {
-    WorkbenchMusicLibraryScreen* screen = nullptr;
-    int direction = 0;
-};
-
-void SentinelFocusCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_FOCUSED) {
-        return;
-    }
-    auto* b = static_cast<SentinelBinding*>(lv_event_get_user_data(e));
-    if (b != nullptr && b->screen != nullptr && b->direction != 0) {
-        b->screen->HandleSentinelFocus(b->direction);
-    }
-}
-
-void SentinelClickCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
-    }
-    auto* b = static_cast<SentinelBinding*>(lv_event_get_user_data(e));
-    if (b != nullptr && b->screen != nullptr) {
-        b->screen->ActivateVirtualSelected();
-    }
-}
-
-void SentinelDeleteCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_DELETE) {
-        return;
-    }
-    delete static_cast<SentinelBinding*>(lv_event_get_user_data(e));
-}
-
-lv_obj_t* MakeSentinel(lv_obj_t* parent, WorkbenchMusicLibraryScreen* screen, int direction) {
-    lv_obj_t* s = lv_obj_create(parent);
-    lv_obj_set_ignore_layout(s, true);
-    lv_obj_set_size(s, 1, 1);
-    lv_obj_set_pos(s, -10, -10);
-    lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
-    lv_obj_set_style_outline_width(s, 0, LV_PART_MAIN);
-    lv_obj_set_scrollable(s, false);
-    auto* b = new SentinelBinding{screen, direction};
-    if (direction != 0) {
-        lv_obj_add_event_cb(s, &SentinelFocusCb, LV_EVENT_FOCUSED, b);
-    } else {
-        lv_obj_add_event_cb(s, &SentinelClickCb, LV_EVENT_CLICKED, b);
-    }
-    lv_obj_add_event_cb(s, &SentinelDeleteCb, LV_EVENT_DELETE, b);
-    return s;
-}
-
 void ApplyTierBadge(lv_obj_t* badge, lv_obj_t* lbl, const WorkbenchTheme& theme,
                     const TrackInfo& track, bool animEnabled) {
     lv_obj_remove_style(badge, theme.BadgeGif(), LV_PART_MAIN);
@@ -564,9 +513,7 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
     totalVirtualRows_ = 0;
     pool_.clear();
     metaWindow_.clear();
-    prevSentinel_ = nullptr;
-    anchorSentinel_ = nullptr;
-    nextSentinel_ = nullptr;
+    ring_.Detach(/*deleteWidgets=*/false);
     vScrollTrack_ = nullptr;
     vScrollThumb_ = nullptr;
     pendingThumbDecode_ = false;
@@ -729,9 +676,7 @@ void WorkbenchMusicLibraryScreen::DestroyView() {
     pool_.clear();
     metaWindow_.clear();
     thumbCache_.Clear();
-    prevSentinel_ = nullptr;
-    anchorSentinel_ = nullptr;
-    nextSentinel_ = nullptr;
+    ring_.Detach(/*deleteWidgets=*/false);
     vScrollTrack_ = nullptr;
     vScrollThumb_ = nullptr;
     isTrackListMode_ = false;
@@ -773,6 +718,7 @@ void WorkbenchMusicLibraryScreen::SetFocusIndex(std::size_t index) {
         }
         topRow_ = std::clamp<int32_t>(topRow_, 0, maxTop);
         savedFocusIndex_ = static_cast<std::size_t>(selectedRow_);
+        ring_.SetSelectedRowSilent(static_cast<std::size_t>(selectedRow_));
         BindVirtualWindow(/*decodeBudget=*/4);
         return;
     }
@@ -1182,12 +1128,15 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
     lv_obj_set_style_pad_right(root, pad + 8, LV_PART_MAIN);
     lv_obj_set_style_pad_row(root, gap, LV_PART_MAIN);
 
-    prevSentinel_ = MakeSentinel(root, this, -1);
-    anchorSentinel_ = MakeSentinel(root, this, 0);
-    nextSentinel_ = MakeSentinel(root, this, +1);
-    lv_group_add_obj(group_, prevSentinel_);
-    lv_group_add_obj(group_, anchorSentinel_);
-    lv_group_add_obj(group_, nextSentinel_);
+    SentinelRing::Callbacks libCbs;
+    libCbs.itemCount = [this]() { return static_cast<std::size_t>(totalVirtualRows_); };
+    libCbs.onSelect = [this](std::size_t idx) { SetFocusIndex(idx); };
+    libCbs.onActivate = [this](std::size_t idx) {
+        selectedRow_ = static_cast<int32_t>(idx);
+        savedFocusIndex_ = idx;
+        ActivateVirtualSelected();
+    };
+    ring_.Attach(root, group_, SentinelBoundaryMode::Clamp, std::move(libCbs));
 
     pool_.reserve(poolCount);
     for (std::size_t s = 0; s < poolCount; ++s) {
@@ -1288,10 +1237,7 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
     lv_obj_set_clickable(vScrollThumb_, false);
     lv_obj_set_hidden(vScrollTrack_, totalVirtualRows_ <= poolCount);
 
-    suppressSentinel_ = true;
-    lv_group_focus_obj(anchorSentinel_);
-    suppressSentinel_ = false;
-    SetFocusIndex(savedFocusIndex_);
+    ring_.FocusRow(savedFocusIndex_);
 }
 
 void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_t logicalRow,
@@ -1409,25 +1355,9 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
 }
 
 void WorkbenchMusicLibraryScreen::UpdateVirtualScrollbar() {
-    if (vScrollTrack_ == nullptr || vScrollThumb_ == nullptr) {
-        return;
-    }
-    const uint32_t poolSz = static_cast<uint32_t>(pool_.size());
-    if (totalVirtualRows_ <= poolSz || poolSz == 0U) {
-        lv_obj_set_hidden(vScrollTrack_, true);
-        return;
-    }
-    lv_obj_set_hidden(vScrollTrack_, false);
-    const int32_t trackH = std::max<int32_t>(24, lv_obj_get_style_height(vScrollTrack_, LV_PART_MAIN));
-    const int32_t thumbH = std::max<int32_t>(
-        16, static_cast<int32_t>((static_cast<uint64_t>(trackH) * poolSz) / totalVirtualRows_));
-    const int32_t maxTop = static_cast<int32_t>(totalVirtualRows_ - poolSz);
-    const int32_t y = (maxTop > 0) ? static_cast<int32_t>(
-                                         (static_cast<uint64_t>(topRow_) * (trackH - thumbH)) /
-                                         static_cast<uint64_t>(maxTop))
-                                   : 0;
-    lv_obj_set_height(vScrollThumb_, thumbH);
-    lv_obj_set_y(vScrollThumb_, y);
+    SentinelRing::UpdateScrollbarThumb(vScrollTrack_, vScrollThumb_, totalVirtualRows_,
+                                       static_cast<uint32_t>(pool_.size()),
+                                       static_cast<uint32_t>(std::max<int32_t>(0, topRow_)));
 }
 
 void WorkbenchMusicLibraryScreen::BindVirtualWindow(int decodeBudget) {
@@ -1468,18 +1398,6 @@ void WorkbenchMusicLibraryScreen::StepVirtualSelection(int32_t delta) {
         return;
     }
     SetFocusIndex(static_cast<std::size_t>(next));
-}
-
-void WorkbenchMusicLibraryScreen::HandleSentinelFocus(int direction) {
-    if (suppressSentinel_ || !isTrackListMode_) {
-        return;
-    }
-    StepVirtualSelection(direction);
-    suppressSentinel_ = true;
-    if (group_ != nullptr && anchorSentinel_ != nullptr) {
-        lv_group_focus_obj(anchorSentinel_);
-    }
-    suppressSentinel_ = false;
 }
 
 void WorkbenchMusicLibraryScreen::ActivateVirtualSelected() {
@@ -1532,6 +1450,7 @@ void WorkbenchMusicLibraryScreen::ClickVirtualSlot(std::size_t slotIndex) {
     }
     selectedRow_ = static_cast<int32_t>(logicalRow);
     savedFocusIndex_ = logicalRow;
+    ring_.SetSelectedRowSilent(logicalRow);
     ActivateVirtualSelected();
 }
 
@@ -1556,64 +1475,8 @@ WorkbenchPlaylistPickerScreen::~WorkbenchPlaylistPickerScreen() {
 
 namespace {
 
-struct PickerSentinelBinding {
-    WorkbenchPlaylistPickerScreen* screen = nullptr;
-    int direction = 0;
-};
-
-void PickerSentinelFocusCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_FOCUSED) {
-        return;
-    }
-    auto* b = static_cast<PickerSentinelBinding*>(lv_event_get_user_data(e));
-    if (b != nullptr && b->screen != nullptr) {
-        b->screen->HandleSentinelFocus(b->direction);
-    }
-}
-
-void PickerSentinelClickCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
-    }
-    auto* b = static_cast<PickerSentinelBinding*>(lv_event_get_user_data(e));
-    if (b != nullptr && b->screen != nullptr) {
-        const std::size_t idx = b->screen->FocusIndex();
-        if (idx > 0U) {
-            b->screen->ToggleTrack(idx - 1U);
-        }
-    }
-}
-
-void PickerSentinelDeleteCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_DELETE) {
-        return;
-    }
-    delete static_cast<PickerSentinelBinding*>(lv_event_get_user_data(e));
-}
-
 void PickerPoolClickDispatch(void* screen, std::size_t slotIndex) {
     static_cast<WorkbenchPlaylistPickerScreen*>(screen)->ClickPoolSlot(slotIndex);
-}
-
-lv_obj_t* MakePickerSentinel(lv_obj_t* parent, WorkbenchPlaylistPickerScreen* screen,
-                             int direction) {
-    lv_obj_t* s = lv_obj_create(parent);
-    lv_obj_set_size(s, 1, 1);
-    lv_obj_set_ignore_layout(s, true);
-    lv_obj_set_pos(s, -10, -10);
-    lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
-    lv_obj_set_style_outline_width(s, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(s, 0, LV_PART_MAIN);
-    lv_obj_set_scrollable(s, false);
-    auto* b = new PickerSentinelBinding{screen, direction};
-    if (direction != 0) {
-        lv_obj_add_event_cb(s, &PickerSentinelFocusCb, LV_EVENT_FOCUSED, b);
-    } else {
-        lv_obj_add_event_cb(s, &PickerSentinelClickCb, LV_EVENT_CLICKED, b);
-    }
-    lv_obj_add_event_cb(s, &PickerSentinelDeleteCb, LV_EVENT_DELETE, b);
-    return s;
 }
 
 void UpdatePickerBadge(lv_obj_t* badge, lv_obj_t* lbl, const WorkbenchTheme& theme,
@@ -1649,9 +1512,7 @@ void WorkbenchPlaylistPickerScreen::BuildView(lv_obj_t* root, const core::Displa
     draftName_ = presenter_.NextAutoPlaylistName();
     saveBtn_ = nullptr;
     saveBtnLabel_ = nullptr;
-    prevSentinel_ = nullptr;
-    anchorSentinel_ = nullptr;
-    nextSentinel_ = nullptr;
+    pickerRing_.Detach(/*deleteWidgets=*/false);
 
     lv_obj_add_style(root, theme_.ScreenRoot(), LV_PART_MAIN);
     lv_obj_set_scrollable(root, false);
@@ -1730,9 +1591,7 @@ void WorkbenchPlaylistPickerScreen::DestroyView() {
     savedFocusIndex_ = FocusIndex();
     pickerPool_.clear();
     metaWindow_.clear();
-    prevSentinel_ = nullptr;
-    anchorSentinel_ = nullptr;
-    nextSentinel_ = nullptr;
+    pickerRing_.Detach(/*deleteWidgets=*/false);
     scrollTrack_ = nullptr;
     scrollThumb_ = nullptr;
     saveBtn_ = nullptr;
@@ -1764,7 +1623,10 @@ void WorkbenchPlaylistPickerScreen::TriggerBack() {
 }
 
 std::size_t WorkbenchPlaylistPickerScreen::FocusIndex() const {
-    return static_cast<std::size_t>(std::max<int32_t>(0, selectedRow_));
+    if (pickerRing_.OwnsFocus()) {
+        return 1U + pickerRing_.SelectedRow();
+    }
+    return 0U;
 }
 
 void WorkbenchPlaylistPickerScreen::SetFocusIndex(std::size_t index) {
@@ -1772,7 +1634,8 @@ void WorkbenchPlaylistPickerScreen::SetFocusIndex(std::size_t index) {
     selectedRow_ = static_cast<int32_t>(std::min(index, maxIdx));
     savedFocusIndex_ = static_cast<std::size_t>(selectedRow_);
     if (selectedRow_ > 0 && !pickerPool_.empty()) {
-        const int32_t trackRow = selectedRow_ - 1;
+        const std::size_t trackIdx = static_cast<std::size_t>(selectedRow_ - 1);
+        const int32_t trackRow = static_cast<int32_t>(trackIdx);
         const int32_t poolSz = static_cast<int32_t>(pickerPool_.size());
         const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(totalRows_) - poolSz);
         if (trackRow < topRow_) {
@@ -1781,27 +1644,16 @@ void WorkbenchPlaylistPickerScreen::SetFocusIndex(std::size_t index) {
             topRow_ = trackRow - poolSz + 1;
         }
         topRow_ = std::clamp<int32_t>(topRow_, 0, maxTop);
+        if (pickerRing_.IsAttached()) {
+            pickerRing_.FocusRow(trackIdx);
+            return;
+        }
+    }
+    pickerRing_.SetFocusedFlag(false);
+    if (group_ != nullptr && saveBtn_ != nullptr) {
+        lv_group_focus_obj(saveBtn_);
     }
     BindPickerWindow();
-    if (group_ == nullptr) {
-        return;
-    }
-    suppressSentinel_ = true;
-    if (selectedRow_ == 0 && saveBtn_ != nullptr) {
-        lv_group_focus_obj(saveBtn_);
-    } else if (anchorSentinel_ != nullptr) {
-        lv_group_focus_obj(anchorSentinel_);
-    }
-    suppressSentinel_ = false;
-}
-
-void WorkbenchPlaylistPickerScreen::HandleSentinelFocus(int direction) {
-    if (suppressSentinel_) {
-        return;
-    }
-    const int32_t next = std::clamp<int32_t>(selectedRow_ + direction, 0,
-                                             static_cast<int32_t>(totalRows_));
-    SetFocusIndex(static_cast<std::size_t>(next));
 }
 
 void WorkbenchPlaylistPickerScreen::ClickPoolSlot(std::size_t slotIndex) {
@@ -1815,6 +1667,9 @@ void WorkbenchPlaylistPickerScreen::ClickPoolSlot(std::size_t slotIndex) {
     }
     selectedRow_ = static_cast<int32_t>(trackIdx + 1U);
     savedFocusIndex_ = static_cast<std::size_t>(selectedRow_);
+    if (pickerRing_.IsAttached()) {
+        pickerRing_.FocusRow(trackIdx);
+    }
     ToggleTrack(trackIdx);
 }
 
@@ -1880,6 +1735,7 @@ void WorkbenchPlaylistPickerScreen::RebuildTrackList() {
     if (scroll_ == nullptr) {
         return;
     }
+    pickerRing_.Detach(/*deleteWidgets=*/false);
     lv_obj_clean(scroll_);
     lv_group_remove_all_objs(group_);
     pickerPool_.clear();
@@ -1902,12 +1758,36 @@ void WorkbenchPlaylistPickerScreen::RebuildTrackList() {
         return;
     }
 
-    prevSentinel_ = MakePickerSentinel(scroll_, this, -1);
-    anchorSentinel_ = MakePickerSentinel(scroll_, this, 0);
-    nextSentinel_ = MakePickerSentinel(scroll_, this, +1);
-    lv_group_add_obj(group_, prevSentinel_);
-    lv_group_add_obj(group_, anchorSentinel_);
-    lv_group_add_obj(group_, nextSentinel_);
+    SentinelRing::Callbacks pCbs;
+    pCbs.itemCount = [this]() { return static_cast<std::size_t>(totalRows_); };
+    pCbs.onSelect = [this](std::size_t trackIdx) {
+        selectedRow_ = static_cast<int32_t>(trackIdx + 1U);
+        savedFocusIndex_ = static_cast<std::size_t>(selectedRow_);
+        const int32_t trackRow = static_cast<int32_t>(trackIdx);
+        const int32_t poolSz = static_cast<int32_t>(std::max<std::size_t>(1U, pickerPool_.size()));
+        const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(totalRows_) - poolSz);
+        if (trackRow < topRow_) {
+            topRow_ = trackRow;
+        } else if (trackRow >= topRow_ + poolSz) {
+            topRow_ = trackRow - poolSz + 1;
+        }
+        topRow_ = std::clamp<int32_t>(topRow_, 0, maxTop);
+        BindPickerWindow();
+    };
+    pCbs.onActivate = [this](std::size_t trackIdx) {
+        ToggleTrack(trackIdx);
+    };
+    pCbs.onExit = [this](int direction) {
+        if (direction < 0 && saveBtn_ != nullptr && group_ != nullptr) {
+            selectedRow_ = 0;
+            savedFocusIndex_ = 0;
+            lv_group_focus_obj(saveBtn_);
+            BindPickerWindow();
+            return true;
+        }
+        return false;
+    };
+    pickerRing_.Attach(scroll_, group_, SentinelBoundaryMode::ExitTopThenClamp, std::move(pCbs));
 
     const int32_t rowH = 34;
     const int32_t rowGap = 4;
@@ -1974,26 +1854,10 @@ void WorkbenchPlaylistPickerScreen::RebuildTrackList() {
 
 void WorkbenchPlaylistPickerScreen::BindPickerWindow() {
     RefreshMetaWindow();
-    if (scrollTrack_ != nullptr && scrollThumb_ != nullptr && !pickerPool_.empty()) {
-        const uint32_t poolSz = static_cast<uint32_t>(pickerPool_.size());
-        if (totalRows_ <= poolSz) {
-            lv_obj_set_hidden(scrollTrack_, true);
-        } else {
-            lv_obj_set_hidden(scrollTrack_, false);
-            const int32_t trackH =
-                std::max<int32_t>(24, lv_obj_get_style_height(scrollTrack_, LV_PART_MAIN));
-            const int32_t thumbH = std::max<int32_t>(
-                16, static_cast<int32_t>((static_cast<uint64_t>(trackH) * poolSz) / totalRows_));
-            const int32_t maxTop = static_cast<int32_t>(totalRows_ - poolSz);
-            const int32_t y = (maxTop > 0)
-                                  ? static_cast<int32_t>(
-                                        (static_cast<uint64_t>(topRow_) * (trackH - thumbH)) /
-                                        static_cast<uint64_t>(maxTop))
-                                  : 0;
-            lv_obj_set_height(scrollThumb_, thumbH);
-            lv_obj_set_y(scrollThumb_, y);
-        }
-    }
+    SentinelRing::UpdateScrollbarThumb(scrollTrack_, scrollThumb_, totalRows_,
+                                       static_cast<uint32_t>(pickerPool_.size()),
+                                       static_cast<uint32_t>(std::max<int32_t>(0, topRow_)));
+    const bool listFocused = pickerRing_.IsAnchorFocused() && selectedRow_ > 0;
     const int32_t focusTrack = selectedRow_ - 1;
     for (std::size_t s = 0; s < pickerPool_.size(); ++s) {
         PickerRow& r = pickerPool_[s];
@@ -2018,7 +1882,7 @@ void WorkbenchPlaylistPickerScreen::BindPickerWindow() {
             lv_obj_remove_style(r.label, theme_.LabelAccent(), LV_PART_MAIN);
             lv_obj_add_style(r.label, theme_.LabelPrimary(), LV_PART_MAIN);
         }
-        if (logical == focusTrack) {
+        if (listFocused && logical == focusTrack) {
             lv_obj_add_state(r.btn, LV_STATE_FOCUSED);
         } else {
             lv_obj_clear_state(r.btn, LV_STATE_FOCUSED);

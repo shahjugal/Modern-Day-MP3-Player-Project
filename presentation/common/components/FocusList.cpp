@@ -37,11 +37,6 @@ struct RowBinding {
     std::size_t index;
 };
 
-struct SentinelBinding {
-    FocusList* list;
-    int direction;
-};
-
 void RowEventCb(lv_event_t* e) {
     auto* binding = static_cast<RowBinding*>(lv_event_get_user_data(e));
     if (binding == nullptr || binding->list == nullptr) {
@@ -60,53 +55,6 @@ void RowDeleteCb(lv_event_t* e) {
         return;
     }
     delete static_cast<RowBinding*>(lv_event_get_user_data(e));
-}
-
-void SentinelFocusCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_FOCUSED) {
-        return;
-    }
-    auto* binding = static_cast<SentinelBinding*>(lv_event_get_user_data(e));
-    if (binding != nullptr && binding->list != nullptr) {
-        binding->list->HandleSentinelFocus(binding->direction);
-    }
-}
-
-void SentinelClickCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
-    }
-    auto* binding = static_cast<SentinelBinding*>(lv_event_get_user_data(e));
-    if (binding != nullptr && binding->list != nullptr) {
-        binding->list->HandleSentinelActivate();
-    }
-}
-
-void SentinelDeleteCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_DELETE) {
-        return;
-    }
-    delete static_cast<SentinelBinding*>(lv_event_get_user_data(e));
-}
-
-lv_obj_t* MakeSentinel(lv_obj_t* parent, FocusList* list, int direction) {
-    lv_obj_t* s = lv_obj_create(parent);
-    lv_obj_set_size(s, 1, 1);
-    lv_obj_set_ignore_layout(s, true);
-    lv_obj_set_pos(s, -10, -10);
-    lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
-    lv_obj_set_style_outline_width(s, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(s, 0, LV_PART_MAIN);
-    lv_obj_set_scrollable(s, false);
-    auto* b = new SentinelBinding{list, direction};
-    if (direction != 0) {
-        lv_obj_add_event_cb(s, &SentinelFocusCb, LV_EVENT_FOCUSED, b);
-    } else {
-        lv_obj_add_event_cb(s, &SentinelClickCb, LV_EVENT_CLICKED, b);
-    }
-    lv_obj_add_event_cb(s, &SentinelDeleteCb, LV_EVENT_DELETE, b);
-    return s;
 }
 
 void ApplyRowFontsAndSizes(lv_obj_t* row, const FocusListMetrics& m, const lv_font_t* labelFont,
@@ -165,14 +113,29 @@ void FocusList::SetItems(const std::vector<FocusListItem>& items) {
     }
 
     lv_obj_set_scroll_dir(list_, LV_DIR_NONE);
-    prevSentinel_ = MakeSentinel(list_, this, -1);
-    anchorSentinel_ = MakeSentinel(list_, this, 0);
-    nextSentinel_ = MakeSentinel(list_, this, +1);
-    if (group_ != nullptr) {
-        lv_group_add_obj(group_, prevSentinel_);
-        lv_group_add_obj(group_, anchorSentinel_);
-        lv_group_add_obj(group_, nextSentinel_);
-    }
+    SentinelRing::Callbacks cbs;
+    cbs.itemCount = [this]() { return items_.size(); };
+    cbs.onSelect = [this](std::size_t idx) {
+        selectedRow_ = static_cast<int32_t>(idx);
+        const int32_t poolSz = static_cast<int32_t>(std::max<std::size_t>(1U, pool_.size()));
+        const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(items_.size()) - poolSz);
+        if (selectedRow_ < topRow_) {
+            topRow_ = selectedRow_;
+        } else if (selectedRow_ >= topRow_ + poolSz) {
+            topRow_ = selectedRow_ - poolSz + 1;
+        }
+        topRow_ = std::clamp<int32_t>(topRow_, 0, maxTop);
+        BindPoolWindow();
+        if (onFocusChange_) {
+            onFocusChange_(idx);
+        }
+    };
+    cbs.onActivate = [this](std::size_t idx) {
+        if (onActivate_ && idx < items_.size()) {
+            onActivate_(idx);
+        }
+    };
+    ring_.Attach(list_, group_, SentinelBoundaryMode::ExitBothThenWrap, std::move(cbs));
 
     pool_.reserve(cap);
     for (std::size_t s = 0; s < cap; ++s) {
@@ -183,24 +146,13 @@ void FocusList::SetItems(const std::vector<FocusListItem>& items) {
 }
 
 void FocusList::ClearRows() {
+    ring_.Detach(/*deleteWidgets=*/true);
     for (const RowRef& ref : pool_) {
         if (ref.row != nullptr) {
             lv_obj_delete(ref.row);
         }
     }
     pool_.clear();
-    if (prevSentinel_ != nullptr) {
-        lv_obj_delete(prevSentinel_);
-        prevSentinel_ = nullptr;
-    }
-    if (anchorSentinel_ != nullptr) {
-        lv_obj_delete(anchorSentinel_);
-        anchorSentinel_ = nullptr;
-    }
-    if (nextSentinel_ != nullptr) {
-        lv_obj_delete(nextSentinel_);
-        nextSentinel_ = nullptr;
-    }
     windowed_ = false;
     lv_obj_set_scroll_dir(list_, LV_DIR_VER);
 }
@@ -253,8 +205,7 @@ void FocusList::BindPoolWindow() {
     const uint32_t primaryHex = theme_.Tokens().colors.textPrimary;
     const uint32_t mutedHex = theme_.Tokens().colors.textMuted;
 
-    const bool poolFocused = (group_ == nullptr || anchorSentinel_ == nullptr ||
-                              lv_group_get_focused(group_) == anchorSentinel_);
+    const bool poolFocused = (group_ == nullptr || !ring_.IsAttached() || ring_.IsAnchorFocused());
     for (std::size_t s = 0; s < pool_.size(); ++s) {
         RowRef& ref = pool_[s];
         const int32_t logical = topRow_ + static_cast<int32_t>(s);
@@ -333,25 +284,7 @@ void FocusList::FocusIndex(std::size_t index) {
     }
     const std::size_t clamped = std::min(index, items_.size() - 1U);
     if (windowed_) {
-        selectedRow_ = static_cast<int32_t>(clamped);
-        const int32_t poolSz = static_cast<int32_t>(std::max<std::size_t>(1U, pool_.size()));
-        const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(items_.size()) - poolSz);
-        if (selectedRow_ < topRow_) {
-            topRow_ = selectedRow_;
-        } else if (selectedRow_ >= topRow_ + poolSz) {
-            topRow_ = selectedRow_ - poolSz + 1;
-        }
-        topRow_ = std::clamp<int32_t>(topRow_, 0, maxTop);
-        if (group_ != nullptr && anchorSentinel_ != nullptr) {
-            suppressSentinel_ = true;
-            lv_group_focus_obj(anchorSentinel_);
-            suppressSentinel_ = false;
-            poolHasFocus_ = true;
-        }
-        BindPoolWindow();
-        if (onFocusChange_) {
-            onFocusChange_(clamped);
-        }
+        ring_.FocusRow(clamped);
         return;
     }
     if (group_ == nullptr || pool_.empty()) {
@@ -390,6 +323,7 @@ void FocusList::HandleRowClicked(std::size_t slotOrIndex) {
                                     slotOrIndex;
         if (logical < items_.size()) {
             selectedRow_ = static_cast<int32_t>(logical);
+            ring_.SetSelectedRowSilent(logical);
             onActivate_(logical);
         }
         return;
@@ -404,49 +338,6 @@ void FocusList::HandleRowFocused(std::size_t index) {
     if (onFocusChange_) {
         onFocusChange_(index);
     }
-}
-
-void FocusList::HandleSentinelActivate() {
-    if (!windowed_ || !onActivate_ || items_.empty()) {
-        return;
-    }
-    const std::size_t idx = static_cast<std::size_t>(std::max<int32_t>(0, selectedRow_));
-    if (idx < items_.size()) {
-        onActivate_(idx);
-    }
-}
-
-void FocusList::HandleSentinelFocus(int direction) {
-    if (suppressSentinel_ || !windowed_ || items_.empty()) {
-        return;
-    }
-    // Entering from an external sibling (e.g., Star 5 on QueueAndRateScreen): land cleanly
-    // on row 0 (from prevSentinel_) or last row (from nextSentinel_) instead of bouncing back.
-    if (!poolHasFocus_) {
-        FocusIndex(direction < 0 ? 0U : (items_.size() - 1U));
-        return;
-    }
-    const int32_t next = selectedRow_ + direction;
-    if (next < 0 || next >= static_cast<int32_t>(items_.size())) {
-        poolHasFocus_ = false;
-        if (group_ != nullptr) {
-            suppressSentinel_ = true;
-            if (direction < 0) {
-                lv_group_focus_prev(group_);
-            } else {
-                lv_group_focus_next(group_);
-            }
-            lv_obj_t* landed = lv_group_get_focused(group_);
-            suppressSentinel_ = false;
-            if (landed == prevSentinel_ || landed == nextSentinel_ || landed == anchorSentinel_) {
-                FocusIndex(direction < 0 ? (items_.size() - 1U) : 0U);
-                return;
-            }
-            BindPoolWindow();
-        }
-        return;
-    }
-    FocusIndex(static_cast<std::size_t>(next));
 }
 
 }  // namespace player::presentation

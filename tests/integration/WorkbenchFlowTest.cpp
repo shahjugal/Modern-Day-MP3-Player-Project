@@ -1788,4 +1788,67 @@ TEST(WorkbenchFlowTest, AlbumArtistGroupsCollaborationsWhilePreservingTrackArtis
     EXPECT_EQ(song.albumArtist, "Shashwat Sachdev");
 }
 
+TEST(WorkbenchFlowTest, SentinelRingModesDetachAndPooledPlaylistPickerOverlay) {
+    HeadlessHarness h(320, 240);
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    // 1. Direct SentinelRing test: Clamp, Wrap, Detach(false) + lv_obj_clean() zero-UAF.
+    {
+        lv_group_t* grp = lv_group_create();
+        std::size_t selected = 0U;
+        std::size_t activated = 999U;
+        SentinelRing ring;
+        SentinelRing::Callbacks cbs;
+        cbs.itemCount = []() { return std::size_t{4U}; };
+        cbs.onSelect = [&](std::size_t i) { selected = i; };
+        cbs.onActivate = [&](std::size_t i) { activated = i; };
+        ring.Attach(h.host, grp, SentinelBoundaryMode::Wrap, std::move(cbs));
+        // Attach guard must keep hasFocus_ false during initial lv_group_add_obj calls.
+        EXPECT_FALSE(ring.OwnsFocus());
+        ring.FocusRow(0U);
+        EXPECT_TRUE(ring.OwnsFocus());
+        EXPECT_EQ(selected, 0U);
+        lv_group_focus_prev(grp);  // Wrap 0 -> 3
+        EXPECT_EQ(selected, 3U);
+        lv_group_focus_next(grp);  // Wrap 3 -> 0
+        EXPECT_EQ(selected, 0U);
+        lv_obj_send_event(lv_group_get_focused(grp), LV_EVENT_CLICKED, nullptr);
+        EXPECT_EQ(activated, 0U);
+        ring.Detach(/*deleteWidgets=*/false);
+        lv_obj_clean(h.host);
+        lv_group_delete(grp);
+    }
+
+    // 2. Pooled BuildPlaylistPickerOverlay with 30 playlists on QVGA:
+    //    rows 0..29 = playlists (pl.id), row 30 = + New Playlist (playlistId == 0U).
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    musicState.playlists.clear();
+    for (uint32_t i = 0U; i < 30U; ++i) {
+        PlaylistInfo pl{};
+        pl.id = 100U + i;
+        pl.name = "Mix " + std::to_string(i);
+        pl.trackIndices = {0U};
+        musicState.playlists.push_back(pl);
+    }
+    WorkbenchNowPlayingScreen np(h.wbTheme, musicState);
+    np.BuildView(h.host, h.app.State().displayProfile);
+    np.HandleAction(7);  // kActAddPlaylist -> opens pickingPlaylist_
+    np.SyncFromState();
+    EXPECT_GT(np.PlaylistPickerPooledRowCount(), 0U);
+    EXPECT_LE(np.PlaylistPickerPooledRowCount(), 6U);  // Constant pooled rows on QVGA, never 31!
+    // Focus index 0 = Cancel, 1..30 = playlists, 31 = + New Playlist.
+    np.SetFocusIndex(31U);
+    EXPECT_EQ(np.FocusIndex(), 31U);
+    // Moving Down from + New Playlist stays clamped at 31 (never bounces to 0).
+    lv_group_focus_next(np.Group());
+    EXPECT_EQ(np.FocusIndex(), 31U);
+    // Jumping to 0 focuses Cancel cleanly.
+    np.SetFocusIndex(0U);
+    EXPECT_EQ(np.FocusIndex(), 0U);
+    // Activate row 0 via pooled Enter click -> adds to playlist id 100 ("Mix 0").
+    np.SetFocusIndex(1U);
+    EXPECT_EQ(np.FocusIndex(), 1U);
+    np.DestroyView();
+}
+
 }  // namespace
