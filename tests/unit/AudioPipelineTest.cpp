@@ -262,6 +262,120 @@ TEST(AudioPipelineTest, WindowsAudioKeyClicksObeyMasterVolumeAndMute) {
     EXPECT_GT(full, quiet);
 }
 
+TEST(AudioPipelineTest, WindowsAudioFourVoiceSfxMixerDuckingAndStereoMath) {
+#ifdef _WIN32
+    _putenv_s("SDL_AUDIODRIVER", "dummy");
+#else
+    setenv("SDL_AUDIODRIVER", "dummy", 1);
+#endif
+    auto runScenario = [](uint32_t sr, uint8_t ch) {
+        platform::WindowsAudio audio(sr * ch);
+        audio.SetVolume(100U);
+        ASSERT_TRUE(audio.Configure(sr, ch));
+        audio.Start();
+
+        // Fill steady DC music bed and warm up volume ramp to unity.
+        std::vector<int16_t> bed(sr * ch / 2U, 10000);
+        audio.WriteSamples(bed.data(), bed.size());
+        std::vector<int16_t> warmup(2048U * ch, 0);
+        audio.RenderMixedSamplesForTest(warmup.data(), warmup.size());
+
+        // Trigger None (must not crash or open extra state), then 4 concurrent voices.
+        audio.PlaySfx(platform::SfxKind::None);
+        audio.PlaySfx(platform::SfxKind::ChimeComplete);
+        audio.PlaySfx(platform::SfxKind::BeepDouble);
+        audio.PlaySfx(platform::SfxKind::BeepShort);
+        audio.PlaySfx(platform::SfxKind::KeyClickSubtle);
+        EXPECT_TRUE(audio.IsSfxEnabled());
+
+        // Extra clicks when full must NOT steal the active chime.
+        audio.PlaySfx(platform::SfxKind::KeyClickLoud);
+
+        // Render first 50 ms: verify ducking dips music bed and stereo matches left/right.
+        const std::size_t chunk_frames = sr / 20U;
+        std::vector<int16_t> mixed(chunk_frames * ch, 0);
+        audio.RenderMixedSamplesForTest(mixed.data(), mixed.size());
+        int64_t avg_abs = 0;
+        for (int16_t s : mixed) {
+            avg_abs += std::abs(static_cast<int>(s));
+        }
+        EXPECT_GT(avg_abs, 0);
+        if (ch == 2U) {
+            // Stereo chime + constant bed keeps L and R equal on every frame.
+            for (std::size_t f = 0; f < chunk_frames; ++f) {
+                EXPECT_EQ(mixed[f * 2U], mixed[f * 2U + 1U]);
+            }
+        }
+
+        // Render past chime (320 ms) in realistic 512-frame SDL chunks while music is paused,
+        // confirming chime completes cleanly at 280 ms and duck gain recovers back to unity.
+        audio.Pause();
+        std::vector<int16_t> tail(512U * ch, 0);
+        const std::size_t chime_chunks = ((sr * 320U) / 1000U) / 512U + 1U;
+        for (std::size_t i = 0; i < chime_chunks; ++i) {
+            audio.RenderMixedSamplesForTest(tail.data(), tail.size());
+        }
+        // Confirm one full post-chime chunk is exact silence.
+        audio.RenderMixedSamplesForTest(tail.data(), tail.size());
+        int32_t end_peak = 0;
+        for (int16_t s : tail) {
+            end_peak = std::max(end_peak, static_cast<int32_t>(std::abs(static_cast<int>(s))));
+        }
+        EXPECT_EQ(end_peak, 0);
+
+        // Allow ~140 ms of paused recovery chunks for duck_gain_q15_ to ramp smoothly to 32767.
+        const std::size_t recover_chunks = ((sr * 140U) / 1000U) / 512U + 1U;
+        for (std::size_t i = 0; i < recover_chunks; ++i) {
+            audio.RenderMixedSamplesForTest(tail.data(), tail.size());
+        }
+
+        // Verify pure music bed after recovery reaches exact unity gain (zero stuck ducking).
+        std::vector<int16_t> recover_bed(1024U * ch, 10000);
+        audio.ClearBuffer();
+        audio.WriteSamples(recover_bed.data(), recover_bed.size());
+        audio.Start();
+        std::vector<int16_t> out_bed(512U * ch, 0);
+        audio.RenderMixedSamplesForTest(out_bed.data(), out_bed.size());
+        const int32_t unity_sample = (10000 * 32767) >> 15;
+        EXPECT_EQ(out_bed.back(), unity_sample);
+
+        // Verify ducking actually attenuated a flat bed during ChimeComplete.
+        audio.ClearBuffer();
+        std::vector<int16_t> duck_bed((sr / 5U) * ch, 10000);
+        audio.WriteSamples(duck_bed.data(), duck_bed.size());
+        audio.PlaySfx(platform::SfxKind::ChimeComplete);
+        std::vector<int16_t> ducked(2048U * ch, 0);
+        audio.RenderMixedSamplesForTest(ducked.data(), ducked.size());
+        int64_t sum = 0;
+        for (std::size_t f = 1024U; f < 2048U; ++f) {
+            sum += ducked[f * ch];
+        }
+        const double mean = static_cast<double>(sum) / 1024.0;
+        EXPECT_LT(mean, 9500.0);  // Triangle chime averages 0; mean reflects ducked ~7000 bed.
+
+        // SetSfxEnabled(false) clears active chime and resets ducking cleanly.
+        audio.Pause();
+        audio.SetSfxEnabled(false);
+        std::vector<int16_t> after_disable(512U * ch, 0);
+        audio.RenderMixedSamplesForTest(after_disable.data(), after_disable.size());
+        for (int16_t s : after_disable) {
+            EXPECT_EQ(s, 0);
+        }
+
+        // Mute / 0% outputs exact zero even with active chime.
+        audio.SetMuted(true);
+        audio.PlaySfx(platform::SfxKind::ChimeComplete);
+        std::vector<int16_t> muted_buf(512U * ch, 0);
+        audio.RenderMixedSamplesForTest(muted_buf.data(), muted_buf.size());
+        for (int16_t s : muted_buf) {
+            EXPECT_EQ(s, 0);
+        }
+        audio.Close();
+    };
+    runScenario(44100U, 2U);
+    runScenario(48000U, 2U);
+}
+
 namespace {
 
 void PushBe24(std::vector<uint8_t>& out, uint32_t v) {

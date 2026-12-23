@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "platform/SfxTypes.hpp"
+
 namespace player::platform {
 
 // Lean contract for PCM audio output and hardware/mock volume control.
@@ -29,8 +31,15 @@ public:
     virtual void SetMuted(bool muted) = 0;
     virtual bool IsMuted() const = 0;
 
+    // Optional lock-free app/UI SFX trigger (clicks, workout beeps, completion chimes).
+    virtual void PlaySfx(SfxKind kind) { (void)kind; }
     // Optional lock-free short UI click feedback (intensity: 0=off, 1=subtle, 2=loud).
-    virtual void PlayKeyClick(uint8_t intensity) { (void)intensity; }
+    virtual void PlayKeyClick(uint8_t intensity) {
+        if (intensity == 0U) {
+            return;
+        }
+        PlaySfx(intensity >= 2U ? SfxKind::KeyClickLoud : SfxKind::KeyClickSubtle);
+    }
 };
 
 }  // namespace player::platform
