@@ -24,6 +24,7 @@ public:
     using NavigationLogCallback = std::function<void(const std::string&)>;
     // Return true to consume the event before encoder/app routing (e.g. wake-from-sleep).
     using InputInterceptCallback = std::function<bool(platform::InputEvent)>;
+    using ErrorCallback = std::function<void(const std::string&)>;
 
     Navigator(core::App& app, platform::IInput& input, Theme& theme, IStatusBar& statusBar,
               lv_obj_t* contentHost);
@@ -35,6 +36,7 @@ public:
     void SetEventLogCallback(EventLogCallback cb) { eventLogCb_ = std::move(cb); }
     void SetNavigationLogCallback(NavigationLogCallback cb) { navLogCb_ = std::move(cb); }
     void SetInputInterceptCallback(InputInterceptCallback cb) { interceptCb_ = std::move(cb); }
+    void SetErrorCallback(ErrorCallback cb) { errorCb_ = std::move(cb); }
     void SetStatusBar(IStatusBar& bar) { statusBar_ = &bar; }
     void SetContentHost(lv_obj_t* host) { contentHost_ = host; }
     void ResetToRoot(std::unique_ptr<IScreen> rootScreen);
@@ -81,6 +83,7 @@ private:
     EventLogCallback eventLogCb_;
     NavigationLogCallback navLogCb_;
     InputInterceptCallback interceptCb_;
+    ErrorCallback errorCb_;
 
     int16_t pendingEncDiff_ = 0;
     bool pendingSelectPress_ = false;

@@ -14,7 +14,8 @@ public:
                         WorkbenchLoadingOverlay& loading)
         : toast_(toast), volHud_(volHud), loading_(loading) {}
 
-    void ShowToast(const std::string& message, FeedbackKind kind, uint32_t durationMs) override {
+    void ShowToast(const std::string& message, FeedbackKind kind,
+                   uint32_t durationMs = 2400) override {
         ToastKind mapped = ToastKind::Info;
         if (kind == FeedbackKind::Success) {
             mapped = ToastKind::Success;

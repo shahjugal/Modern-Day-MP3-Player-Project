@@ -97,6 +97,7 @@ public:
     // Virtualized track-list controls (continuous O(1)-RAM scrolling up to 100,000+ songs).
     struct VirtualTrackSource {
         uint32_t totalCount = 0;
+        bool isGroupRows = false;
         std::function<bool(uint32_t index, TrackInfo& out)> fetchAt;
         std::function<void(uint32_t index)> onPlayAt;
     };

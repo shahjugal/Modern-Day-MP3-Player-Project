@@ -93,6 +93,10 @@ public:
     uint32_t GetIndexedTrackCount() const;
     bool ReadIndexedTrackAt(uint32_t index, Track& out);
     bool ReadSortedTrackAt(SortOrder order, uint32_t sorted_pos, Track& out);
+    uint32_t GetGroupCount(SortOrder order) const;
+    bool ReadGroupAt(SortOrder order, uint32_t group_index, GroupEntry& out) const;
+    bool ReadGroupTrackAt(SortOrder order, uint32_t group_index, uint32_t track_offset,
+                          Track& out) const;
     bool ReadIndexedTrackSlice(uint32_t startIndex, uint32_t count, std::vector<Track>& out);
     bool IsUsingPagedIndex() const { return using_paged_index_; }
     bool IsScanCapped() const { return scan_capped_; }

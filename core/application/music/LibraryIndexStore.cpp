@@ -352,6 +352,142 @@ platform::StorageError BuildSingleSortedIndex(const IndexStorageRef& storage,
     return out->Commit();
 }
 
+// Writes one 20-byte GroupIndexRecord per contiguous unique lowercase field value in *.ord.
+// Zero string duplication: names and cover paths resolve straight from repRecIdx/coverRecIdx.
+platform::StorageError BuildSingleGroupIndex(const IndexStorageRef& storage,
+                                             platform::IByteStream& recStream,
+                                             platform::IByteStream& strStream,
+                                             uint32_t trackCount, SortOrder order) {
+    if (order == SortOrder::Title) {
+        return platform::StorageError::Ok;
+    }
+    const std::size_t ordIdx = static_cast<std::size_t>(order);
+    const std::size_t grpIdx = ordIdx - 1U;
+    std::size_t offField = 0;
+    std::size_t lenField = 0;
+    FieldOffsetsForOrder(order, offField, lenField);
+
+    std::unique_ptr<platform::IByteStream> ordStream;
+    if (storage.OpenReadStream(LibraryIndexWriter::kOrdPaths[ordIdx], ordStream) !=
+            platform::StorageError::Ok ||
+        ordStream == nullptr) {
+        return platform::StorageError::IoError;
+    }
+    std::unique_ptr<platform::IAtomicWriteStream> out;
+    const platform::StorageError oErr =
+        storage.OpenAtomicWriteStream(LibraryIndexWriter::kGrpPaths[grpIdx], out);
+    if (oErr != platform::StorageError::Ok || out == nullptr) {
+        return oErr == platform::StorageError::Ok ? platform::StorageError::IoError : oErr;
+    }
+
+    PoolPrefixReader pool(strStream);
+    uint8_t ordChunk[LibraryIndexWriter::kFlushChunkBytes]{};
+    uint8_t outChunk[LibraryIndexWriter::kFlushChunkBytes]{};
+    std::size_t outFill = 0;
+
+    auto emitGroup = [&](uint32_t firstOrd, uint32_t count, uint32_t repRec, uint32_t coverRec,
+                         uint32_t flags) -> platform::StorageError {
+        if (outFill + LibraryIndexWriter::kGroupRecordBytes > sizeof(outChunk)) {
+            const platform::StorageError wErr = out->Write(outChunk, outFill);
+            if (wErr != platform::StorageError::Ok) {
+                return wErr;
+            }
+            outFill = 0;
+        }
+        PutLe32(outChunk + outFill + 0, firstOrd);
+        PutLe32(outChunk + outFill + 4, count);
+        PutLe32(outChunk + outFill + 8, repRec);
+        PutLe32(outChunk + outFill + 12, coverRec);
+        PutLe32(outChunk + outFill + 16, flags);
+        outFill += LibraryIndexWriter::kGroupRecordBytes;
+        return platform::StorageError::Ok;
+    };
+
+    bool hasGroup = false;
+    std::string prevLower;
+    std::string curLower;
+    uint32_t firstOrd = 0;
+    uint32_t curCount = 0;
+    uint32_t repRec = 0;
+    uint32_t coverRec = 0;
+    uint32_t flags = 0;
+    uint8_t rec[LibraryIndexWriter::kRecordBytes]{};
+
+    static constexpr uint32_t kOrdBatch = LibraryIndexWriter::kFlushChunkBytes / 4U;
+    for (uint32_t base = 0; base < trackCount; base += kOrdBatch) {
+        const uint32_t batch = std::min(kOrdBatch, trackCount - base);
+        const std::size_t want = static_cast<std::size_t>(batch) * 4U;
+        std::size_t got = 0;
+        if (ordStream->Read(ordChunk, want, got) != platform::StorageError::Ok || got != want) {
+            out->Abort();
+            return platform::StorageError::IoError;
+        }
+        for (uint32_t i = 0; i < batch; ++i) {
+            const uint32_t ordPos = base + i;
+            const uint32_t recIdx = GetLe32(ordChunk + static_cast<std::size_t>(i) * 4U);
+            uint64_t pos = 0;
+            std::size_t rgot = 0;
+            const uint64_t rOff = static_cast<uint64_t>(recIdx) * LibraryIndexWriter::kRecordBytes;
+            if (recStream.Seek(static_cast<int64_t>(rOff), platform::SeekOrigin::Set, pos) !=
+                    platform::StorageError::Ok ||
+                recStream.Read(rec, sizeof(rec), rgot) != platform::StorageError::Ok ||
+                rgot != sizeof(rec)) {
+                out->Abort();
+                return platform::StorageError::IoError;
+            }
+            const uint32_t strOff = GetLe32(rec + offField);
+            const uint16_t strLen = GetLe16(rec + lenField);
+            const bool hasCov = GetLe16(rec + 38U) > 0U;
+            const bool hasGif = GetLe16(rec + 44U) > 0U;
+            if (!pool.ReadFullLower(strOff, strLen, curLower)) {
+                out->Abort();
+                return platform::StorageError::IoError;
+            }
+            if (hasGroup && curLower == prevLower) {
+                ++curCount;
+                if ((flags & 1U) == 0U && hasCov) {
+                    coverRec = recIdx;
+                    flags |= 1U;
+                }
+                if (hasGif) {
+                    flags |= 2U;
+                }
+                continue;
+            }
+            if (hasGroup) {
+                const platform::StorageError eErr =
+                    emitGroup(firstOrd, curCount, repRec, coverRec, flags);
+                if (eErr != platform::StorageError::Ok) {
+                    out->Abort();
+                    return eErr;
+                }
+            }
+            hasGroup = true;
+            prevLower = curLower;
+            firstOrd = ordPos;
+            curCount = 1U;
+            repRec = recIdx;
+            coverRec = recIdx;
+            flags = (hasCov ? 1U : 0U) | (hasGif ? 2U : 0U);
+        }
+    }
+    if (hasGroup) {
+        const platform::StorageError eErr = emitGroup(firstOrd, curCount, repRec, coverRec, flags);
+        if (eErr != platform::StorageError::Ok) {
+            out->Abort();
+            return eErr;
+        }
+    }
+    if (outFill > 0U) {
+        const platform::StorageError wErr = out->Write(outChunk, outFill);
+        if (wErr != platform::StorageError::Ok) {
+            out->Abort();
+            return wErr;
+        }
+    }
+    return out->Commit();
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -690,9 +826,12 @@ platform::StorageError LibraryIndexStore::BuildSortedIndicesImpl(const IndexStor
         return platform::StorageError::IoError;
     }
     for (uint8_t o = 0; o < 4U; ++o) {
-        const platform::StorageError err =
-            BuildSingleSortedIndex(storage, *recStream, *strStream, trackCount,
-                                   static_cast<SortOrder>(o));
+        const auto order = static_cast<SortOrder>(o);
+        platform::StorageError err =
+            BuildSingleSortedIndex(storage, *recStream, *strStream, trackCount, order);
+        if (err == platform::StorageError::Ok && o > 0U) {
+            err = BuildSingleGroupIndex(storage, *recStream, *strStream, trackCount, order);
+        }
         if (err != platform::StorageError::Ok) {
             return err;
         }
@@ -707,6 +846,10 @@ IndexStatus LibraryIndexStore::Open() {
     for (auto& os : ordStreams_) {
         os.reset();
     }
+    for (auto& gs : grpStreams_) {
+        gs.reset();
+    }
+    grpCounts_.fill(0U);
     lru_.clear();
     hasStamp_ = false;
     stamp_ = LibraryDirStamp{};
@@ -764,6 +907,16 @@ IndexStatus LibraryIndexStore::Open() {
             ordStreams_[i] = std::move(os);
         }
     }
+    for (std::size_t g = 0; g < 3U; ++g) {
+        std::unique_ptr<platform::IByteStream> gs;
+        if (storage_.OpenReadStream(LibraryIndexWriter::kGrpPaths[g], gs) ==
+                platform::StorageError::Ok &&
+            gs != nullptr && (gs->Size() % LibraryIndexWriter::kGroupRecordBytes) == 0ULL) {
+            grpCounts_[g] =
+                static_cast<uint32_t>(gs->Size() / LibraryIndexWriter::kGroupRecordBytes);
+            grpStreams_[g] = std::move(gs);
+        }
+    }
     hasStamp_ = LoadStamp(storage_, stamp_);
     count_ = count;
     recordsBytes_ = recBytes;
@@ -779,6 +932,10 @@ void LibraryIndexStore::Close() {
     for (auto& os : ordStreams_) {
         os.reset();
     }
+    for (auto& gs : grpStreams_) {
+        gs.reset();
+    }
+    grpCounts_.fill(0U);
     lru_.clear();
     hasStamp_ = false;
     stamp_ = LibraryDirStamp{};
@@ -795,6 +952,9 @@ platform::StorageError LibraryIndexStore::Clear() {
     storage_.RemoveFile(LibraryIndexWriter::kStampPath);
     for (const char* ordPath : LibraryIndexWriter::kOrdPaths) {
         storage_.RemoveFile(ordPath);
+    }
+    for (const char* grpPath : LibraryIndexWriter::kGrpPaths) {
+        storage_.RemoveFile(grpPath);
     }
     return storage_.RemoveFile(LibraryIndexWriter::kStringsPath);
 }
@@ -826,6 +986,19 @@ bool LibraryIndexStore::HasAllSortedOrders() const {
     }
     for (const auto& os : ordStreams_) {
         if (os == nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool LibraryIndexStore::HasAllGroupIndices() const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    if (!open_) {
+        return false;
+    }
+    for (const auto& gs : grpStreams_) {
+        if (gs == nullptr) {
             return false;
         }
     }
@@ -959,6 +1132,97 @@ bool LibraryIndexStore::ReadSortedTrackAt(SortOrder order, uint32_t sortedPos, T
         return false;
     }
     return ReadTrackAtLocked(GetLe32(raw), out);
+}
+
+uint32_t LibraryIndexStore::GroupCount(SortOrder order) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    if (!open_ || order == SortOrder::Title) {
+        return 0U;
+    }
+    return grpCounts_[static_cast<std::size_t>(order) - 1U];
+}
+
+bool LibraryIndexStore::ReadGroupAt(SortOrder order, uint32_t groupIndex, GroupEntry& out) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    if (!open_ || order == SortOrder::Title) {
+        return false;
+    }
+    const std::size_t grpIdx = static_cast<std::size_t>(order) - 1U;
+    if (grpStreams_[grpIdx] == nullptr || groupIndex >= grpCounts_[grpIdx]) {
+        return false;
+    }
+    uint8_t raw[LibraryIndexWriter::kGroupRecordBytes]{};
+    const uint64_t off =
+        static_cast<uint64_t>(groupIndex) * LibraryIndexWriter::kGroupRecordBytes;
+    if (!ReadBytesAt(LibraryIndexWriter::kGrpPaths[grpIdx], grpStreams_[grpIdx].get(), off, raw,
+                     sizeof(raw))) {
+        return false;
+    }
+    const uint32_t firstOrd = GetLe32(raw + 0);
+    const uint32_t trackCount = GetLe32(raw + 4);
+    const uint32_t repRec = GetLe32(raw + 8);
+    const uint32_t coverRec = GetLe32(raw + 12);
+    const uint32_t flags = GetLe32(raw + 16);
+
+    Track rep{};
+    if (!ReadTrackAtLocked(repRec, rep)) {
+        return false;
+    }
+    out = GroupEntry{};
+    out.firstOrdPos = firstOrd;
+    out.trackCount = trackCount;
+    out.hasCover = (flags & 1U) != 0U;
+    out.hasGif = (flags & 2U) != 0U;
+    out.coverPath = rep.cover_path;
+    out.gifPath = rep.gif_path;
+    if (out.hasCover && out.coverPath.empty() && coverRec != repRec) {
+        Track cov{};
+        if (ReadTrackAtLocked(coverRec, cov)) {
+            out.coverPath = cov.cover_path;
+        }
+    }
+    if (order == SortOrder::Album) {
+        out.name = rep.album;
+        out.subtitle = rep.artist;
+    } else if (order == SortOrder::Artist) {
+        out.name = rep.artist;
+    } else {
+        out.name = rep.genre;
+    }
+    return true;
+}
+
+bool LibraryIndexStore::ReadGroupTrackAt(SortOrder order, uint32_t groupIndex, uint32_t trackOffset,
+                                         Track& out) const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    if (!open_ || order == SortOrder::Title) {
+        return false;
+    }
+    const std::size_t ordIdx = static_cast<std::size_t>(order);
+    const std::size_t grpIdx = ordIdx - 1U;
+    if (grpStreams_[grpIdx] == nullptr || ordStreams_[ordIdx] == nullptr ||
+        groupIndex >= grpCounts_[grpIdx]) {
+        return false;
+    }
+    uint8_t raw[LibraryIndexWriter::kGroupRecordBytes]{};
+    const uint64_t gOff =
+        static_cast<uint64_t>(groupIndex) * LibraryIndexWriter::kGroupRecordBytes;
+    if (!ReadBytesAt(LibraryIndexWriter::kGrpPaths[grpIdx], grpStreams_[grpIdx].get(), gOff, raw,
+                     sizeof(raw))) {
+        return false;
+    }
+    const uint32_t firstOrd = GetLe32(raw + 0);
+    const uint32_t trackCount = GetLe32(raw + 4);
+    if (trackOffset >= trackCount) {
+        return false;
+    }
+    uint8_t ordRaw[4]{};
+    const uint64_t oOff = static_cast<uint64_t>(firstOrd + trackOffset) * 4ULL;
+    if (!ReadBytesAt(LibraryIndexWriter::kOrdPaths[ordIdx], ordStreams_[ordIdx].get(), oOff, ordRaw,
+                     sizeof(ordRaw))) {
+        return false;
+    }
+    return ReadTrackAtLocked(GetLe32(ordRaw), out);
 }
 
 bool LibraryIndexStore::ReadTrackSlice(uint32_t startIndex, uint32_t maxCount,

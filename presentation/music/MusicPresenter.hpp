@@ -16,6 +16,15 @@ namespace player::presentation {
 
 // Coordinates live Music screens with MusicLibraryService, PlaybackService, and IRemovableStorage.
 // Keeps presentation screens free of direct storage/decoder ownership and preserves visual tests.
+struct PagedGroupInfo {
+    std::string name;
+    std::string subtitle;
+    std::string coverPath;
+    uint32_t trackCount = 0;
+    bool hasCover = false;
+    bool hasGif = false;
+};
+
 class MusicPresenter {
 public:
     MusicPresenter(core::MusicLibraryService& library, core::PlaybackService& playback,
@@ -31,6 +40,11 @@ public:
                     bool shuffleNow);
     bool FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out);
     void PlayPagedTrackAt(uint32_t sortedIndex);
+    uint32_t GroupCount(MusicCategory category) const;
+    bool FetchPagedGroupAt(MusicCategory category, uint32_t groupIndex, PagedGroupInfo& out) const;
+    bool FetchPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex, uint32_t trackOffset,
+                                TrackInfo& out) const;
+    void PlayPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex, uint32_t trackOffset);
     void ShuffleAll();
     void TogglePlayPause();
     void Next();

@@ -61,6 +61,18 @@ private:
     platform::IRemovableStorage* removable_ = nullptr;
 };
 
+// Disk-backed summary of one contiguous Artist, Album, or Genre slice inside music_by_*.ord.
+struct GroupEntry {
+    std::string name;
+    std::string subtitle;  // Artist name for Album groups.
+    std::string coverPath;
+    std::string gifPath;
+    uint32_t firstOrdPos = 0;
+    uint32_t trackCount = 0;
+    bool hasCover = false;
+    bool hasGif = false;
+};
+
 // Metadata-only fingerprint of sdcard/Music/ used to skip ID3 rescan & sorting on boot.
 struct LibraryDirStamp {
     uint32_t dirCount = 0;
@@ -97,6 +109,12 @@ public:
         ".modern_player/index/music_by_album.ord",
         ".modern_player/index/music_by_genre.ord",
     };
+    static constexpr const char* kGrpPaths[3] = {
+        ".modern_player/index/music_groups_artist.bin",
+        ".modern_player/index/music_groups_album.bin",
+        ".modern_player/index/music_groups_genre.bin",
+    };
+    static constexpr std::size_t kGroupRecordBytes = 20U;
 
     // Legacy internal-flash paths cleaned up by ClearCache() during migration.
     static constexpr const char* kLegacyHeaderPath = "cache/music_index.hdr";
@@ -191,10 +209,15 @@ public:
     std::size_t CachedSlotCount() const;
     bool HasSortedOrder(SortOrder order) const;
     bool HasAllSortedOrders() const;
+    bool HasAllGroupIndices() const;
     bool IsStampValid(const LibraryDirStamp& liveStamp) const;
 
     bool ReadTrackAt(uint32_t index, Track& out) const;
     bool ReadSortedTrackAt(SortOrder order, uint32_t sortedPos, Track& out) const;
+    uint32_t GroupCount(SortOrder order) const;
+    bool ReadGroupAt(SortOrder order, uint32_t groupIndex, GroupEntry& out) const;
+    bool ReadGroupTrackAt(SortOrder order, uint32_t groupIndex, uint32_t trackOffset,
+                          Track& out) const;
     bool ReadTrackSlice(uint32_t startIndex, uint32_t maxCount, std::vector<Track>& out) const;
     bool FindTrackById(uint32_t trackId, Track& out, uint32_t* outIndex = nullptr) const;
 
@@ -233,6 +256,8 @@ private:
     mutable std::unique_ptr<platform::IByteStream> recStream_;
     mutable std::unique_ptr<platform::IByteStream> strStream_;
     mutable std::array<std::unique_ptr<platform::IByteStream>, 4> ordStreams_{};
+    mutable std::array<std::unique_ptr<platform::IByteStream>, 3> grpStreams_{};
+    std::array<uint32_t, 3> grpCounts_{};
     LibraryDirStamp stamp_{};
     bool hasStamp_ = false;
     uint32_t count_ = 0;

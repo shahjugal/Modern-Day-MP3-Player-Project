@@ -25,6 +25,7 @@
 #include "platform/IAudioDecoder.hpp"
 #include "platform/IAudioOutput.hpp"
 #include "common/components/BootScreen.hpp"
+#include "common/components/StatusBar.hpp"
 #include "common/navigation/Navigator.hpp"
 #include "common/theme/Theme.hpp"
 #include "core/App.hpp"
@@ -854,6 +855,17 @@ TEST(WorkbenchFlowTest, BinaryLibraryIndexScalesTo100kTracksWithBoundedLru) {
     ASSERT_EQ(reader.Open(), core::IndexStatus::Ok);
     EXPECT_EQ(reader.TrackCount(), kTotal);
     EXPECT_TRUE(reader.HasAllSortedOrders());
+    EXPECT_TRUE(reader.HasAllGroupIndices());
+    EXPECT_EQ(reader.GroupCount(core::SortOrder::Artist), 500U);
+    EXPECT_EQ(reader.GroupCount(core::SortOrder::Album), 10000U);
+    EXPECT_EQ(reader.GroupCount(core::SortOrder::Genre), 2U);
+    core::GroupEntry popGrp{};
+    ASSERT_TRUE(reader.ReadGroupAt(core::SortOrder::Genre, 0U, popGrp));
+    EXPECT_EQ(popGrp.name, "Pop");
+    EXPECT_EQ(popGrp.trackCount, kTotal / 2U);
+    core::Track popTrack0{};
+    ASSERT_TRUE(reader.ReadGroupTrackAt(core::SortOrder::Genre, 0U, 0U, popTrack0));
+    EXPECT_EQ(popTrack0.genre, "Pop");
     EXPECT_TRUE(reader.IsStampValid(stamp));
     core::LibraryDirStamp wrongStamp = stamp;
     ++wrongStamp.mp3Count;
@@ -1339,6 +1351,125 @@ TEST(WorkbenchFlowTest, LibraryIndexStoreConcurrentReadsAreRaceFree) {
     t1.join();
     t2.join();
     EXPECT_TRUE(ok.load());
+}
+
+TEST(WorkbenchFlowTest, DiskGroupIndicesMergeCaseAndPickUpAlbumCoverFromLaterTrack) {
+    TempDirGuard tmp;
+    const std::filesystem::path sdRoot = tmp.Path() / "sd";
+    platform::WindowsRemovableStorage sd(sdRoot);
+
+    core::LibraryIndexWriter writer(sd);
+    ASSERT_EQ(writer.Begin(), platform::StorageError::Ok);
+    auto append = [&](uint32_t id, const char* title, const char* artist, const char* album,
+                      const char* genre, const char* cover) {
+        core::Track t{};
+        t.id = id;
+        t.relative_path = "Music/T" + std::to_string(id) + ".mp3";
+        t.title = title;
+        t.artist = artist;
+        t.album = album;
+        t.genre = genre;
+        t.cover_path = cover;
+        ASSERT_EQ(writer.Append(t), platform::StorageError::Ok);
+    };
+    append(1U, "Intro", "Kairo", "Night Drive", "Synth", "");
+    append(2U, "Pulse", "kairo", "night drive", "synth", "Music/Night/cover.jpg");
+    append(3U, "Echo", "Solen", "Dawn", "Ambient", "");
+    ASSERT_EQ(writer.Commit(), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::BuildSortedIndices(sd, 3U), platform::StorageError::Ok);
+
+    core::LibraryIndexStore store(sd);
+    ASSERT_EQ(store.Open(), core::IndexStatus::Ok);
+    ASSERT_TRUE(store.HasAllGroupIndices());
+    EXPECT_EQ(store.GroupCount(core::SortOrder::Artist), 2U);
+    EXPECT_EQ(store.GroupCount(core::SortOrder::Album), 2U);
+    EXPECT_EQ(store.GroupCount(core::SortOrder::Genre), 2U);
+
+    core::GroupEntry night{};
+    ASSERT_TRUE(store.ReadGroupAt(core::SortOrder::Album, 1U, night));
+    EXPECT_EQ(night.trackCount, 2U);
+    EXPECT_TRUE(night.hasCover);
+    EXPECT_EQ(night.coverPath, "Music/Night/cover.jpg");
+
+    core::Track tr{};
+    ASSERT_TRUE(store.ReadGroupTrackAt(core::SortOrder::Album, 1U, 1U, tr));
+    EXPECT_EQ(tr.album, "night drive");
+}
+
+TEST(WorkbenchFlowTest, NavigatorIsolatesThrowingScreenAndRecoversWithoutBlackScreen) {
+    HeadlessHarness h(480, 320);
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    struct SafeScreen final : IScreen {
+        lv_group_t* g = nullptr;
+        std::string Title() const override { return "Safe"; }
+        void BuildView(lv_obj_t* root, const core::DisplayProfile&) override {
+            g = lv_group_create();
+            lv_obj_t* lbl = lv_label_create(root);
+            lv_label_set_text(lbl, "OK");
+        }
+        void DestroyView() override {
+            if (g != nullptr && lv_is_initialized()) {
+                lv_group_delete(g);
+            }
+            g = nullptr;
+        }
+        lv_group_t* Group() const override { return g; }
+        std::size_t FocusIndex() const override { return 0; }
+        void SetFocusIndex(std::size_t) override {}
+        void OnResize(const core::DisplayProfile&) override {}
+        void SyncFromState() override {}
+    };
+
+    struct CrashBuildScreen final : IScreen {
+        std::string Title() const override { return "CrashBuild"; }
+        void BuildView(lv_obj_t*, const core::DisplayProfile&) override {
+            throw std::runtime_error("simulated build crash");
+        }
+        void DestroyView() override {}
+        lv_group_t* Group() const override { return nullptr; }
+        std::size_t FocusIndex() const override { return 0; }
+        void SetFocusIndex(std::size_t) override {}
+        void OnResize(const core::DisplayProfile&) override {}
+        void SyncFromState() override {}
+    };
+
+    struct CrashSyncScreen final : IScreen {
+        lv_group_t* g = nullptr;
+        std::string Title() const override { return "CrashSync"; }
+        void BuildView(lv_obj_t*, const core::DisplayProfile&) override { g = lv_group_create(); }
+        void DestroyView() override {
+            if (g != nullptr && lv_is_initialized()) {
+                lv_group_delete(g);
+            }
+            g = nullptr;
+        }
+        lv_group_t* Group() const override { return g; }
+        std::size_t FocusIndex() const override { return 0; }
+        void SetFocusIndex(std::size_t) override {}
+        void OnResize(const core::DisplayProfile&) override {}
+        void SyncFromState() override { throw std::runtime_error("simulated sync crash"); }
+    };
+
+    StatusBar bar(h.root, h.classicTheme, h.app.State().displayProfile);
+    Navigator nav(h.app, h.input, h.classicTheme, bar, h.host);
+    int errorCount = 0;
+    nav.SetErrorCallback([&](const std::string&) { ++errorCount; });
+
+    nav.Push(std::make_unique<SafeScreen>());
+    ASSERT_EQ(nav.Depth(), 1U);
+
+    nav.Push(std::make_unique<CrashBuildScreen>());
+    EXPECT_EQ(errorCount, 1);
+    EXPECT_EQ(nav.Depth(), 1U);
+    EXPECT_EQ(nav.Current()->Title(), "Safe");
+
+    nav.Push(std::make_unique<CrashSyncScreen>());
+    nav.SyncActive();
+    nav.FlushPending();
+    EXPECT_EQ(errorCount, 2);
+    EXPECT_EQ(nav.Depth(), 1U);
+    EXPECT_EQ(nav.Current()->Title(), "Safe");
 }
 
 }  // namespace

@@ -11,6 +11,27 @@
 namespace player::presentation {
 namespace {
 
+bool ParsePagedGroupFilter(const std::string& filter, uint32_t& outIdx, std::string& outName) {
+    if (filter.compare(0, 5, "#grp:") != 0) {
+        return false;
+    }
+    const std::size_t sep = filter.find(':', 5);
+    if (sep == std::string::npos || sep == 5) {
+        return false;
+    }
+    uint64_t idx = 0;
+    for (std::size_t i = 5; i < sep; ++i) {
+        const char ch = filter[i];
+        if (ch < '0' || ch > '9') {
+            return false;
+        }
+        idx = idx * 10U + static_cast<uint64_t>(ch - '0');
+    }
+    outIdx = static_cast<uint32_t>(idx);
+    outName = filter.substr(sep + 1);
+    return true;
+}
+
 struct IndexBinding {
     void* screen = nullptr;
     std::size_t index = 0;
@@ -493,6 +514,11 @@ WorkbenchMusicLibraryScreen::~WorkbenchMusicLibraryScreen() {
 }
 
 std::string WorkbenchMusicLibraryScreen::Title() const {
+    uint32_t grpIdx = 0;
+    std::string grpName;
+    if (ParsePagedGroupFilter(filter_, grpIdx, grpName)) {
+        return grpName;
+    }
     if (!filter_.empty()) {
         return filter_;
     }
@@ -551,6 +577,34 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
          category_ == MusicCategory::Genres);
     const bool showPlaylists =
         !hasVirtualSource_ && filter_.empty() && (category_ == MusicCategory::Playlists);
+    if (showGroups && state_.isPagedLibrary && presenter_ != nullptr) {
+        VirtualTrackSource src{};
+        src.isGroupRows = true;
+        src.totalCount = presenter_->GroupCount(category_);
+        src.fetchAt = [this](uint32_t i, TrackInfo& out) {
+            PagedGroupInfo g{};
+            if (!presenter_->FetchPagedGroupAt(category_, i, g)) {
+                return false;
+            }
+            out.id = 0U;
+            out.title = g.name;
+            out.artist = std::to_string(g.trackCount) + " songs";
+            out.durationSec = g.trackCount;
+            out.coverPath = (category_ == MusicCategory::Albums) ? g.coverPath : std::string{};
+            out.hasGif = g.hasGif;
+            out.hasCoverColor = g.hasCover;
+            return true;
+        };
+        src.onPlayAt = [this](uint32_t i) {
+            PagedGroupInfo g{};
+            if (onOpenSubList_ && presenter_->FetchPagedGroupAt(category_, i, g)) {
+                onOpenSubList_("#grp:" + std::to_string(i) + ":" + g.name);
+            }
+        };
+        SetVirtualTrackSource(std::move(src));
+        BuildTrackRows(root, isQvga_);
+        return;
+    }
     if (showPlaylists || showGroups) {
         lv_obj_t* scroll =
             MakeScrollColumn(root, isQvga_ ? 6 : 8, isQvga_ ? 4 : 5, lastLightMode_);
@@ -843,14 +897,54 @@ void WorkbenchMusicLibraryScreen::BuildGroupRows(lv_obj_t* scroll, bool isQvga) 
         return;
     }
 
+    int decodeBudget = 4;
     for (const std::string& name : names) {
-        const std::size_t count = state_.TracksMatching(category_, name).size();
+        const auto matchIdx = state_.TracksMatching(category_, name);
+        const std::size_t count = matchIdx.size();
         lv_obj_t* btn = lv_button_create(scroll);
         theme_.ApplyContentRowButton(btn, isQvga);
         lv_obj_set_size(btn, LV_PCT(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(btn, isQvga ? 6 : 8, LV_PART_MAIN);
         lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
+
+        if (category_ == MusicCategory::Albums) {
+            TrackInfo coverTr{};
+            for (std::size_t idx : matchIdx) {
+                if (idx < state_.tracks.size() &&
+                    (!state_.tracks[idx].coverPath.empty() || state_.tracks[idx].hasEmbeddedArt)) {
+                    coverTr = state_.tracks[idx];
+                    break;
+                }
+            }
+            const int32_t boxSz = isQvga ? 30 : 36;
+            lv_obj_t* box = lv_obj_create(btn);
+            lv_obj_set_size(box, boxSz, boxSz);
+            lv_obj_set_style_radius(box, isQvga ? 6 : 8, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(
+                box, lv_color_hex(theme_.IsLightMode() ? 0xE2E8F0U : 0x1F2533U), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_border_width(box, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(box, 0, LV_PART_MAIN);
+            lv_obj_set_style_clip_corner(box, true, LV_PART_MAIN);
+            lv_obj_set_scrollable(box, false);
+            lv_obj_set_clickable(box, false);
+            const lv_image_dsc_t* dsc = nullptr;
+            const bool canArt = state_.experimentalListThumbnails && presenter_ != nullptr &&
+                                (!coverTr.coverPath.empty() || coverTr.hasEmbeddedArt);
+            if (canArt && thumbCache_.LookupOrDecode(coverTr, presenter_, decodeBudget, dsc) &&
+                dsc != nullptr) {
+                lv_obj_t* img = lv_image_create(box);
+                lv_image_set_src(img, dsc);
+                lv_obj_set_size(img, boxSz, boxSz);
+                lv_obj_center(img);
+            } else {
+                lv_obj_t* ico = CreateMediaIcon(box, MediaIcon::AlbumDisc, theme_.MutedHex(),
+                                                isQvga ? 16 : 18);
+                lv_obj_center(ico);
+            }
+        }
 
         lv_obj_t* col = MakeTextColumn(btn);
         lv_obj_t* t = lv_label_create(col);
@@ -893,8 +987,27 @@ bool WorkbenchMusicLibraryScreen::FetchTrackForLogicalRow(uint32_t logicalRow,
 }
 
 void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
-    if (!hasVirtualSource_ && state_.isPagedLibrary && category_ == MusicCategory::AllSongs &&
-        filter_.empty() && presenter_ != nullptr) {
+    uint32_t grpIdx = 0;
+    std::string grpName;
+    if (!hasVirtualSource_ && state_.isPagedLibrary && presenter_ != nullptr &&
+        ParsePagedGroupFilter(filter_, grpIdx, grpName)) {
+        PagedGroupInfo g{};
+        const uint32_t grpCount =
+            presenter_->FetchPagedGroupAt(category_, grpIdx, g) ? g.trackCount : 0U;
+        VirtualTrackSource src{};
+        src.totalCount = grpCount;
+        src.fetchAt = [this, grpIdx](uint32_t i, TrackInfo& out) {
+            return presenter_->FetchPagedGroupTrackAt(category_, grpIdx, i, out);
+        };
+        src.onPlayAt = [this, grpIdx](uint32_t i) {
+            presenter_->PlayPagedGroupTrackAt(category_, grpIdx, i);
+            if (onOpenNowPlaying_) {
+                onOpenNowPlaying_();
+            }
+        };
+        SetVirtualTrackSource(std::move(src));
+    } else if (!hasVirtualSource_ && state_.isPagedLibrary && category_ == MusicCategory::AllSongs &&
+               filter_.empty() && presenter_ != nullptr) {
         VirtualTrackSource src{};
         src.totalCount = presenter_->TotalTrackCount();
         src.fetchAt = [this](uint32_t i, TrackInfo& out) {
@@ -1117,9 +1230,14 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
 
     lv_label_set_text(row.titleLbl, tr.title.c_str());
     lv_label_set_text(row.artistLbl, tr.artist.c_str());
-    lv_obj_set_hidden(row.badge, false);
-    ApplyTierBadge(row.badge, row.badgeLbl, theme_, tr, state_.animatedArtworkEnabled);
-    lv_label_set_text(row.durLbl, MusicViewState::FormatDuration(tr.durationSec).c_str());
+    if (hasVirtualSource_ && virtualSource_.isGroupRows) {
+        lv_obj_set_hidden(row.badge, true);
+        lv_label_set_text(row.durLbl, LV_SYMBOL_RIGHT);
+    } else {
+        lv_obj_set_hidden(row.badge, false);
+        ApplyTierBadge(row.badge, row.badgeLbl, theme_, tr, state_.animatedArtworkEnabled);
+        lv_label_set_text(row.durLbl, MusicViewState::FormatDuration(tr.durationSec).c_str());
+    }
 
     // Bounded 16-slot 36x36 RGB565 LRU thumbnail decode strictly for visible rows (exp. toggle).
     const std::string cKey = ThumbnailCache::CacheKeyFor(tr);
@@ -1141,7 +1259,17 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
         }
         row.boundCoverKey.clear();
         row.thumbLoaded = false;
-        SetMediaIcon(row.thumbFallbackIcon, MediaIcon::MusicNote, theme_.MutedHex());
+        MediaIcon fallback = MediaIcon::MusicNote;
+        if (hasVirtualSource_ && virtualSource_.isGroupRows) {
+            if (category_ == MusicCategory::Albums) {
+                fallback = MediaIcon::AlbumDisc;
+            } else if (category_ == MusicCategory::Artists) {
+                fallback = MediaIcon::Artist;
+            } else if (category_ == MusicCategory::Genres) {
+                fallback = MediaIcon::Tag;
+            }
+        }
+        SetMediaIcon(row.thumbFallbackIcon, fallback, theme_.MutedHex());
         lv_obj_set_hidden(row.thumbImg, true);
         lv_obj_set_hidden(row.thumbFallbackIcon, false);
     }

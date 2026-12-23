@@ -1156,6 +1156,12 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                                        " | Vol: " + std::to_string(app.State().volumePercent) +
                                        "%");
         });
+    navigator.SetErrorCallback([&logCapture, &wbFeedback, &settingsManager](const std::string& msg) {
+        logCapture.Error("UI.Recovery", msg);
+        if (settingsManager.Get().ui_style == player::core::UiStyle::Modern) {
+            wbFeedback.ShowToast("Recovered from screen error", FeedbackKind::Error);
+        }
+    });
     navigator.SetNavigationLogCallback([&internalStorage](const std::string& msg) {
         LogInfo("Nav.Transition", msg);
         if (msg.find("Now Playing") != std::string::npos) {
@@ -1268,9 +1274,23 @@ int main() {
     lv_obj_t* contentHost = nullptr;
     BuildRootShell(classicTheme, root, contentHost);
 
-    RunSimulator(clock, display, input, power, internalStorage, sdStorage, logCapture, fileSink,
-                 settingsManager, musicLibrary, playback, audioOutput, app, classicTheme, wbTheme,
-                 root, contentHost, std::move(boot));
+    try {
+        RunSimulator(clock, display, input, power, internalStorage, sdStorage, logCapture, fileSink,
+                     settingsManager, musicLibrary, playback, audioOutput, app, classicTheme,
+                     wbTheme, root, contentHost, std::move(boot));
+    } catch (const std::exception& ex) {
+        logCapture.Error("Shell.Fatal", std::string("Unhandled exception: ") + ex.what());
+        fileSink.Flush();
+        lv_obj_delete(root);
+        s_logCapture = nullptr;
+        return 1;
+    } catch (...) {
+        logCapture.Error("Shell.Fatal", "Unhandled unknown exception");
+        fileSink.Flush();
+        lv_obj_delete(root);
+        s_logCapture = nullptr;
+        return 1;
+    }
 
     lv_obj_delete(root);
     s_logCapture = nullptr;

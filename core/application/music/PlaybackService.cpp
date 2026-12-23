@@ -79,8 +79,26 @@ void PlaybackService::WorkerLoop() {
             }
             should_pump = true;
         }
-        if (should_pump && !PumpOnce()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (should_pump) {
+            try {
+                if (!PumpOnce()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            } catch (const std::exception& ex) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                CloseDecoderAndStreamLocked();
+                audio_output_.Stop();
+                audio_output_.ClearBuffer();
+                state_ = PlaybackState::Stopped;
+                last_error_ = std::string("Audio fault: ") + ex.what();
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                CloseDecoderAndStreamLocked();
+                audio_output_.Stop();
+                audio_output_.ClearBuffer();
+                state_ = PlaybackState::Stopped;
+                last_error_ = "Audio fault: unknown error";
+            }
         }
     }
 }

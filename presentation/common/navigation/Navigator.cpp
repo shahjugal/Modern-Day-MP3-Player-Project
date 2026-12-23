@@ -145,7 +145,25 @@ void Navigator::SyncActive() {
     if (screen == nullptr) {
         return;
     }
-    screen->SyncFromState();
+    try {
+        screen->SyncFromState();
+    } catch (const std::exception& ex) {
+        if (errorCb_) {
+            errorCb_(std::string("Screen sync error: ") + ex.what());
+        }
+        if (stack_.CanPop()) {
+            queuedPop_ = true;
+        }
+        return;
+    } catch (...) {
+        if (errorCb_) {
+            errorCb_("Screen sync error: unknown exception");
+        }
+        if (stack_.CanPop()) {
+            queuedPop_ = true;
+        }
+        return;
+    }
     // Re-bind encoder input group if an active screen rebuilt its view/group dynamically.
     if (indev_ != nullptr && lv_indev_get_group(indev_) != screen->Group()) {
         lv_indev_set_group(indev_, screen->Group());
@@ -262,19 +280,53 @@ void Navigator::MountActiveView(bool restoreFocus) {
     lv_obj_add_style(activeViewRoot_, theme_.ScreenRoot(), LV_PART_MAIN);
     lv_obj_set_scrollable(activeViewRoot_, false);
 
-    top->screen->BuildView(activeViewRoot_, profile_);
-    if (restoreFocus) {
-        top->screen->SetFocusIndex(top->savedFocusIndex);
+    try {
+        top->screen->BuildView(activeViewRoot_, profile_);
+        if (restoreFocus) {
+            top->screen->SetFocusIndex(top->savedFocusIndex);
+        }
+        if (indev_ != nullptr) {
+            lv_indev_set_group(indev_, top->screen->Group());
+        }
+        if (statusBar_ != nullptr) {
+            statusBar_->SetTitle(top->screen->Title());
+        }
+        top->screen->OnShow();
+    } catch (const std::exception& ex) {
+        if (errorCb_) {
+            errorCb_(std::string("Screen mount error: ") + ex.what());
+        }
+        if (activeViewRoot_ != nullptr && lv_is_initialized()) {
+            lv_obj_clean(activeViewRoot_);
+        }
+        if (stack_.CanPop()) {
+            TeardownActiveView();
+            StackEntry<std::unique_ptr<IScreen>> dropped{};
+            stack_.Pop(dropped);
+            MountActiveView(true);
+            return;
+        }
+        if (activeViewRoot_ != nullptr) {
+            lv_obj_t* msg = lv_label_create(activeViewRoot_);
+            lv_label_set_text(msg, "Screen unavailable — please restart");
+            lv_obj_add_style(msg, theme_.LabelPrimary(), LV_PART_MAIN);
+            lv_obj_center(msg);
+        }
+    } catch (...) {
+        if (errorCb_) {
+            errorCb_("Screen mount error: unknown exception");
+        }
+        if (activeViewRoot_ != nullptr && lv_is_initialized()) {
+            lv_obj_clean(activeViewRoot_);
+        }
+        if (stack_.CanPop()) {
+            TeardownActiveView();
+            StackEntry<std::unique_ptr<IScreen>> dropped{};
+            stack_.Pop(dropped);
+            MountActiveView(true);
+            return;
+        }
     }
-
-    if (indev_ != nullptr) {
-        lv_indev_set_group(indev_, top->screen->Group());
-    }
-
-    if (statusBar_ != nullptr) {
-        statusBar_->SetTitle(top->screen->Title());
-    }
-    top->screen->OnShow();
     lv_obj_invalidate(contentHost_);
 }
 

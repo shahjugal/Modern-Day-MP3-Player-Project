@@ -450,7 +450,8 @@ LibraryStatus MusicLibraryService::LoadOrRebuildIfChanged(
     if (fp_err == platform::StorageError::Ok) {
         const LibraryStatus cache_status = LoadCache();
         if (cache_status == LibraryStatus::LoadedFromCache && index_store_.IsOpen() &&
-            index_store_.IsStampValid(live_stamp) && index_store_.HasAllSortedOrders()) {
+            index_store_.IsStampValid(live_stamp) && index_store_.HasAllSortedOrders() &&
+            index_store_.HasAllGroupIndices()) {
             scan_capped_ = (live_stamp.mp3Count > index_store_.TrackCount());
             ApplyRatingsToTracks();
             last_status_ = LibraryStatus::LoadedFromCache;
@@ -608,6 +609,24 @@ bool MusicLibraryService::ReadIndexedTrackAt(uint32_t index, Track& out) {
 
 bool MusicLibraryService::ReadSortedTrackAt(SortOrder order, uint32_t sorted_pos, Track& out) {
     if (!index_store_.ReadSortedTrackAt(order, sorted_pos, out)) {
+        return false;
+    }
+    out.rating = GetRating(out.id);
+    return true;
+}
+
+uint32_t MusicLibraryService::GetGroupCount(SortOrder order) const {
+    return index_store_.GroupCount(order);
+}
+
+bool MusicLibraryService::ReadGroupAt(SortOrder order, uint32_t group_index,
+                                      GroupEntry& out) const {
+    return index_store_.ReadGroupAt(order, group_index, out);
+}
+
+bool MusicLibraryService::ReadGroupTrackAt(SortOrder order, uint32_t group_index,
+                                           uint32_t track_offset, Track& out) const {
+    if (!index_store_.ReadGroupTrackAt(order, group_index, track_offset, out)) {
         return false;
     }
     out.rating = GetRating(out.id);

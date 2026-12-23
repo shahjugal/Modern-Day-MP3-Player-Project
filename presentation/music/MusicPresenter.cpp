@@ -21,6 +21,22 @@ RepeatMode MapRepeatMode(core::RepeatMode mode) {
     return RepeatMode::Off;
 }
 
+bool SortOrderForCategory(MusicCategory category, core::SortOrder& outOrder) {
+    if (category == MusicCategory::Artists) {
+        outOrder = core::SortOrder::Artist;
+        return true;
+    }
+    if (category == MusicCategory::Albums) {
+        outOrder = core::SortOrder::Album;
+        return true;
+    }
+    if (category == MusicCategory::Genres) {
+        outOrder = core::SortOrder::Genre;
+        return true;
+    }
+    return false;
+}
+
 uint32_t AccentTintForTrack(uint32_t id) {
     static constexpr uint32_t kTints[] = {0x1F3A5F, 0x3E234A, 0x3B2B1F, 0x1B3B3A, 0x2D2A4A};
     return kTints[id % 5U];
@@ -202,6 +218,56 @@ bool MusicPresenter::FetchPagedTrackAt(uint32_t sortedIndex, TrackInfo& out) {
 void MusicPresenter::PlayPagedTrackAt(uint32_t sortedIndex) {
     core::Track t{};
     if (!library_.ReadSortedTrackAt(core::SortOrder::Title, sortedIndex, t)) {
+        return;
+    }
+    playback_.PlayQueue({t.id}, 0U, /*shuffle=*/false);
+    SyncFromPlayback();
+}
+
+uint32_t MusicPresenter::GroupCount(MusicCategory category) const {
+    core::SortOrder order = core::SortOrder::Album;
+    if (!SortOrderForCategory(category, order)) {
+        return 0U;
+    }
+    return library_.GetGroupCount(order);
+}
+
+bool MusicPresenter::FetchPagedGroupAt(MusicCategory category, uint32_t groupIndex,
+                                       PagedGroupInfo& out) const {
+    core::SortOrder order = core::SortOrder::Album;
+    if (!SortOrderForCategory(category, order)) {
+        return false;
+    }
+    core::GroupEntry g{};
+    if (!library_.ReadGroupAt(order, groupIndex, g)) {
+        return false;
+    }
+    out = PagedGroupInfo{g.name, g.subtitle, g.coverPath, g.trackCount, g.hasCover, g.hasGif};
+    return true;
+}
+
+bool MusicPresenter::FetchPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex,
+                                            uint32_t trackOffset, TrackInfo& out) const {
+    core::SortOrder order = core::SortOrder::Album;
+    if (!SortOrderForCategory(category, order)) {
+        return false;
+    }
+    core::Track t{};
+    if (!library_.ReadGroupTrackAt(order, groupIndex, trackOffset, t)) {
+        return false;
+    }
+    out = MapTrack(t);
+    return true;
+}
+
+void MusicPresenter::PlayPagedGroupTrackAt(MusicCategory category, uint32_t groupIndex,
+                                           uint32_t trackOffset) {
+    core::SortOrder order = core::SortOrder::Album;
+    if (!SortOrderForCategory(category, order)) {
+        return;
+    }
+    core::Track t{};
+    if (!library_.ReadGroupTrackAt(order, groupIndex, trackOffset, t)) {
         return;
     }
     playback_.PlayQueue({t.id}, 0U, /*shuffle=*/false);
