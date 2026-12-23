@@ -47,6 +47,7 @@ struct Track {
     std::string relative_path;
     std::string title;
     std::string artist;
+    std::string album_artist;
     std::string album;
     std::string genre;
     uint16_t track_number = 0;

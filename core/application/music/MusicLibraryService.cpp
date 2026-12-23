@@ -569,6 +569,8 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
         track.relative_path = mp3.relative_path;
         track.title = std::move(tags.title);
         track.artist = std::move(tags.artist);
+        track.album_artist =
+            !tags.album_artist.empty() ? std::move(tags.album_artist) : track.artist;
         track.album = std::move(tags.album);
         track.genre = std::move(tags.genre);
         track.track_number = tags.track_number;
@@ -1049,11 +1051,12 @@ std::vector<Artist> MusicLibraryService::ListArtists() const {
     std::map<std::string, Artist> grouped;
     std::map<std::string, std::set<std::string>> album_sets;
     for (const Track& t : tracks_) {
-        Artist& artist = grouped[t.artist];
-        artist.name = t.artist;
+        const std::string& key = !t.album_artist.empty() ? t.album_artist : t.artist;
+        Artist& artist = grouped[key];
+        artist.name = key;
         artist.track_ids.push_back(t.id);
         ++artist.track_count;
-        album_sets[t.artist].insert(t.album);
+        album_sets[key].insert(t.album);
     }
     std::vector<Artist> out;
     out.reserve(grouped.size());
@@ -1098,7 +1101,8 @@ std::vector<Track> MusicLibraryService::GetTracksForAlbum(const std::string& alb
 std::vector<Track> MusicLibraryService::GetTracksForArtist(const std::string& artist) const {
     std::vector<Track> out;
     for (const Track& t : tracks_) {
-        if (t.artist == artist) {
+        const std::string& key = !t.album_artist.empty() ? t.album_artist : t.artist;
+        if (key == artist) {
             out.push_back(t);
         }
     }

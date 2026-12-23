@@ -50,6 +50,9 @@ void ApplyVorbisPair(const std::string& keyUpper, const std::string& val, Parsed
         out.title = val.substr(0, Id3Parser::kMaxTextFrameBytes);
     } else if (keyUpper == "ARTIST" && out.artist.empty()) {
         out.artist = val.substr(0, Id3Parser::kMaxTextFrameBytes);
+    } else if ((keyUpper == "ALBUMARTIST" || keyUpper == "ALBUM ARTIST") &&
+               out.album_artist.empty()) {
+        out.album_artist = val.substr(0, Id3Parser::kMaxTextFrameBytes);
     } else if (keyUpper == "ALBUM" && out.album.empty()) {
         out.album = val.substr(0, Id3Parser::kMaxTextFrameBytes);
     } else if (keyUpper == "GENRE" && out.genre.empty()) {

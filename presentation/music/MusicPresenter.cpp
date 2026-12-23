@@ -49,6 +49,7 @@ TrackInfo MapTrack(const core::Track& t) {
     info.id = t.id;
     info.title = t.title;
     info.artist = t.artist;
+    info.albumArtist = t.album_artist;
     info.album = t.album;
     info.genre = t.genre;
     info.durationSec = t.duration_ms / 1000U;

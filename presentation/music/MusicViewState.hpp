@@ -43,6 +43,7 @@ struct TrackInfo {
     std::string gifPath;
     bool hasEmbeddedArt = false;
     std::string codecLabel;
+    std::string albumArtist;
 };
 
 struct PlaylistInfo {

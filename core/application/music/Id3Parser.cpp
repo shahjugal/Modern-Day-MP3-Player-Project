@@ -247,8 +247,8 @@ bool IsValidFrameId(const uint8_t* id) {
 }
 
 bool IsInterestingTextFrame(const std::string& id) {
-    return id == "TIT2" || id == "TPE1" || id == "TALB" || id == "TCON" || id == "TRCK" ||
-           id == "TYER" || id == "TDRC" || id == "TLEN";
+    return id == "TIT2" || id == "TPE1" || id == "TPE2" || id == "TALB" || id == "TCON" ||
+           id == "TRCK" || id == "TYER" || id == "TDRC" || id == "TLEN";
 }
 
 void ApplyTextFrame(const std::string& id, const std::string& value, ParsedTrackTags& out_tags) {
@@ -259,6 +259,8 @@ void ApplyTextFrame(const std::string& id, const std::string& value, ParsedTrack
         out_tags.title = value;
     } else if (id == "TPE1") {
         out_tags.artist = value;
+    } else if (id == "TPE2") {
+        out_tags.album_artist = value;
     } else if (id == "TALB") {
         out_tags.album = value;
     } else if (id == "TCON") {

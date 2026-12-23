@@ -231,8 +231,8 @@ void FieldOffsetsForOrder(SortOrder order, std::size_t& offField, std::size_t& l
             lenField = 14U;
             return;
         case SortOrder::Artist:
-            offField = 16U;
-            lenField = 20U;
+            offField = 64U;
+            lenField = 68U;
             return;
         case SortOrder::Album:
             offField = 22U;
@@ -585,6 +585,7 @@ platform::StorageError LibraryIndexWriter::Begin() {
     stringsBytes_ = 0;
     count_ = 0;
     lastArtist_.clear();
+    lastAlbumArtist_.clear();
     lastAlbum_.clear();
     lastGenre_.clear();
     lastCover_.clear();
@@ -655,6 +656,10 @@ platform::StorageError LibraryIndexWriter::Append(const Track& track) {
     const StrSpan pathSp = AppendString(track.relative_path, false, unused, unusedSpan);
     const StrSpan titleSp = AppendString(track.title, false, unused, unusedSpan);
     const StrSpan artistSp = AppendString(track.artist, true, lastArtist_, lastArtistSpan_);
+    const std::string& groupArtist =
+        !track.album_artist.empty() ? track.album_artist : track.artist;
+    const StrSpan albumArtistSp =
+        AppendString(groupArtist, true, lastAlbumArtist_, lastAlbumArtistSpan_);
     const StrSpan albumSp = AppendString(track.album, true, lastAlbum_, lastAlbumSpan_);
     const StrSpan genreSp = AppendString(track.genre, true, lastGenre_, lastGenreSpan_);
     const StrSpan coverSp = AppendString(track.cover_path, true, lastCover_, lastCoverSpan_);
@@ -682,6 +687,9 @@ platform::StorageError LibraryIndexWriter::Append(const Track& track) {
     PutLe64(rec + 54, track.file_size_bytes);
     rec[62] = track.has_embedded_art ? 1U : 0U;
     rec[63] = 0U;
+    PutLe32(rec + 64, albumArtistSp.offset);
+    PutLe16(rec + 68, albumArtistSp.length);
+    PutLe16(rec + 70, 0U);
     recBuf_.insert(recBuf_.end(), rec, rec + kRecordBytes);
     ++count_;
 
@@ -1063,6 +1071,12 @@ bool LibraryIndexStore::DecodeTrackRecord(const uint8_t* rec, Track& out) const 
     out.duration_ms = GetLe32(rec + 50);
     out.file_size_bytes = GetLe64(rec + 54);
     out.has_embedded_art = (rec[62] & 1U) != 0U;
+    if (!ReadStringAt(GetLe32(rec + 64), GetLe16(rec + 68), out.album_artist)) {
+        return false;
+    }
+    if (out.album_artist.empty()) {
+        out.album_artist = out.artist;
+    }
     out.rating = 0;
     return true;
 }
@@ -1187,9 +1201,9 @@ bool LibraryIndexStore::ReadGroupAt(SortOrder order, uint32_t groupIndex, GroupE
     }
     if (order == SortOrder::Album) {
         out.name = rep.album;
-        out.subtitle = rep.artist;
+        out.subtitle = !rep.album_artist.empty() ? rep.album_artist : rep.artist;
     } else if (order == SortOrder::Artist) {
-        out.name = rep.artist;
+        out.name = !rep.album_artist.empty() ? rep.album_artist : rep.artist;
     } else {
         out.name = rep.genre;
     }

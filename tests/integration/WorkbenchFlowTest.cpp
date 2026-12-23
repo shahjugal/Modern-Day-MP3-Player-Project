@@ -1734,4 +1734,58 @@ TEST(WorkbenchFlowTest, WindowedSentinelsActivateFocusedRowOnEnter) {
     np.DestroyView();
 }
 
+TEST(WorkbenchFlowTest, AlbumArtistGroupsCollaborationsWhilePreservingTrackArtist) {
+    HeadlessHarness h(320, 240);
+    ASSERT_TRUE(h.display.IsInitialized());
+    core::LibraryIndexWriter writer(h.sd);
+    ASSERT_EQ(writer.Begin(), platform::StorageError::Ok);
+
+    core::Track t1{};
+    t1.id = 1U;
+    t1.relative_path = "Music/A.flac";
+    t1.title = "Aakhri Ishq";
+    t1.artist = "Shashwat Sachdev, Jubin Nautiyal";
+    t1.album_artist = "Shashwat Sachdev";
+    t1.album = "Dhurandhar";
+    t1.genre = "Bollywood";
+    t1.duration_ms = 220000U;
+    ASSERT_EQ(writer.Append(t1), platform::StorageError::Ok);
+
+    core::Track t2{};
+    t2.id = 2U;
+    t2.relative_path = "Music/B.flac";
+    t2.title = "Gehra Hua";
+    t2.artist = "Shashwat Sachdev, Arijit Singh";
+    t2.album_artist = "Shashwat Sachdev";
+    t2.album = "Dhurandhar";
+    t2.genre = "Bollywood";
+    t2.duration_ms = 210000U;
+    ASSERT_EQ(writer.Append(t2), platform::StorageError::Ok);
+
+    ASSERT_EQ(writer.Commit(), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::BuildSortedIndices(h.sd, 2U), platform::StorageError::Ok);
+    core::LibraryDirStamp stamp{};
+    ASSERT_EQ(core::ComputeDirFingerprint(h.sd, "Music", stamp), platform::StorageError::Ok);
+    ASSERT_EQ(core::LibraryIndexStore::SaveStamp(h.sd, stamp), platform::StorageError::Ok);
+
+    core::MusicLibraryService lib(h.sd, h.internal);
+    NullAudioDecoder dec;
+    NullAudioOutput out;
+    core::PlaybackService playback(h.sd, lib, dec, out, h.clock);
+    MusicViewState musicState{};
+    MusicPresenter presenter(lib, playback, h.sd, musicState);
+    EXPECT_EQ(presenter.Initialize(), core::LibraryStatus::LoadedFromCache);
+
+    EXPECT_EQ(presenter.GroupCount(MusicCategory::Artists), 1U);
+    PagedGroupInfo grp{};
+    ASSERT_TRUE(presenter.FetchPagedGroupAt(MusicCategory::Artists, 0U, grp));
+    EXPECT_EQ(grp.name, "Shashwat Sachdev");
+    EXPECT_EQ(grp.trackCount, 2U);
+
+    TrackInfo song{};
+    ASSERT_TRUE(presenter.FetchPagedGroupTrackAt(MusicCategory::Artists, 0U, 0U, song));
+    EXPECT_EQ(song.artist, "Shashwat Sachdev, Jubin Nautiyal");
+    EXPECT_EQ(song.albumArtist, "Shashwat Sachdev");
+}
+
 }  // namespace

@@ -286,7 +286,7 @@ std::vector<std::string> MusicViewState::UniqueAlbums() const {
 std::vector<std::string> MusicViewState::UniqueArtists() const {
     std::vector<std::string> out;
     for (const auto& t : tracks) {
-        AppendUnique(out, t.artist);
+        AppendUnique(out, !t.albumArtist.empty() ? t.albumArtist : t.artist);
     }
     std::sort(out.begin(), out.end(), LessAsciiCi);
     return out;
@@ -317,10 +317,12 @@ std::vector<std::size_t> MusicViewState::TracksMatching(MusicCategory category,
     std::vector<std::size_t> out;
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         const auto& t = tracks[i];
-        const bool match = (category == MusicCategory::AllSongs) ||
-                           (category == MusicCategory::Albums && t.album == filter) ||
-                           (category == MusicCategory::Artists && t.artist == filter) ||
-                           (category == MusicCategory::Genres && t.genre == filter);
+        const bool match =
+            (category == MusicCategory::AllSongs) ||
+            (category == MusicCategory::Albums && t.album == filter) ||
+            (category == MusicCategory::Artists &&
+             (!t.albumArtist.empty() ? t.albumArtist : t.artist) == filter) ||
+            (category == MusicCategory::Genres && t.genre == filter);
         if (match) {
             out.push_back(i);
         }

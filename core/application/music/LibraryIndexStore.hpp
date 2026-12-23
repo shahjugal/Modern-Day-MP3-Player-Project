@@ -130,9 +130,9 @@ public:
         "cache/music_by_genre.ord",
     };
 
-    static constexpr uint32_t kSchemaVersion = 2U;
+    static constexpr uint32_t kSchemaVersion = 3U;
     static constexpr uint32_t kStampVersion = 1U;
-    static constexpr std::size_t kRecordBytes = 64U;
+    static constexpr std::size_t kRecordBytes = 72U;
     static constexpr std::size_t kHeaderBytes = 28U;
     static constexpr std::size_t kStampBytes = 36U;
     static constexpr std::size_t kMaxStringBytes = 1024U;
@@ -183,6 +183,8 @@ private:
 
     std::string lastArtist_;
     StrSpan lastArtistSpan_{};
+    std::string lastAlbumArtist_;
+    StrSpan lastAlbumArtistSpan_{};
     std::string lastAlbum_;
     StrSpan lastAlbumSpan_{};
     std::string lastGenre_;
