@@ -662,11 +662,14 @@ TEST(WorkbenchFlowTest, NewSettingsCategoriesPowerClockAndFactoryResetPersistCle
     EXPECT_EQ(h.settingsMgr.Get().clock_manual_offset_min, defaults.clock_manual_offset_min);
 
     // Factory Reset invokes cleanup hook and resets settings without touching sdcard/Music/.
-    bool factoryResetRan = false;
-    presenter.SetFactoryResetCallback([&factoryResetRan]() { factoryResetRan = true; });
+    struct ResetObserver final : ISettingsObserver {
+        bool ran = false;
+        void OnFactoryReset() override { ran = true; }
+    } resetObserver;
+    presenter.SetObserver(&resetObserver);
     presenter.OnToggleClock24h();
     presenter.OnFactoryReset();
-    EXPECT_TRUE(factoryResetRan);
+    EXPECT_TRUE(resetObserver.ran);
     EXPECT_EQ(h.settingsMgr.Get().clock_24h, defaults.clock_24h);
     EXPECT_TRUE(h.sd.Exists("Music/keep.mp3"));
 }

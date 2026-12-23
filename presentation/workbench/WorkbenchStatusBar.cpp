@@ -1,4 +1,5 @@
 #include "workbench/WorkbenchStatusBar.hpp"
+#include "workbench/WorkbenchMiniEq.hpp"
 
 #include <lvgl.h>
 
@@ -59,25 +60,9 @@ void WorkbenchStatusBar::BuildWidgets() {
                           LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(rightCluster_, false);
 
-    eqWrap_ = lv_obj_create(rightCluster_);
-    lv_obj_set_size(eqWrap_, 10, 9);
-    lv_obj_set_style_bg_opa(eqWrap_, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(eqWrap_, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(eqWrap_, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(eqWrap_, 1, LV_PART_MAIN);
-    lv_obj_set_flex_flow(eqWrap_, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(eqWrap_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    lv_obj_set_scrollable(eqWrap_, false);
-    lv_obj_set_clickable(eqWrap_, true);
+    eqWrap_ = CreateMiniEqBars(rightCluster_, eqBars_, theme_.AccentHex(), /*wrapHeight=*/9,
+                               /*clickable=*/true);
     lv_obj_add_event_cb(eqWrap_, &WorkbenchStatusBar::EqClickCb, LV_EVENT_CLICKED, this);
-    for (int i = 0; i < 3; ++i) {
-        eqBars_[i] = lv_obj_create(eqWrap_);
-        lv_obj_set_size(eqBars_[i], 2, 4 + i * 2);
-        lv_obj_set_style_border_width(eqBars_[i], 0, LV_PART_MAIN);
-        lv_obj_set_style_radius(eqBars_[i], 1, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(eqBars_[i], lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(eqBars_[i], LV_OPA_COVER, LV_PART_MAIN);
-    }
 
     BuildHeadphonesIcon();
 
@@ -218,11 +203,7 @@ void WorkbenchStatusBar::SetPlaying(bool playing) {
     hasPlayingState_ = true;
     isPlaying_ = playing;
     lastEqAccentHex_ = accentHex;
-    for (lv_obj_t* bar : eqBars_) {
-        if (bar != nullptr) {
-            lv_obj_set_style_bg_color(bar, lv_color_hex(accentHex), LV_PART_MAIN);
-        }
-    }
+    SetMiniEqColor(eqBars_, accentHex);
     if (!playChanged) {
         return;
     }
@@ -264,11 +245,7 @@ void WorkbenchStatusBar::RefreshThemeColors() {
         lv_obj_set_style_text_color(chargeIcon_, lv_color_hex(theme_.SuccessTextHex()),
                                     LV_PART_MAIN);
     }
-    for (lv_obj_t* bar : eqBars_) {
-        if (bar != nullptr) {
-            lv_obj_set_style_bg_color(bar, lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
-        }
-    }
+    SetMiniEqColor(eqBars_, theme_.AccentHex());
     if (hpWrap_ != nullptr) {
         const uint32_t c = theme_.TextHex();
         const uint32_t count = lv_obj_get_child_count(hpWrap_);
@@ -382,11 +359,7 @@ void WorkbenchStatusBar::EqTimerCb(lv_timer_t* timer) {
     if (self == nullptr || !self->isPlaying_) {
         return;
     }
-    static constexpr int32_t kHeights[4][3] = {{3, 8, 5}, {9, 4, 8}, {5, 9, 3}, {7, 3, 9}};
-    self->eqPhase_ = static_cast<uint8_t>((self->eqPhase_ + 1U) % 4U);
-    for (int i = 0; i < 3; ++i) {
-        lv_obj_set_height(self->eqBars_[i], kHeights[self->eqPhase_][i]);
-    }
+    StepMiniEqBars(self->eqBars_, self->eqPhase_);
 }
 
 void WorkbenchStatusBar::EqClickCb(lv_event_t* e) {

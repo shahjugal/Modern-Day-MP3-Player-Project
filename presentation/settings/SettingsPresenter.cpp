@@ -71,29 +71,15 @@ void SettingsPresenter::ApplyLoadedSettings() {
     viewState_.workoutRestSeconds = s.workout_rest_seconds;
     viewState_.workoutUnitMetric = s.workout_unit_metric;
     viewState_.workoutExportFormat = s.workout_export_format;
-    if (onLogLevelChanged_) {
-        onLogLevelChanged_(s.log_capture_level);
-    }
-    if (onHomeWallpaperChanged_) {
-        onHomeWallpaperChanged_(s.home_wallpaper);
-    }
-    if (onSurfaceStyleChanged_) {
-        onSurfaceStyleChanged_(s.surface_style);
-    }
-    if (onColorModeChanged_) {
-        onColorModeChanged_(s.color_mode);
-    }
-    if (onUiStyleChanged_) {
-        onUiStyleChanged_(s.ui_style);
-    }
-    if (onClockSettingsChanged_) {
-        onClockSettingsChanged_();
-    }
-    if (onStatusOptionsChanged_) {
-        onStatusOptionsChanged_();
-    }
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnLogCaptureLevelChanged(s.log_capture_level);
+        observer_->OnHomeWallpaperChanged(s.home_wallpaper);
+        observer_->OnSurfaceStyleChanged(s.surface_style);
+        observer_->OnColorModeChanged(s.color_mode);
+        observer_->OnUiStyleChanged(s.ui_style);
+        observer_->OnClockSettingsChanged();
+        observer_->OnStatusOptionsChanged();
+        observer_->OnPolicySettingsChanged();
     }
 #if defined(PLAYER_ENABLE_DEV_SETTINGS) && PLAYER_ENABLE_DEV_SETTINGS
     viewState_.showDeveloperCategory = true;
@@ -105,8 +91,8 @@ void SettingsPresenter::ApplyLoadedSettings() {
     viewState_.saveToast.clear();
 
     RefreshLiveTelemetry();
-    if (onVolumeApplied_) {
-        onVolumeApplied_(s.volume);
+    if (observer_ != nullptr) {
+        observer_->OnVolumeApplied(s.volume);
     }
 }
 
@@ -125,8 +111,8 @@ void SettingsPresenter::OnVolumeChanged(uint8_t percent) {
     manager_.Update(next);
     app_.SetVolume(next.volume);
     viewState_.volumePercent = next.volume;
-    if (onVolumeApplied_) {
-        onVolumeApplied_(next.volume);
+    if (observer_ != nullptr) {
+        observer_->OnVolumeApplied(next.volume);
     }
     PersistAndRecordToast();
 }
@@ -137,8 +123,8 @@ void SettingsPresenter::OnExternalVolumeChanged(uint8_t percent) {
     if (clamped != percent) {
         app_.SetVolume(clamped);
     }
-    if (onVolumeApplied_) {
-        onVolumeApplied_(clamped);
+    if (observer_ != nullptr) {
+        observer_->OnVolumeApplied(clamped);
     }
     if (manager_.Get().volume == clamped) {
         return;
@@ -194,11 +180,9 @@ void SettingsPresenter::OnToggleUiStyle() {
     next.ui_style = viewState_.uiStyle;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onToast_) {
-        onToast_(std::string("UI Style: ") + core::ToString(next.ui_style), 0);
-    }
-    if (onUiStyleChanged_) {
-        onUiStyleChanged_(next.ui_style);
+    if (observer_ != nullptr) {
+        observer_->OnToast(std::string("UI Style: ") + core::ToString(next.ui_style), 0);
+        observer_->OnUiStyleChanged(next.ui_style);
     }
 }
 
@@ -208,8 +192,8 @@ void SettingsPresenter::OnCycleLogCaptureLevel() {
     next.log_capture_level = viewState_.logCaptureLevel;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onLogLevelChanged_) {
-        onLogLevelChanged_(next.log_capture_level);
+    if (observer_ != nullptr) {
+        observer_->OnLogCaptureLevelChanged(next.log_capture_level);
     }
 }
 
@@ -219,8 +203,8 @@ void SettingsPresenter::OnCycleHomeWallpaper() {
     next.home_wallpaper = viewState_.homeWallpaper;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onHomeWallpaperChanged_) {
-        onHomeWallpaperChanged_(next.home_wallpaper);
+    if (observer_ != nullptr) {
+        observer_->OnHomeWallpaperChanged(next.home_wallpaper);
     }
 }
 
@@ -230,8 +214,8 @@ void SettingsPresenter::OnToggleSurfaceStyle() {
     next.surface_style = viewState_.surfaceStyle;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onSurfaceStyleChanged_) {
-        onSurfaceStyleChanged_(next.surface_style);
+    if (observer_ != nullptr) {
+        observer_->OnSurfaceStyleChanged(next.surface_style);
     }
 }
 
@@ -241,8 +225,8 @@ void SettingsPresenter::OnToggleColorMode() {
     next.color_mode = viewState_.colorMode;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onColorModeChanged_) {
-        onColorModeChanged_(next.color_mode);
+    if (observer_ != nullptr) {
+        observer_->OnColorModeChanged(next.color_mode);
     }
 }
 
@@ -261,8 +245,8 @@ void SettingsPresenter::OnToggleExperimentalGaussianBlur() {
     next.surface_style = viewState_.surfaceStyle;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onSurfaceStyleChanged_) {
-        onSurfaceStyleChanged_(next.surface_style);
+    if (observer_ != nullptr) {
+        observer_->OnSurfaceStyleChanged(next.surface_style);
     }
 }
 
@@ -273,8 +257,8 @@ void SettingsPresenter::OnToggleExperimentalListThumbnails() {
     manager_.Update(next);
     musicState_.experimentalListThumbnails = next.experimental_list_thumbnails;
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -284,8 +268,8 @@ void SettingsPresenter::OnToggleClock24h() {
     next.clock_24h = viewState_.clock24h;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onClockSettingsChanged_) {
-        onClockSettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnClockSettingsChanged();
     }
 }
 
@@ -295,8 +279,8 @@ void SettingsPresenter::OnCycleClockTimezone() {
     next.clock_timezone = viewState_.clockTimezone;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onClockSettingsChanged_) {
-        onClockSettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnClockSettingsChanged();
     }
 }
 
@@ -306,8 +290,8 @@ void SettingsPresenter::OnStepClockManualOffset() {
     next.clock_manual_offset_min = viewState_.clockManualOffsetMin;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onClockSettingsChanged_) {
-        onClockSettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnClockSettingsChanged();
     }
 }
 
@@ -317,8 +301,8 @@ void SettingsPresenter::OnToggleLargeText() {
     next.large_text = viewState_.largeText;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -328,8 +312,8 @@ void SettingsPresenter::OnToggleScreenRotated() {
     next.screen_rotated = viewState_.screenRotated;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -339,8 +323,8 @@ void SettingsPresenter::OnToggleShowStatusBatteryPct() {
     next.show_status_battery_pct = viewState_.showStatusBatteryPct;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onStatusOptionsChanged_) {
-        onStatusOptionsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnStatusOptionsChanged();
     }
 }
 
@@ -350,8 +334,8 @@ void SettingsPresenter::OnToggleShowStatusSd() {
     next.show_status_sd = viewState_.showStatusSd;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onStatusOptionsChanged_) {
-        onStatusOptionsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnStatusOptionsChanged();
     }
 }
 
@@ -361,8 +345,8 @@ void SettingsPresenter::OnToggleShowStatusVolume() {
     next.show_status_volume = viewState_.showStatusVolume;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onStatusOptionsChanged_) {
-        onStatusOptionsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnStatusOptionsChanged();
     }
 }
 
@@ -374,8 +358,8 @@ void SettingsPresenter::OnCycleMaxVolumeCap() {
     manager_.Update(next);
     app_.SetVolume(next.volume);
     viewState_.volumePercent = next.volume;
-    if (onVolumeApplied_) {
-        onVolumeApplied_(next.volume);
+    if (observer_ != nullptr) {
+        observer_->OnVolumeApplied(next.volume);
     }
     PersistAndRecordToast();
 }
@@ -394,8 +378,8 @@ void SettingsPresenter::OnCycleEqPreset() {
     next.eq_preset = viewState_.eqPreset;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -405,8 +389,8 @@ void SettingsPresenter::OnStepAudioBalance() {
     next.audio_balance = viewState_.audioBalance;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -416,8 +400,8 @@ void SettingsPresenter::OnToggleMonoAudio() {
     next.mono_audio = viewState_.monoAudio;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -427,8 +411,8 @@ void SettingsPresenter::OnCycleKeyClickSound() {
     next.key_click_sound = viewState_.keyClickSound;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -438,8 +422,8 @@ void SettingsPresenter::OnToggleBatterySaver() {
     next.battery_saver_enabled = viewState_.batterySaverEnabled;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -449,8 +433,8 @@ void SettingsPresenter::OnToggleKeepAwakeCharging() {
     next.keep_awake_charging = viewState_.keepAwakeCharging;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -460,8 +444,8 @@ void SettingsPresenter::OnCycleMusicSleepTimer() {
     next.music_sleep_timer_min = viewState_.musicSleepTimerMin;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -471,8 +455,8 @@ void SettingsPresenter::OnCycleAutoPowerOff() {
     next.auto_power_off_min = viewState_.autoPowerOffMin;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -482,8 +466,8 @@ void SettingsPresenter::OnCycleLongPressMs() {
     next.long_press_ms = viewState_.longPressMs;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -509,8 +493,8 @@ void SettingsPresenter::OnToggleLogAutoPrune() {
     next.log_auto_prune = viewState_.logAutoPrune;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -528,8 +512,8 @@ void SettingsPresenter::OnCycleMusicCrossfade() {
     next.music_crossfade_sec = viewState_.musicCrossfadeSec;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -537,20 +521,20 @@ void SettingsPresenter::OnResetSettings() {
     manager_.ResetToDefaults();
     ApplyLoadedSettings();
     PersistAndRecordToast();
-    if (onToast_) {
-        onToast_("Settings reset to defaults", 1);
+    if (observer_ != nullptr) {
+        observer_->OnToast("Settings reset to defaults", 1);
     }
 }
 
 void SettingsPresenter::OnFactoryReset() {
-    if (onFactoryReset_) {
-        onFactoryReset_();
+    if (observer_ != nullptr) {
+        observer_->OnFactoryReset();
     }
     manager_.ResetToDefaults();
     ApplyLoadedSettings();
     PersistAndRecordToast();
-    if (onToast_) {
-        onToast_("Factory reset complete", 1);
+    if (observer_ != nullptr) {
+        observer_->OnToast("Factory reset complete", 1);
     }
 }
 
@@ -576,8 +560,8 @@ void SettingsPresenter::OnCycleWorkoutRestSeconds() {
     next.workout_rest_seconds = viewState_.workoutRestSeconds;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -587,8 +571,8 @@ void SettingsPresenter::OnToggleWorkoutUnit() {
     next.workout_unit_metric = viewState_.workoutUnitMetric;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -598,8 +582,8 @@ void SettingsPresenter::OnToggleWorkoutExportFormat() {
     next.workout_export_format = viewState_.workoutExportFormat;
     manager_.Update(next);
     PersistAndRecordToast();
-    if (onPolicySettingsChanged_) {
-        onPolicySettingsChanged_();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
     }
 }
 
@@ -660,8 +644,8 @@ void SettingsPresenter::PersistAndRecordToast() {
         return;
     }
     viewState_.saveToast = std::string("Save failed: ") + platform::ToString(err);
-    if (onSaveError_) {
-        onSaveError_(viewState_.saveToast);
+    if (observer_ != nullptr) {
+        observer_->OnSaveError(viewState_.saveToast);
     } else {
         std::printf("[Settings] %s\n", viewState_.saveToast.c_str());
         std::fflush(stdout);

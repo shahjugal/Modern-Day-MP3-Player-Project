@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMiniEq.hpp"
 #include "workbench/WorkbenchScrollHelper.hpp"
 
 namespace player::presentation {
@@ -688,24 +689,19 @@ void WorkbenchMusicLibraryScreen::EqTimerCb(lv_timer_t* timer) {
     if (self == nullptr || !self->state_.isPlaying || !self->state_.displayAwake) {
         return;
     }
-    static constexpr int32_t kH[4][3] = {{3, 9, 5}, {9, 4, 8}, {5, 10, 3}, {8, 3, 9}};
-    self->eqPhase_ = static_cast<uint8_t>((self->eqPhase_ + 1U) % 4U);
     if (self->isTrackListMode_) {
+        self->eqPhase_ = static_cast<uint8_t>((self->eqPhase_ + 1U) % 4U);
         for (PooledRow& r : self->pool_) {
             if (!r.isCurrent || r.eqBars[0] == nullptr) {
                 continue;
             }
             for (int i = 0; i < 3; ++i) {
-                lv_obj_set_height(r.eqBars[i], kH[self->eqPhase_][i]);
+                lv_obj_set_height(r.eqBars[i], MiniEqHeights::kPhases[self->eqPhase_][i]);
             }
         }
         return;
     }
-    for (int i = 0; i < 3; ++i) {
-        if (self->eqBars_[i] != nullptr) {
-            lv_obj_set_height(self->eqBars_[i], kH[self->eqPhase_][i]);
-        }
-    }
+    StepMiniEqBars(self->eqBars_, self->eqPhase_);
 }
 
 void WorkbenchMusicLibraryScreen::BuildSdRemovedCard(lv_obj_t* root) {
@@ -1011,26 +1007,7 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
         lv_obj_set_scrollable(r.rightBox, false);
         lv_obj_set_clickable(r.rightBox, false);
 
-        r.eqWrap = lv_obj_create(r.rightBox);
-        lv_obj_set_size(r.eqWrap, 10, 10);
-        lv_obj_set_style_bg_opa(r.eqWrap, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_border_width(r.eqWrap, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(r.eqWrap, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_column(r.eqWrap, 1, LV_PART_MAIN);
-        lv_obj_set_flex_flow(r.eqWrap, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(r.eqWrap, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END,
-                              LV_FLEX_ALIGN_END);
-        lv_obj_set_scrollable(r.eqWrap, false);
-        lv_obj_set_clickable(r.eqWrap, false);
-        for (int b = 0; b < 3; ++b) {
-            r.eqBars[b] = lv_obj_create(r.eqWrap);
-            lv_obj_set_size(r.eqBars[b], 2, 3 + b * 3);
-            lv_obj_set_style_border_width(r.eqBars[b], 0, LV_PART_MAIN);
-            lv_obj_set_style_radius(r.eqBars[b], 1, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(r.eqBars[b], lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(r.eqBars[b], LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_scrollable(r.eqBars[b], false);
-        }
+        r.eqWrap = CreateMiniEqBars(r.rightBox, r.eqBars, theme_.AccentHex(), /*wrapHeight=*/10);
         lv_obj_set_hidden(r.eqWrap, true);
 
         r.badge = lv_obj_create(r.rightBox);

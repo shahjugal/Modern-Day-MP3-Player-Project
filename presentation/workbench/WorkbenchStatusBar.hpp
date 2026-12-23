@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -49,7 +50,7 @@ private:
     lv_obj_t* titleLabel_ = nullptr;
     lv_obj_t* rightCluster_ = nullptr;
     lv_obj_t* eqWrap_ = nullptr;
-    lv_obj_t* eqBars_[3]{};
+    std::array<lv_obj_t*, 3> eqBars_{};
     lv_obj_t* hpWrap_ = nullptr;
     lv_obj_t* sdIcon_ = nullptr;
     lv_obj_t* volLabel_ = nullptr;

@@ -76,7 +76,9 @@ add_library(player_presentation STATIC
     workbench/WorkbenchLoadingOverlay.cpp
     workbench/WorkbenchMediaIcons.cpp
     workbench/WorkbenchMusicListScreens.cpp
+    workbench/WorkbenchNowPlayingLayouts.cpp
     workbench/WorkbenchNowPlayingScreen.cpp
+    workbench/WorkbenchSettingsPanes.cpp
     workbench/WorkbenchSettingsScreen.cpp
     workbench/WorkbenchStatusBar.cpp
     workbench/WorkbenchTheme.cpp
