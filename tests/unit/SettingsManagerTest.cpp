@@ -123,6 +123,10 @@ TEST(SettingsManagerTest, RoundTripSaveAndReloadAllFields) {
     custom.workout_rest_seconds = 90;
     custom.workout_unit_metric = false;
     custom.workout_export_format = WorkoutExportFormat::Csv;
+    custom.workout_auto_start_rest = false;
+    custom.workout_rest_cues_enabled = false;
+    custom.workout_weight_step_kg_x10 = 10;
+    custom.workout_weight_step_lb_x10 = 25;
     custom.home_slot_pill_wide_0 = "none";
     custom.home_slot_widget_large_0 = "workout.summary";
     custom.home_slot_widget_medium_0 = "music.shuffle_all";

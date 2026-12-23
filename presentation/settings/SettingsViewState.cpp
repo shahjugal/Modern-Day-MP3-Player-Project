@@ -438,4 +438,42 @@ void SettingsViewState::ToggleWorkoutExportFormat() {
                               : core::WorkoutExportFormat::Json;
 }
 
+void SettingsViewState::ToggleWorkoutAutoStartRest() {
+    workoutAutoStartRest = !workoutAutoStartRest;
+}
+
+void SettingsViewState::ToggleWorkoutRestCues() {
+    workoutRestCuesEnabled = !workoutRestCuesEnabled;
+}
+
+void SettingsViewState::CycleWorkoutWeightStepKg() {
+    const auto& vals = core::UserSettings::kValidWeightStepKgX10;
+    const auto it = std::find(vals.begin(), vals.end(), workoutWeightStepKgX10);
+    const std::size_t idx = (it == vals.end()) ? 0U : static_cast<std::size_t>(it - vals.begin());
+    workoutWeightStepKgX10 = vals[(idx + 1U) % vals.size()];
+}
+
+void SettingsViewState::CycleWorkoutWeightStepLb() {
+    const auto& vals = core::UserSettings::kValidWeightStepLbX10;
+    const auto it = std::find(vals.begin(), vals.end(), workoutWeightStepLbX10);
+    const std::size_t idx = (it == vals.end()) ? 0U : static_cast<std::size_t>(it - vals.begin());
+    workoutWeightStepLbX10 = vals[(idx + 1U) % vals.size()];
+}
+
+std::string SettingsViewState::WorkoutWeightStepKgText() const {
+    if ((workoutWeightStepKgX10 % 10U) == 0U) {
+        return std::to_string(workoutWeightStepKgX10 / 10U) + " kg";
+    }
+    return std::to_string(workoutWeightStepKgX10 / 10U) + "." +
+           std::to_string(workoutWeightStepKgX10 % 10U) + " kg";
+}
+
+std::string SettingsViewState::WorkoutWeightStepLbText() const {
+    if ((workoutWeightStepLbX10 % 10U) == 0U) {
+        return std::to_string(workoutWeightStepLbX10 / 10U) + " lb";
+    }
+    return std::to_string(workoutWeightStepLbX10 / 10U) + "." +
+           std::to_string(workoutWeightStepLbX10 % 10U) + " lb";
+}
+
 }  // namespace player::presentation

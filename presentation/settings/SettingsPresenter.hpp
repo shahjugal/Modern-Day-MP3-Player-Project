@@ -76,6 +76,10 @@ public:
     void OnCycleWorkoutRestSeconds();
     void OnToggleWorkoutUnit();
     void OnToggleWorkoutExportFormat();
+    void OnToggleWorkoutAutoStartRest();
+    void OnToggleWorkoutRestCues();
+    void OnCycleWorkoutWeightStepKg();
+    void OnCycleWorkoutWeightStepLb();
 
     // Returns true if live storage info or save toast changed since last sync.
     bool RefreshLiveTelemetry();

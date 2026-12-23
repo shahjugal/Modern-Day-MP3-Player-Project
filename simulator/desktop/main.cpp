@@ -1033,9 +1033,10 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         }
         playback.SetAudioOptions(cfg.eq_preset, cfg.audio_balance, cfg.mono_audio,
                                  cfg.music_crossfade_sec);
-        const bool sfxOn = (cfg.key_click_sound != player::core::KeyClickSound::Off);
-        audioOutput.SetSfxEnabled(sfxOn);
-        if (cfg.key_click_sound != *prevClickSound && sfxOn) {
+        // Never call SetSfxEnabled(false) here — toggling any policy setting while key clicks
+        // are Off must not call ResetVoicesUnsafe() and kill active Workout beeps/chimes.
+        const bool keyClickOn = (cfg.key_click_sound != player::core::KeyClickSound::Off);
+        if (cfg.key_click_sound != *prevClickSound && keyClickOn) {
             audioOutput.PlayKeyClick(static_cast<uint8_t>(cfg.key_click_sound));
         }
         *prevClickSound = cfg.key_click_sound;
@@ -1204,7 +1205,8 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                                return sdStorage.ReadFile("Wallpapers/wallpaper.png", outBytes,
                                                          kMaxBytes) ==
                                       player::platform::StorageError::Ok;
-                           }};
+                           },
+                           &loadingOverlay};
 
     // Declare router, registry, modules, and system providers BEFORE Navigator so reverse stack
     // destruction always destroys active WorkbenchHomeScreen views before any module/provider.

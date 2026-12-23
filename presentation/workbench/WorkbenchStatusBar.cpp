@@ -60,6 +60,20 @@ void WorkbenchStatusBar::BuildWidgets() {
                           LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(rightCluster_, false);
 
+    // Compact rest-timer countdown pill pinned to montserrat_10 (15px tall inside QVGA 19px bar).
+    restPill_ = lv_obj_create(rightCluster_);
+    lv_obj_set_size(restPill_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(restPill_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_border_width(restPill_, 1, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(restPill_, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(restPill_, 1, LV_PART_MAIN);
+    lv_obj_set_scrollable(restPill_, false);
+    lv_obj_set_clickable(restPill_, false);
+    restLabel_ = lv_label_create(restPill_);
+    lv_label_set_text(restLabel_, "");
+    lv_obj_set_style_text_font(restLabel_, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_hidden(restPill_, true);
+
     eqWrap_ = CreateMiniEqBars(rightCluster_, eqBars_, theme_.AccentHex(), /*wrapHeight=*/9,
                                /*clickable=*/true);
     lv_obj_add_event_cb(eqWrap_, &WorkbenchStatusBar::EqClickCb, LV_EVENT_CLICKED, this);
@@ -169,6 +183,7 @@ void WorkbenchStatusBar::BuildHeadphonesIcon() {
 
 void WorkbenchStatusBar::ApplyProfile(const core::DisplayProfile& profile) {
     const bool isQvga = (profile.layoutClass == core::LayoutClass::Qvga);
+    isNarrow_ = (profile.width <= 320U);
     lv_obj_set_height(root_, isQvga ? 20 : 26);
     lv_obj_set_style_pad_hor(root_, isQvga ? 6 : 8, LV_PART_MAIN);
     lv_obj_set_style_pad_ver(root_, 0, LV_PART_MAIN);
@@ -176,6 +191,7 @@ void WorkbenchStatusBar::ApplyProfile(const core::DisplayProfile& profile) {
     lv_obj_set_style_pad_right(clockLabel_, isQvga ? 6 : 8, LV_PART_MAIN);
     lv_obj_set_style_text_font(titleLabel_, &lv_font_montserrat_12, LV_PART_MAIN);
     lv_obj_set_style_pad_column(rightCluster_, isQvga ? 5 : 7, LV_PART_MAIN);
+    RefreshVolVisibility();
 }
 
 void WorkbenchStatusBar::SetTitle(const std::string& title) {
@@ -258,6 +274,7 @@ void WorkbenchStatusBar::RefreshThemeColors() {
             }
         }
     }
+    RefreshRestPillStyle();
     RefreshBatteryVisual();
 }
 
@@ -267,6 +284,7 @@ void WorkbenchStatusBar::SetBatteryPercent(uint8_t percent) {
         return;
     }
     lastBat_ = clamped;
+    RefreshRestPillStyle();
     RefreshBatteryVisual();
 }
 
@@ -276,6 +294,7 @@ void WorkbenchStatusBar::SetBatteryCharging(bool charging) {
     }
     hasChargingState_ = true;
     batteryCharging_ = charging;
+    RefreshRestPillStyle();
     RefreshBatteryVisual();
 }
 
@@ -343,15 +362,60 @@ void WorkbenchStatusBar::SetVisible(bool visible) {
 }
 
 void WorkbenchStatusBar::SetStatusVisibility(bool showBatteryPct, bool showSd, bool showVolume) {
+    showVolumePref_ = showVolume;
     if (batLabel_ != nullptr) {
         lv_obj_set_hidden(batLabel_, !showBatteryPct);
     }
     if (sdIcon_ != nullptr) {
         lv_obj_set_hidden(sdIcon_, !showSd);
     }
-    if (volLabel_ != nullptr) {
-        lv_obj_set_hidden(volLabel_, !showVolume);
+    RefreshVolVisibility();
+}
+
+void WorkbenchStatusBar::SetRestTimerText(const std::string& text, bool paused) {
+    const bool show = !text.empty();
+    const uint32_t accentHex = theme_.AccentHex();
+    if (show == restVisible_ && paused == restPaused_ && text == lastRestText_ &&
+        accentHex == lastRestAccentHex_) {
+        return;
     }
+    restVisible_ = show;
+    restPaused_ = paused;
+    lastRestText_ = text;
+    if (restPill_ != nullptr) {
+        lv_obj_set_hidden(restPill_, !show);
+    }
+    if (show && restLabel_ != nullptr) {
+        lv_label_set_text(restLabel_, text.c_str());
+    }
+    RefreshRestPillStyle();
+    RefreshVolVisibility();
+}
+
+void WorkbenchStatusBar::RefreshVolVisibility() {
+    if (volLabel_ == nullptr) {
+        return;
+    }
+    // Hide Vol% when rest pill is shown on 320px-wide presets (both QVGA and Compact).
+    const bool hide = !showVolumePref_ || (isNarrow_ && restVisible_);
+    lv_obj_set_hidden(volLabel_, hide);
+}
+
+void WorkbenchStatusBar::RefreshRestPillStyle() {
+    if (restPill_ == nullptr || restLabel_ == nullptr) {
+        return;
+    }
+    const uint32_t accentHex = theme_.AccentHex();
+    lastRestAccentHex_ = accentHex;
+    const uint32_t bgHex = restPaused_ ? (theme_.IsLightMode() ? 0xE2E8F0U : 0x1E293BU)
+                                       : theme_.AccentSoftHex();
+    const uint32_t fgHex = restPaused_ ? theme_.MutedHex() : theme_.AccentTextHex();
+    const uint32_t borderHex = restPaused_ ? theme_.BorderHex() : accentHex;
+    lv_obj_set_style_bg_color(restPill_, lv_color_hex(bgHex), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(restPill_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_color(restPill_, lv_color_hex(borderHex), LV_PART_MAIN);
+    lv_obj_set_style_border_opa(restPill_, restPaused_ ? 64U : LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_text_color(restLabel_, lv_color_hex(fgHex), LV_PART_MAIN);
 }
 
 void WorkbenchStatusBar::EqTimerCb(lv_timer_t* timer) {

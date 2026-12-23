@@ -345,5 +345,31 @@ TEST(WindowsStorageTest, ResolveDefaultStorageFindsPopulatedStandaloneAndFreshWo
               fs::weakly_canonical(freshRepo / "device_storage"));
 }
 
+TEST(WindowsStorageTest, RenameFileReplacesAndAllowsQuarantineWhenFull) {
+    TempDirGuard tmp;
+    WindowsInternalStorage internal(tmp.Path() / "internal");
+
+    ASSERT_EQ(internal.RenameFile("app_data/workout/missing.json",
+                                  "app_data/workout/missing.corrupt"),
+              StorageError::NotFound);
+
+    ASSERT_EQ(internal.WriteFileAtomic("app_data/workout/active_session.json", ToBytes("{bad")),
+              StorageError::Ok);
+    ASSERT_EQ(internal.WriteFileAtomic("app_data/workout/active_session.corrupt", ToBytes("old")),
+              StorageError::Ok);
+
+    // Must still succeed under simulated storage-full so corrupt quarantine works reliably.
+    internal.SetSimulatedFull(true);
+    ASSERT_EQ(internal.RenameFile("app_data/workout/active_session.json",
+                                  "app_data/workout/active_session.corrupt"),
+              StorageError::Ok);
+    EXPECT_FALSE(internal.Exists("app_data/workout/active_session.json"));
+    std::vector<uint8_t> quarantined;
+    ASSERT_EQ(internal.ReadFile("app_data/workout/active_session.corrupt", quarantined, 64U),
+              StorageError::Ok);
+    EXPECT_EQ(FromBytes(quarantined), "{bad");
+    internal.SetSimulatedFull(false);
+}
+
 }  // namespace
 }  // namespace player::platform

@@ -51,6 +51,11 @@ StorageError WindowsInternalStorage::RemoveFile(const std::string& relative_path
     return impl_.RemoveFile(relative_path);
 }
 
+StorageError WindowsInternalStorage::RenameFile(const std::string& from_relative_path,
+                                                const std::string& to_relative_path) {
+    return impl_.RenameFile(from_relative_path, to_relative_path);
+}
+
 StorageError WindowsInternalStorage::ListDirectory(const std::string& relative_path,
                                                    std::vector<StorageEntry>& out_entries) const {
     return impl_.ListDirectory(relative_path, out_entries);

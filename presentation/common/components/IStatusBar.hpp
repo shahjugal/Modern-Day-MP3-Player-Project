@@ -21,6 +21,10 @@ public:
     virtual void SetBatteryCharging(bool charging) { (void)charging; }
     virtual void SetHeadphonesConnected(bool connected) { (void)connected; }
     virtual void SetVolumePercent(uint8_t percent) { (void)percent; }
+    virtual void SetRestTimerText(const std::string& text, bool paused) {
+        (void)text;
+        (void)paused;
+    }
 };
 
 }  // namespace player::presentation

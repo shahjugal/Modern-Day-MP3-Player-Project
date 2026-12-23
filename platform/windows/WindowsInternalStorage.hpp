@@ -29,6 +29,8 @@ public:
         std::unique_ptr<IAtomicWriteStream>& out_stream) override;
     bool Exists(const std::string& relative_path) const override;
     StorageError RemoveFile(const std::string& relative_path) override;
+    StorageError RenameFile(const std::string& from_relative_path,
+                            const std::string& to_relative_path) override;
     StorageError ListDirectory(const std::string& relative_path,
                                std::vector<StorageEntry>& out_entries) const override;
     StorageError EnsureDirectory(const std::string& relative_path) override;

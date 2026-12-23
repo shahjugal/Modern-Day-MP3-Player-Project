@@ -2321,4 +2321,44 @@ TEST(WorkbenchFlowTest, SlotControlsFocusKeyAccentSyncAndOwnedPickerTelemetry) {
     lv_obj_clean(h.host);
 }
 
+TEST(WorkbenchFlowTest, StatusBarRestPillHidesVolumeOnNarrowPresetsOnly) {
+    HeadlessHarness h(320, 240);
+    ASSERT_TRUE(h.display.IsInitialized());
+    WorkbenchStatusBar bar(h.root, h.wbTheme, h.app.State().displayProfile);
+    bar.SetStatusVisibility(true, true, true);
+    bar.SetRestTimerText("R 0:45", false);
+    h.display.ForceRefresh();
+
+    // Right cluster order: 0=restPill, 1=eqWrap, 2=hpWrap, 3=sdIcon, 4=volLabel, 5=batCluster.
+    ASSERT_GE(lv_obj_get_child_count(bar.Root()), 3U);
+    lv_obj_t* right = lv_obj_get_child(bar.Root(), 2);
+    ASSERT_GE(lv_obj_get_child_count(right), 6U);
+    lv_obj_t* restPill = lv_obj_get_child(right, 0);
+    lv_obj_t* volLabel = lv_obj_get_child(right, 4);
+    EXPECT_FALSE(lv_obj_is_hidden(restPill));
+    EXPECT_TRUE(lv_obj_is_hidden(volLabel));
+
+    // SetStatusVisibility must NOT clobber hidden volume while rest pill is shown on QVGA.
+    bar.SetStatusVisibility(true, true, true);
+    EXPECT_TRUE(lv_obj_is_hidden(volLabel));
+
+    // Compact (320x480) is also 320px wide: Vol% stays hidden while rest timer is visible.
+    h.app.ApplyDisplayPreset(320, 480);
+    bar.ApplyProfile(h.app.State().displayProfile);
+    EXPECT_TRUE(lv_obj_is_hidden(volLabel));
+
+    // Standard (480x320) keeps both rest pill and Vol% visible.
+    h.app.ApplyDisplayPreset(480, 320);
+    bar.ApplyProfile(h.app.State().displayProfile);
+    EXPECT_FALSE(lv_obj_is_hidden(restPill));
+    EXPECT_FALSE(lv_obj_is_hidden(volLabel));
+
+    // Clearing rest pill restores Vol% even on QVGA.
+    h.app.ApplyDisplayPreset(320, 240);
+    bar.ApplyProfile(h.app.State().displayProfile);
+    bar.SetRestTimerText("", false);
+    EXPECT_TRUE(lv_obj_is_hidden(restPill));
+    EXPECT_FALSE(lv_obj_is_hidden(volLabel));
+}
+
 }  // namespace

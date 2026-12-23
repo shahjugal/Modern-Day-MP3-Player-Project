@@ -591,6 +591,8 @@ struct UserSettings {
     static constexpr std::array<uint16_t, 5> kValidSleepTimeouts{0, 30, 60, 120, 300};
     static constexpr std::array<uint8_t, 4> kValidSeekSteps{5, 10, 15, 30};
     static constexpr std::array<uint16_t, 4> kValidRestSeconds{30, 60, 90, 120};
+    static constexpr std::array<uint16_t, 4> kValidWeightStepKgX10{5, 10, 25, 50};
+    static constexpr std::array<uint16_t, 3> kValidWeightStepLbX10{10, 25, 50};
     static constexpr std::array<uint8_t, 3> kValidVolumeCaps{70, 85, 100};
     static constexpr std::array<uint8_t, 3> kValidVolumeSteps{2, 5, 10};
     static constexpr std::array<uint16_t, 3> kValidLongPressMs{400, 600, 1000};
@@ -650,6 +652,10 @@ struct UserSettings {
     uint16_t workout_rest_seconds = 60;
     bool workout_unit_metric = true;  // true = kg, false = lbs
     WorkoutExportFormat workout_export_format = WorkoutExportFormat::Json;
+    bool workout_auto_start_rest = true;
+    bool workout_rest_cues_enabled = true;
+    uint16_t workout_weight_step_kg_x10 = 25;  // 2.5 kg
+    uint16_t workout_weight_step_lb_x10 = 50;  // 5 lb
 
     // Modern Home slot assignments (shared across layouts; "none" = empty placeholder).
     static constexpr const char* kEmptyHomeSlotId = "none";
@@ -700,6 +706,14 @@ struct UserSettings {
         }
         if (!IsValidRestSeconds(workout_rest_seconds)) {
             workout_rest_seconds = 60;
+        }
+        if (std::find(kValidWeightStepKgX10.begin(), kValidWeightStepKgX10.end(),
+                      workout_weight_step_kg_x10) == kValidWeightStepKgX10.end()) {
+            workout_weight_step_kg_x10 = 25;
+        }
+        if (std::find(kValidWeightStepLbX10.begin(), kValidWeightStepLbX10.end(),
+                      workout_weight_step_lb_x10) == kValidWeightStepLbX10.end()) {
+            workout_weight_step_lb_x10 = 50;
         }
         if (!experimental_gaussian_blur && surface_style == SurfaceStyle::Gaussian) {
             surface_style = SurfaceStyle::Glass;
@@ -789,6 +803,10 @@ struct UserSettings {
                workout_rest_seconds == other.workout_rest_seconds &&
                workout_unit_metric == other.workout_unit_metric &&
                workout_export_format == other.workout_export_format &&
+               workout_auto_start_rest == other.workout_auto_start_rest &&
+               workout_rest_cues_enabled == other.workout_rest_cues_enabled &&
+               workout_weight_step_kg_x10 == other.workout_weight_step_kg_x10 &&
+               workout_weight_step_lb_x10 == other.workout_weight_step_lb_x10 &&
                home_slot_pill_wide_0 == other.home_slot_pill_wide_0 &&
                home_slot_widget_large_0 == other.home_slot_widget_large_0 &&
                home_slot_widget_medium_0 == other.home_slot_widget_medium_0 &&

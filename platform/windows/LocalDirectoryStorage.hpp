@@ -33,6 +33,8 @@ public:
                                        std::unique_ptr<IAtomicWriteStream>& out_stream);
     bool Exists(const std::string& relative_path) const;
     StorageError RemoveFile(const std::string& relative_path);
+    StorageError RenameFile(const std::string& from_relative_path,
+                            const std::string& to_relative_path);
     StorageError ListDirectory(const std::string& relative_path,
                                std::vector<StorageEntry>& out_entries) const;
     StorageError EnsureDirectory(const std::string& relative_path);

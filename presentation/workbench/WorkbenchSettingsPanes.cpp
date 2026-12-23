@@ -493,7 +493,13 @@ void WorkbenchSettingsScreen::BuildMusicSettingsPane() {
 void WorkbenchSettingsScreen::BuildWorkoutSettingsPane() {
     AddKvActionRow("Default Rest Timer",
                    std::to_string(settings_.workoutRestSeconds) + "s", kActWorkoutRest);
-    AddKvActionRow("Weight Unit", settings_.workoutUnitMetric ? "kg" : "lbs", kActWorkoutUnit);
+    AddKvActionRow("Auto-Start Rest", settings_.workoutAutoStartRest ? "ON" : "OFF",
+                   kActWorkoutAutoRest);
+    AddKvActionRow("Rest Audio Cues", settings_.workoutRestCuesEnabled ? "ON" : "OFF",
+                   kActWorkoutRestCues);
+    AddKvActionRow("Weight Unit", settings_.workoutUnitMetric ? "kg" : "lb", kActWorkoutUnit);
+    AddKvActionRow("Weight Step (kg)", settings_.WorkoutWeightStepKgText(), kActWorkoutStepKg);
+    AddKvActionRow("Weight Step (lb)", settings_.WorkoutWeightStepLbText(), kActWorkoutStepLb);
     AddKvActionRow("Export Format", core::ToString(settings_.workoutExportFormat),
                    kActWorkoutExportFmt);
 
@@ -504,10 +510,11 @@ void WorkbenchSettingsScreen::BuildWorkoutSettingsPane() {
     lv_obj_set_style_pad_ver(card, 8, LV_PART_MAIN);
     lv_obj_set_scrollable(card, false);
     lv_obj_t* note = lv_label_create(card);
-    lv_label_set_text(note, "Applied to Workout sessions & SD exports (Phase 5).");
+    lv_label_set_text(note, "Shared across Workout app & microSD exports (volume/mute applies to cues).");
     lv_obj_add_style(note, theme_.LabelMuted(), LV_PART_MAIN);
     lv_obj_set_style_text_font(note, &lv_font_montserrat_10, LV_PART_MAIN);
     lv_obj_set_width(note, LV_PCT(100));
+    lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
 }
 
 void WorkbenchSettingsScreen::BuildDeveloperPane() {

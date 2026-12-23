@@ -786,6 +786,55 @@ StorageError LocalDirectoryStorage::RemoveFile(const std::string& relative_path)
     return StorageError::Ok;
 }
 
+StorageError LocalDirectoryStorage::RenameFile(const std::string& from_relative_path,
+                                               const std::string& to_relative_path) {
+    // Deliberately skip simulated_full_ (matching RemoveFile) so corrupt-file quarantine still works
+    // when internal storage is full.
+    if (!mounted_) {
+        return StorageError::NotPresent;
+    }
+    if (read_only_) {
+        return StorageError::ReadOnly;
+    }
+    fs::path from_abs;
+    fs::path to_abs;
+    std::string from_norm;
+    std::string to_norm;
+    StorageError path_err = ResolvePath(from_relative_path, false, from_abs, from_norm);
+    if (path_err != StorageError::Ok) {
+        return path_err;
+    }
+    path_err = ResolvePath(to_relative_path, false, to_abs, to_norm);
+    if (path_err != StorageError::Ok) {
+        return path_err;
+    }
+    std::error_code ec;
+    if (!fs::exists(from_abs, ec)) {
+        return ec ? StorageError::IoError : StorageError::NotFound;
+    }
+    if (!fs::is_regular_file(from_abs, ec)) {
+        return StorageError::InvalidPath;
+    }
+    if (from_abs == to_abs) {
+        return StorageError::Ok;
+    }
+    fs::create_directories(to_abs.parent_path(), ec);
+    if (ec) {
+        return StorageError::IoError;
+    }
+#ifdef _WIN32
+    // Do NOT delete from_abs on failure (unlike ReplaceFileAtomicWin32 which cleans temp files).
+    if (!MoveFileExW(from_abs.c_str(), to_abs.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return TranslateWin32Error(GetLastError());
+    }
+    return StorageError::Ok;
+#else
+    fs::rename(from_abs, to_abs, ec);
+    return ec ? StorageError::IoError : StorageError::Ok;
+#endif
+}
+
 StorageError LocalDirectoryStorage::ListDirectory(const std::string& relative_path,
                                                   std::vector<StorageEntry>& out_entries) const {
     out_entries.clear();

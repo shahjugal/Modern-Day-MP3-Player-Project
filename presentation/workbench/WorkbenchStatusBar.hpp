@@ -30,6 +30,7 @@ public:
     void SetBatteryCharging(bool charging) override;
     void SetHeadphonesConnected(bool connected) override;
     void SetVolumePercent(uint8_t percent) override;
+    void SetRestTimerText(const std::string& text, bool paused) override;
     void SetStatusVisibility(bool showBatteryPct, bool showSd, bool showVolume);
     void SetVisible(bool visible);
     void RefreshThemeColors();
@@ -41,6 +42,8 @@ private:
     void BuildWidgets();
     void BuildHeadphonesIcon();
     void RefreshBatteryVisual();
+    void RefreshVolVisibility();
+    void RefreshRestPillStyle();
     static void EqTimerCb(lv_timer_t* timer);
     static void EqClickCb(lv_event_t* e);
 
@@ -49,6 +52,8 @@ private:
     lv_obj_t* clockLabel_ = nullptr;
     lv_obj_t* titleLabel_ = nullptr;
     lv_obj_t* rightCluster_ = nullptr;
+    lv_obj_t* restPill_ = nullptr;
+    lv_obj_t* restLabel_ = nullptr;
     lv_obj_t* eqWrap_ = nullptr;
     std::array<lv_obj_t*, 3> eqBars_{};
     lv_obj_t* hpWrap_ = nullptr;
@@ -72,6 +77,12 @@ private:
     bool hasChargingState_ = false;
     uint8_t lastVol_ = 255;
     uint8_t lastBat_ = 255;
+    bool showVolumePref_ = true;
+    bool isNarrow_ = false;
+    bool restVisible_ = false;
+    bool restPaused_ = false;
+    uint32_t lastRestAccentHex_ = 0;
+    std::string lastRestText_;
     std::string lastTitle_;
     std::string lastClock_;
     std::function<void()> onEqClick_;

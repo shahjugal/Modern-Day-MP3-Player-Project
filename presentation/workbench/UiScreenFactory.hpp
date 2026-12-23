@@ -20,6 +20,8 @@
 
 namespace player::presentation {
 
+class WorkbenchLoadingOverlay;
+
 struct UiFactoryContext {
     core::UiStyle style = core::UiStyle::Classic;
     core::App& app;
@@ -36,10 +38,11 @@ struct UiFactoryContext {
     std::function<void()> onClearCache{};
     std::function<void()> onClearLogs{};
     std::function<bool(std::vector<uint8_t>&)> onLoadCustomWallpaper{};
+    WorkbenchLoadingOverlay* loadingOverlay = nullptr;
 };
 
 // Central factory dispatching between Classic (Phase 1-4 UI) and Modern (Workbench mockup UI).
-// Workout intentionally stays on Classic screens until post-Phase 5/6 per project plan.
+// Workout routes via WorkoutAppModule (Modern WorkbenchWorkout* vs Classic fallback).
 class UiScreenFactory {
 public:
     static std::unique_ptr<IScreen> MakeHome(

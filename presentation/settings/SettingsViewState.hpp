@@ -69,6 +69,10 @@ struct SettingsViewState {
     uint16_t workoutRestSeconds = 60;
     bool workoutUnitMetric = true;
     core::WorkoutExportFormat workoutExportFormat = core::WorkoutExportFormat::Json;
+    bool workoutAutoStartRest = true;
+    bool workoutRestCuesEnabled = true;
+    uint16_t workoutWeightStepKgX10 = 25;
+    uint16_t workoutWeightStepLbX10 = 50;
     bool showDeveloperCategory = false;
 
     uint16_t internalFlashUsedMb = 4;
@@ -161,6 +165,12 @@ struct SettingsViewState {
     void CycleWorkoutRestSeconds();
     void ToggleWorkoutUnit();
     void ToggleWorkoutExportFormat();
+    void ToggleWorkoutAutoStartRest();
+    void ToggleWorkoutRestCues();
+    void CycleWorkoutWeightStepKg();
+    void CycleWorkoutWeightStepLb();
+    std::string WorkoutWeightStepKgText() const;
+    std::string WorkoutWeightStepLbText() const;
     static const std::array<AccentColor, 5>& AllAccents();
 };
 

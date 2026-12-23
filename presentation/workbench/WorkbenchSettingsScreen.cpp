@@ -789,6 +789,14 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
         presenter_.OnToggleWorkoutUnit();
     } else if (actionId == kActWorkoutExportFmt) {
         presenter_.OnToggleWorkoutExportFormat();
+    } else if (actionId == kActWorkoutAutoRest) {
+        presenter_.OnToggleWorkoutAutoStartRest();
+    } else if (actionId == kActWorkoutRestCues) {
+        presenter_.OnToggleWorkoutRestCues();
+    } else if (actionId == kActWorkoutStepKg) {
+        presenter_.OnCycleWorkoutWeightStepKg();
+    } else if (actionId == kActWorkoutStepLb) {
+        presenter_.OnCycleWorkoutWeightStepLb();
     } else if (actionId == kActToggleUiStyle) {
         presenter_.OnToggleUiStyle();
         return;

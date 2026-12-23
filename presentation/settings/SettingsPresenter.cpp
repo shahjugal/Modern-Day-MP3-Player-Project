@@ -71,6 +71,10 @@ void SettingsPresenter::ApplyLoadedSettings() {
     viewState_.workoutRestSeconds = s.workout_rest_seconds;
     viewState_.workoutUnitMetric = s.workout_unit_metric;
     viewState_.workoutExportFormat = s.workout_export_format;
+    viewState_.workoutAutoStartRest = s.workout_auto_start_rest;
+    viewState_.workoutRestCuesEnabled = s.workout_rest_cues_enabled;
+    viewState_.workoutWeightStepKgX10 = s.workout_weight_step_kg_x10;
+    viewState_.workoutWeightStepLbX10 = s.workout_weight_step_lb_x10;
     if (observer_ != nullptr) {
         observer_->OnLogCaptureLevelChanged(s.log_capture_level);
         observer_->OnHomeWallpaperChanged(s.home_wallpaper);
@@ -580,6 +584,50 @@ void SettingsPresenter::OnToggleWorkoutExportFormat() {
     viewState_.ToggleWorkoutExportFormat();
     core::UserSettings next = manager_.Get();
     next.workout_export_format = viewState_.workoutExportFormat;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
+    }
+}
+
+void SettingsPresenter::OnToggleWorkoutAutoStartRest() {
+    viewState_.ToggleWorkoutAutoStartRest();
+    core::UserSettings next = manager_.Get();
+    next.workout_auto_start_rest = viewState_.workoutAutoStartRest;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
+    }
+}
+
+void SettingsPresenter::OnToggleWorkoutRestCues() {
+    viewState_.ToggleWorkoutRestCues();
+    core::UserSettings next = manager_.Get();
+    next.workout_rest_cues_enabled = viewState_.workoutRestCuesEnabled;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
+    }
+}
+
+void SettingsPresenter::OnCycleWorkoutWeightStepKg() {
+    viewState_.CycleWorkoutWeightStepKg();
+    core::UserSettings next = manager_.Get();
+    next.workout_weight_step_kg_x10 = viewState_.workoutWeightStepKgX10;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
+    }
+}
+
+void SettingsPresenter::OnCycleWorkoutWeightStepLb() {
+    viewState_.CycleWorkoutWeightStepLb();
+    core::UserSettings next = manager_.Get();
+    next.workout_weight_step_lb_x10 = viewState_.workoutWeightStepLbX10;
     manager_.Update(next);
     PersistAndRecordToast();
     if (observer_ != nullptr) {

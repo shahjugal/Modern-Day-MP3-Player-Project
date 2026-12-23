@@ -365,6 +365,46 @@ bool ApplySettingField(const std::string& key, const std::string& value, UserSet
         return true;
     }
 
+    if (key == "workout_auto_start_rest") {
+        bool flag = true;
+        if (!ParseBoolStrict(value, flag)) {
+            return false;
+        }
+        out.workout_auto_start_rest = flag;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
+    if (key == "workout_rest_cues_enabled") {
+        bool flag = true;
+        if (!ParseBoolStrict(value, flag)) {
+            return false;
+        }
+        out.workout_rest_cues_enabled = flag;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
+    if (key == "workout_weight_step_kg_x10") {
+        int v = 0;
+        if (!ParseIntStrict(value, v)) {
+            return false;
+        }
+        out.workout_weight_step_kg_x10 = static_cast<uint16_t>(std::clamp(v, 0, 65535));
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
+    if (key == "workout_weight_step_lb_x10") {
+        int v = 0;
+        if (!ParseIntStrict(value, v)) {
+            return false;
+        }
+        out.workout_weight_step_lb_x10 = static_cast<uint16_t>(std::clamp(v, 0, 65535));
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
     // Always accept home_slot_* lines so one corrupt value never wipes unrelated settings;
     // UserSettings::Clamp() sanitizes invalid IDs back to that slot's default.
     if (key == "home_slot_pill_wide_0") {
@@ -487,6 +527,12 @@ std::vector<uint8_t> SerializeSettings(const UserSettings& s) {
         << "workout_rest_seconds=" << static_cast<unsigned>(s.workout_rest_seconds) << "\n"
         << "workout_unit_metric=" << (s.workout_unit_metric ? "true" : "false") << "\n"
         << "workout_export_format=" << ToString(s.workout_export_format) << "\n"
+        << "workout_auto_start_rest=" << (s.workout_auto_start_rest ? "true" : "false") << "\n"
+        << "workout_rest_cues_enabled=" << (s.workout_rest_cues_enabled ? "true" : "false") << "\n"
+        << "workout_weight_step_kg_x10=" << static_cast<unsigned>(s.workout_weight_step_kg_x10)
+        << "\n"
+        << "workout_weight_step_lb_x10=" << static_cast<unsigned>(s.workout_weight_step_lb_x10)
+        << "\n"
         << "home_slot_pill_wide_0=" << s.home_slot_pill_wide_0 << "\n"
         << "home_slot_widget_large_0=" << s.home_slot_widget_large_0 << "\n"
         << "home_slot_widget_medium_0=" << s.home_slot_widget_medium_0 << "\n"

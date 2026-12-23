@@ -59,6 +59,10 @@ enum SettingsActionId {
     kActResetSettings = 47,
     kActFactoryReset = 48,
     kActToggleExpListThumbs = 49,
+    kActWorkoutAutoRest = 50,
+    kActWorkoutRestCues = 51,
+    kActWorkoutStepKg = 52,
+    kActWorkoutStepLb = 53,
 };
 
 struct SettingsBinding {

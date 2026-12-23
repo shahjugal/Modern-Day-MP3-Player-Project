@@ -53,6 +53,14 @@ public:
     }
     virtual bool Exists(const std::string& relative_path) const = 0;
     virtual StorageError RemoveFile(const std::string& relative_path) = 0;
+    // Atomic rename/replace within internal storage (used for corrupt-file quarantine).
+    // Default returns IoError so existing test doubles compile unchanged.
+    virtual StorageError RenameFile(const std::string& from_relative_path,
+                                    const std::string& to_relative_path) {
+        (void)from_relative_path;
+        (void)to_relative_path;
+        return StorageError::IoError;
+    }
     virtual StorageError ListDirectory(const std::string& relative_path,
                                        std::vector<StorageEntry>& out_entries) const = 0;
     virtual StorageError EnsureDirectory(const std::string& relative_path) = 0;
