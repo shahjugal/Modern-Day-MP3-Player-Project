@@ -86,6 +86,7 @@ add_library(player_presentation STATIC
     workbench/WorkbenchNowPlayingScreen.cpp
     workbench/WorkbenchSettingsPanes.cpp
     workbench/WorkbenchSettingsScreen.cpp
+    workbench/WorkbenchSlotPickerOverlay.cpp
     workbench/WorkbenchStatusBar.cpp
     workbench/WorkbenchTheme.cpp
     workbench/WorkbenchToast.cpp

@@ -36,8 +36,14 @@
 #include "settings/SettingsPresenter.hpp"
 #include "settings/SettingsScreen.hpp"
 #include "settings/SettingsViewState.hpp"
+#include "apps/MusicAppModule.hpp"
+#include "apps/SettingsAppModule.hpp"
+#include "apps/WorkoutAppModule.hpp"
+#include "shell/AppRegistry.hpp"
+#include "shell/SystemSlotProviders.hpp"
 #include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchHomeScreen.hpp"
+#include "workbench/WorkbenchSlotPickerOverlay.hpp"
 #include "workbench/WorkbenchLoadingOverlay.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/WorkbenchMusicListScreens.hpp"
@@ -1849,6 +1855,303 @@ TEST(WorkbenchFlowTest, SentinelRingModesDetachAndPooledPlaylistPickerOverlay) {
     np.SetFocusIndex(1U);
     EXPECT_EQ(np.FocusIndex(), 1U);
     np.DestroyView();
+}
+
+namespace {
+
+class DummyMediaSession final : public IMediaSession {
+public:
+    explicit DummyMediaSession(const char* id, bool active = true) : id_(id), active_(active) {}
+    const char* SessionId() const override { return id_; }
+    bool IsActive() const override { return active_; }
+    bool IsPlaying() const override { return playing_; }
+    void HandlePlayPause() override {
+        ++playPauseCount;
+        playing_ = !playing_;
+    }
+    void HandleNext() override { ++nextCount; }
+    void HandlePrev() override { ++prevCount; }
+    void HandleSeekRelativeMs(int64_t deltaMs) override { lastSeekMs = deltaMs; }
+
+    const char* id_;
+    bool active_ = true;
+    bool playing_ = false;
+    int playPauseCount = 0;
+    int nextCount = 0;
+    int prevCount = 0;
+    int64_t lastSeekMs = 0;
+};
+
+class DummyAppModule final : public IAppModule {
+public:
+    explicit DummyAppModule(std::string id, std::string title)
+        : desc_{std::move(id), std::move(title), LV_SYMBOL_OK, 0xFF9F0AU} {}
+    const AppTileDescriptor& Describe() const override { return desc_; }
+    std::string SubtitleForLayout(core::LayoutClass) const override { return "Retro"; }
+    std::unique_ptr<IScreen> MakeRootScreen(core::UiStyle, std::function<void()>) override {
+        return nullptr;
+    }
+
+private:
+    AppTileDescriptor desc_;
+};
+
+class DummyInfoProvider final : public IHomeSlotProvider {
+public:
+    explicit DummyInfoProvider(std::string id)
+        : desc_{std::move(id), "Single", "Test", 0x0A84FFU, SlotSizeBit(HomeSlotSize::WidgetLarge),
+                false, false, SlotWireframeKind::MetricBar} {}
+    const HomeSlotDescriptor& Describe() const override { return desc_; }
+    std::unique_ptr<IHomeSlotInstance> Build(lv_obj_t*, HomeSlotSize,
+                                             HomeSlotRenderContext&) override {
+        return nullptr;
+    }
+
+private:
+    HomeSlotDescriptor desc_;
+};
+
+}  // namespace
+
+TEST(WorkbenchFlowTest, AppRegistryMediaSessionRouterAndSlotPlanContracts) {
+    // HomeSlotPlan: WidgetMedium stays backend-reserved (NOT mounted on Wide yet).
+    EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Qvga).count, 1U);
+    EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Qvga).slots[0].size,
+              HomeSlotSize::PillWide);
+    EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Compact).count, 1U);
+    EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Compact).slots[0].size,
+              HomeSlotSize::PillWide);
+    EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Standard).count, 1U);
+    EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Standard).slots[0].size,
+              HomeSlotSize::PillWide);
+    const HomeSlotPlan widePlan = HomeSlotPlan::ForLayout(core::LayoutClass::Wide);
+    EXPECT_EQ(widePlan.count, 3U);
+    for (uint8_t i = 0; i < widePlan.count; ++i) {
+        EXPECT_NE(widePlan.slots[i].size, HomeSlotSize::WidgetMedium);
+    }
+
+    // Registry null-safety & duplicate rejection.
+    AppRegistry reg;
+    EXPECT_FALSE(reg.RegisterModule(nullptr));
+    EXPECT_FALSE(reg.RegisterSystemSlotProvider(nullptr));
+    DummyAppModule doom("doom", "Doom");
+    DummyAppModule doomDup("doom", "Doom Dup");
+    EXPECT_TRUE(reg.RegisterModule(&doom));
+    EXPECT_FALSE(reg.RegisterModule(&doomDup));
+    EXPECT_EQ(reg.FindModuleById(nullptr), nullptr);
+    EXPECT_EQ(reg.FindModuleById(""), nullptr);
+    EXPECT_EQ(reg.FindModuleById("doom"), &doom);
+    EXPECT_EQ(reg.FindModuleById("missing"), nullptr);
+
+    // MediaSessionRouter: LIFO claim, IsActive skip, out-of-order release, default fallback.
+    DummyMediaSession music("music", true);
+    DummyMediaSession vlc("vlc", true);
+    DummyMediaSession inactive("radio", false);
+    MediaSessionRouter router;
+    router.RegisterDefault(&music);
+    EXPECT_EQ(router.ActiveSession(), &music);
+    router.ClaimSession(&vlc);
+    router.ClaimSession(&inactive);
+    EXPECT_EQ(router.ActiveSession(), &vlc);
+    EXPECT_TRUE(router.Dispatch(platform::InputEvent::PlayPause, 5000));
+    EXPECT_EQ(vlc.playPauseCount, 1);
+    EXPECT_EQ(music.playPauseCount, 0);
+    router.ReleaseSession(&vlc);  // Out-of-order pointer release beneath inactive.
+    EXPECT_EQ(router.ActiveSession(), &music);
+    EXPECT_TRUE(router.Dispatch(platform::InputEvent::NextLong, 7000));
+    EXPECT_EQ(music.lastSeekMs, 7000);
+
+    // MusicViewState::TotalTrackCount covers both live paged mode and seeded tests.
+    MusicViewState seeded = MusicViewState::CreateSeeded();
+    EXPECT_EQ(seeded.TotalTrackCount(), seeded.tracks.size());
+    MusicViewState paged{};
+    paged.isPagedLibrary = true;
+    paged.totalTrackCount = 50000U;
+    EXPECT_EQ(paged.TotalTrackCount(), 50000U);
+}
+
+TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
+    HeadlessHarness h(480, 320);
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    core::MusicLibraryService lib(h.sd, h.internal);
+    NullAudioDecoder dec;
+    NullAudioOutput out;
+    core::PlaybackService playback(h.sd, lib, dec, out, h.clock);
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    WorkoutViewState workoutState = WorkoutViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+    settingsState.homeWallpaper = core::HomeWallpaper::Alpine;
+    settingsState.surfaceStyle = core::SurfaceStyle::Gaussian;
+    MusicPresenter musicPresenter(lib, playback, h.sd, musicState);
+    core::SettingsManager sm(h.internal);
+    SettingsPresenter settingsPresenter(sm, h.power, h.internal, h.sd, h.app, h.classicTheme,
+                                        musicState, settingsState);
+    WorkbenchToast toast(lv_screen_active(), h.wbTheme);
+    UiFactoryContext uiCtx{core::UiStyle::Modern, h.app,          h.classicTheme,
+                           h.wbTheme,             toast,          musicState,
+                           workoutState,          settingsState,  musicPresenter,
+                           settingsPresenter};
+
+    AppRegistry reg;
+    MusicAppModule musicMod(uiCtx, {});
+    WorkoutAppModule workoutMod(uiCtx, {});
+    SettingsAppModule settingsMod(uiCtx);
+    SystemSlotProviders sysProviders(h.wbTheme);
+    DummyAppModule doom("doom", "Doom");
+    reg.RegisterModule(&musicMod);
+    reg.RegisterModule(&workoutMod);
+    reg.RegisterModule(&settingsMod);
+    reg.RegisterModule(&doom);  // 4th app verifies overflow safety across all 4 presets.
+    for (IHomeSlotProvider* p : sysProviders.All()) {
+        reg.RegisterSystemSlotProvider(p);
+    }
+
+    core::UserSettings slotCfg{};
+    std::string savedKeyOut;
+    WorkbenchHomeCallbacks cbs{};
+    cbs.onGetSlotProviderId = [&](HomeSlotKey k) { return GetConfiguredSlotId(slotCfg, k); };
+    cbs.onSaveSlotProviderId = [&](HomeSlotKey k, const std::string& id) {
+        SetConfiguredSlotId(slotCfg, k, id);
+        savedKeyOut = id;
+    };
+    cbs.onReadTelemetry = [&]() {
+        HomeTelemetrySnapshot s{};
+        s.sdAvailable = musicState.sdAvailable;
+        s.batteryPercent = 82U;
+        s.clockText = "14:30";
+        return s;
+    };
+
+    WorkbenchHomeScreen home(h.app, h.wbTheme, musicState, workoutState, settingsState,
+                             &musicPresenter, std::move(cbs), &reg);
+
+    // Check all 4 presets: 4 apps + slot counts + P1 vs P3 picker mode.
+    const std::pair<uint16_t, uint16_t> presets[] = {
+        {uint16_t{320}, uint16_t{240}},
+        {uint16_t{320}, uint16_t{480}},
+        {uint16_t{480}, uint16_t{320}},
+        {uint16_t{800}, uint16_t{480}}};
+    for (const auto& [pw, ph] : presets) {
+        h.app.ApplyDisplayPreset(pw, ph);
+        const auto prof = h.app.State().displayProfile;
+        home.BuildView(h.host, prof);
+        EXPECT_EQ(home.AppTileCount(), 4U);
+        const std::size_t expectedSlots = (prof.layoutClass == core::LayoutClass::Wide) ? 3U : 1U;
+        EXPECT_EQ(home.MountedSlotCount(), expectedSlots);
+        // Zero duplicate blur patches: exactly 1 target per app tile + 1 per outer slot.
+        EXPECT_EQ(home.GaussianTargetCount(), 4U + expectedSlots);
+
+        // Hold Enter on outer slot 0 opens picker asynchronously in SyncFromState().
+        home.SetFocusIndex(4U);  // First slot after 4 app tiles.
+        EXPECT_TRUE(home.HandleSelectLong());
+        EXPECT_FALSE(home.IsSlotPickerOpen());
+        home.SyncFromState();
+        ASSERT_TRUE(home.IsSlotPickerOpen());
+        const bool expectP1 = (prof.layoutClass == core::LayoutClass::Qvga ||
+                               prof.layoutClass == core::LayoutClass::Compact);
+        EXPECT_EQ(home.SlotPicker()->IsP1Mode(), expectP1);
+        EXPECT_TRUE(home.SlotPicker()->HasBlurBackdrop());
+        if (expectP1) {
+            EXPECT_LE(home.SlotPicker()->VisibleListPoolCount(),
+                      prof.layoutClass == core::LayoutClass::Qvga ? 3U : 6U);
+        } else {
+            EXPECT_FALSE(home.SlotPicker()->HasLivePreview());
+            EXPECT_EQ(home.SlotPicker()->VisibleWireframeCardCount(), 3U);
+        }
+        EXPECT_TRUE(home.HandleBack());
+        home.SyncFromState();
+        EXPECT_FALSE(home.IsSlotPickerOpen());
+        EXPECT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::HomeTop);
+        home.DestroyView();
+        lv_obj_clean(h.host);
+    }
+
+    // Drill-in test on Standard (music.now_playing): Play/Pause focused first (index 1),
+    // Hold Enter returns false inside controls, Esc exits back to outer slot.
+    h.app.ApplyDisplayPreset(480, 320);
+    home.BuildView(h.host, h.app.State().displayProfile);
+    home.SetFocusIndex(4U);  // music.now_playing outerBtn
+    lv_obj_t* outer = lv_group_get_focused(home.Group());
+    lv_obj_send_event(outer, LV_EVENT_CLICKED, nullptr);
+    home.SyncFromState();
+    EXPECT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::SlotControls);
+    EXPECT_EQ(lv_group_get_obj_count(home.Group()), 4U);  // [Prev, Play/Pause, Next, Open]
+    EXPECT_EQ(lv_obj_get_index(lv_group_get_focused(home.Group())), 1);  // Play/Pause first!
+    EXPECT_TRUE(lv_obj_is_clickable(lv_group_get_focused(home.Group())));
+    EXPECT_FALSE(home.HandleSelectLong());  // Never opens picker while inside controls!
+    EXPECT_TRUE(home.HandleBack());
+    home.SyncFromState();
+    EXPECT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::HomeTop);
+
+    // Choose "none" via picker -> saves "none" and renders Empty slot (still Hold-Enter swappable).
+    home.SetFocusIndex(4U);
+    EXPECT_TRUE(home.HandleSelectLong());
+    home.SyncFromState();
+    ASSERT_TRUE(home.IsSlotPickerOpen());
+    home.SlotPicker()->SelectIndex(0U);  // "none"
+    home.SlotPicker()->ConfirmSelected();
+    home.SyncFromState();
+    EXPECT_EQ(savedKeyOut, "none");
+    EXPECT_EQ(slotCfg.home_slot_pill_wide_0, "none");
+    EXPECT_FALSE(home.IsSlotPickerOpen());
+    EXPECT_TRUE(home.HandleSelectLong());  // Empty slot remains customizable!
+    home.SyncFromState();
+    EXPECT_TRUE(home.IsSlotPickerOpen());
+
+    // SD removal while picker is open tears down cleanly back to HomeTop.
+    musicState.sdAvailable = false;
+    home.SyncFromState();
+    EXPECT_FALSE(home.IsSlotPickerOpen());
+    EXPECT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::HomeTop);
+
+    // Swap SD back and verify duplicate system.storage pills render cleanly on Wide.
+    musicState.sdAvailable = true;
+    slotCfg.home_slot_pill_small_0 = "system.storage";
+    slotCfg.home_slot_pill_small_1 = "system.storage";
+    h.app.ApplyDisplayPreset(800, 480);
+    home.DestroyView();
+    lv_obj_clean(h.host);
+    home.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_EQ(home.MountedSlotCount(), 3U);
+
+    // Verify Hold Enter on microSD Removed slot still opens picker.
+    slotCfg.home_slot_widget_large_0 = "music.now_playing";
+    musicState.sdAvailable = false;
+    home.SyncFromState();
+    home.SetFocusIndex(6U);  // WidgetLarge0 (after 4 tiles + 2 pills)
+    EXPECT_TRUE(home.HandleSelectLong());
+    home.SyncFromState();
+    EXPECT_TRUE(home.IsSlotPickerOpen());
+    home.DestroyView();
+    lv_obj_clean(h.host);
+
+    // P3 total == 2 edge case: hides duplicate neighbor card (visible count == 2, never 3).
+    // Also verify total == 1 hides both neighbor cards cleanly.
+    AppRegistry smallReg;
+    DummyInfoProvider onlyOne("test.only");
+    smallReg.RegisterSystemSlotProvider(&onlyOne);
+    lv_group_t* smallGrp = lv_group_create();
+    {
+        SlotPickerOptions oneOpts{};
+        oneOpts.slotSize = HomeSlotSize::PillWide;  // Only "none" matches.
+        WorkbenchSlotPickerOverlay onePicker(h.host, smallGrp, h.wbTheme, smallReg,
+                                             core::DisplayProfile::FromDimensions(480, 320),
+                                             oneOpts);
+        EXPECT_EQ(onePicker.CandidateCount(), 1U);
+        EXPECT_EQ(onePicker.VisibleWireframeCardCount(), 1U);
+    }
+    {
+        SlotPickerOptions twoOpts{};
+        twoOpts.slotSize = HomeSlotSize::WidgetLarge;  // "none" + "test.only".
+        WorkbenchSlotPickerOverlay twoPicker(h.host, smallGrp, h.wbTheme, smallReg,
+                                             core::DisplayProfile::FromDimensions(480, 320),
+                                             twoOpts);
+        EXPECT_EQ(twoPicker.CandidateCount(), 2U);
+        EXPECT_EQ(twoPicker.VisibleWireframeCardCount(), 2U);
+    }
+    lv_group_delete(smallGrp);
+    lv_obj_clean(h.host);
 }
 
 }  // namespace

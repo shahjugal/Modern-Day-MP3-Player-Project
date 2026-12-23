@@ -367,8 +367,8 @@ private:
 
         bar_ = lv_bar_create(root_);
         lv_obj_set_ignore_layout(bar_, true);
-        lv_obj_set_size(bar_, LV_PCT(100), 2);
-        lv_obj_align(bar_, LV_ALIGN_BOTTOM_MID, 0, 4);
+        lv_obj_set_size(bar_, LV_PCT(70), 2);
+        lv_obj_align(bar_, LV_ALIGN_BOTTOM_MID, 0, 2);
         lv_obj_add_style(bar_, theme_.ProgressTrack(), LV_PART_MAIN);
         lv_obj_add_style(bar_, theme_.ProgressFill(), LV_PART_INDICATOR);
         lv_bar_set_range(bar_, 0, 1000);
