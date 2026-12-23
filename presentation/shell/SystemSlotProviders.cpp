@@ -11,8 +11,6 @@
 namespace player::presentation {
 namespace {
 
-constexpr uint32_t kSystemBadgeHex = 0x0A84FFU;
-
 lv_obj_t* MakeTransparentCol(lv_obj_t* parent, int32_t gap, lv_flex_align_t mainAlign,
                              lv_flex_align_t crossAlign) {
     lv_obj_t* col = lv_obj_create(parent);
@@ -272,7 +270,7 @@ struct SystemSlotProviders::Impl {
                   HomeSlotDescriptor{"system.storage",
                                      "Storage",
                                      "System",
-                                     kSystemBadgeHex,
+                                     AppBadgeColors::kSystem,
                                      static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillSmall) |
                                                           SlotSizeBit(HomeSlotSize::PillWide) |
                                                           SlotSizeBit(HomeSlotSize::WidgetMedium) |
@@ -285,7 +283,7 @@ struct SystemSlotProviders::Impl {
                   HomeSlotDescriptor{"system.battery",
                                      "Battery",
                                      "System",
-                                     kSystemBadgeHex,
+                                     AppBadgeColors::kSystem,
                                      static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillSmall) |
                                                           SlotSizeBit(HomeSlotSize::PillWide)),
                                      /*isInteractive=*/false,
@@ -296,7 +294,7 @@ struct SystemSlotProviders::Impl {
                 HomeSlotDescriptor{"system.clock",
                                    "Clock & Date",
                                    "System",
-                                   kSystemBadgeHex,
+                                   AppBadgeColors::kSystem,
                                    static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillSmall) |
                                                         SlotSizeBit(HomeSlotSize::PillWide) |
                                                         SlotSizeBit(HomeSlotSize::WidgetMedium) |

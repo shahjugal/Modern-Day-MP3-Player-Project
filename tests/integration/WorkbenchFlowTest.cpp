@@ -2154,4 +2154,171 @@ TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
     lv_obj_clean(h.host);
 }
 
+static bool SubtreeHasLabelContaining(lv_obj_t* node, const char* needle) {
+    if (node == nullptr || needle == nullptr) {
+        return false;
+    }
+    if (lv_obj_check_type(node, &lv_label_class)) {
+        const char* txt = lv_label_get_text(node);
+        if (txt != nullptr && std::string(txt).find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    const uint32_t n = lv_obj_get_child_count(node);
+    for (uint32_t i = 0; i < n; ++i) {
+        if (SubtreeHasLabelContaining(lv_obj_get_child(node, i), needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+TEST(WorkbenchFlowTest, SlotControlsFocusKeyAccentSyncAndOwnedPickerTelemetry) {
+    HeadlessHarness h(320, 240);
+    ASSERT_TRUE(h.display.IsInitialized());
+    h.wbTheme.SetAccent(AccentColor::Mint);
+    h.wbTheme.SetColorMode(core::ColorMode::Dark);
+    const uint32_t mintHex = ThemeTokens::ResolveAccent(AccentColor::Mint).primary;
+    const uint32_t roseHex = ThemeTokens::ResolveAccent(AccentColor::Rose).primary;
+    constexpr uint32_t kLvglDefaultBlue = 0x2196F3U;
+
+    core::MusicLibraryService lib(h.sd, h.internal);
+    NullAudioDecoder dec;
+    NullAudioOutput out;
+    core::PlaybackService playback(h.sd, lib, dec, out, h.clock);
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    WorkoutViewState workoutState = WorkoutViewState::CreateSeeded();
+    SettingsViewState settingsState{};
+    settingsState.accent = AccentColor::Mint;
+    MusicPresenter musicPresenter(lib, playback, h.sd, musicState);
+    core::SettingsManager sm(h.internal);
+    SettingsPresenter settingsPresenter(sm, h.power, h.internal, h.sd, h.app, h.classicTheme,
+                                        musicState, settingsState);
+    WorkbenchToast toast(lv_screen_active(), h.wbTheme);
+    UiFactoryContext uiCtx{core::UiStyle::Modern, h.app,          h.classicTheme,
+                           h.wbTheme,             toast,          musicState,
+                           workoutState,          settingsState,  musicPresenter,
+                           settingsPresenter};
+
+    AppRegistry reg;
+    MusicAppModule musicMod(uiCtx, {});
+    WorkoutAppModule workoutMod(uiCtx, {});
+    SettingsAppModule settingsMod(uiCtx);
+    SystemSlotProviders sysProviders(h.wbTheme);
+    reg.RegisterModule(&musicMod);
+    reg.RegisterModule(&workoutMod);
+    reg.RegisterModule(&settingsMod);
+    for (IHomeSlotProvider* p : sysProviders.All()) {
+        reg.RegisterSystemSlotProvider(p);
+    }
+
+    core::UserSettings slotCfg{};
+    WorkbenchHomeCallbacks cbs{};
+    cbs.onGetSlotProviderId = [&](HomeSlotKey k) { return GetConfiguredSlotId(slotCfg, k); };
+    cbs.onSaveSlotProviderId = [&](HomeSlotKey k, const std::string& id) {
+        SetConfiguredSlotId(slotCfg, k, id);
+    };
+    cbs.onReadTelemetry = [&]() {
+        HomeTelemetrySnapshot s{};
+        s.sdAvailable = true;
+        s.batteryPercent = 73U;
+        s.clockText = "19:45";
+        s.dateText = "Wed, Dec 23";
+        return s;
+    };
+
+    WorkbenchHomeScreen home(h.app, h.wbTheme, musicState, workoutState, settingsState,
+                             &musicPresenter, std::move(cbs), &reg);
+
+    // 1. QVGA Music PillWide drill-in: verify LV_STATE_FOCUS_KEY uses theme inset ring, not #2196F3.
+    home.BuildView(h.host, h.app.State().displayProfile);
+    home.SetFocusIndex(3U);  // Bottom PillWide slot
+    lv_obj_send_event(lv_group_get_focused(home.Group()), LV_EVENT_CLICKED, nullptr);
+    home.SyncFromState();
+    ASSERT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::SlotControls);
+    ASSERT_EQ(lv_group_get_obj_count(home.Group()), 4U);
+
+    lv_obj_t* playBtn = lv_group_get_focused(home.Group());
+    lv_obj_add_state(playBtn, static_cast<lv_state_t>(LV_STATE_FOCUSED | LV_STATE_FOCUS_KEY));
+    EXPECT_EQ(lv_obj_get_style_outline_width(playBtn, LV_PART_MAIN), 2);
+    EXPECT_EQ(lv_obj_get_style_outline_pad(playBtn, LV_PART_MAIN), -2);
+    EXPECT_EQ(lv_color_to_u32(lv_obj_get_style_outline_color(playBtn, LV_PART_MAIN)) & 0xFFFFFFU,
+              0xFFFFFFU);
+    EXPECT_EQ(lv_color_to_u32(lv_obj_get_style_bg_color(playBtn, LV_PART_MAIN)) & 0xFFFFFFU,
+              mintHex);
+
+    lv_group_focus_prev(home.Group());
+    lv_obj_t* prevBtn = lv_group_get_focused(home.Group());
+    lv_obj_add_state(prevBtn, static_cast<lv_state_t>(LV_STATE_FOCUSED | LV_STATE_FOCUS_KEY));
+    EXPECT_EQ(lv_obj_get_style_outline_width(prevBtn, LV_PART_MAIN), 2);
+    EXPECT_EQ(lv_obj_get_style_outline_pad(prevBtn, LV_PART_MAIN), -2);
+    const uint32_t prevOutline =
+        lv_color_to_u32(lv_obj_get_style_outline_color(prevBtn, LV_PART_MAIN)) & 0xFFFFFFU;
+    EXPECT_NE(prevOutline, kLvglDefaultBlue);
+    EXPECT_EQ(prevOutline, mintHex);
+
+    // 2. Live accent switch (Mint -> Rose) updates primary bg, focus ring, and Settings subtitle.
+    settingsState.accent = AccentColor::Rose;
+    h.wbTheme.SetAccent(AccentColor::Rose);
+    home.SyncFromState();
+    EXPECT_EQ(lv_color_to_u32(lv_obj_get_style_bg_color(playBtn, LV_PART_MAIN)) & 0xFFFFFFU,
+              roseHex);
+    EXPECT_EQ(lv_color_to_u32(lv_obj_get_style_outline_color(prevBtn, LV_PART_MAIN)) & 0xFFFFFFU,
+              roseHex);
+
+    EXPECT_TRUE(home.HandleBack());
+    home.SyncFromState();
+
+    // 3. P1 picker telemetry must remain valid (owned copy) when cycling through all candidates.
+    home.SetFocusIndex(3U);
+    EXPECT_TRUE(home.HandleSelectLong());
+    home.SyncFromState();
+    ASSERT_TRUE(home.IsSlotPickerOpen());
+    ASSERT_TRUE(home.SlotPicker()->IsP1Mode());
+    bool sawBattery = false;
+    bool sawClock = false;
+    for (std::size_t i = 0; i < home.SlotPicker()->CandidateCount(); ++i) {
+        home.SlotPicker()->SelectIndex(i);
+        h.display.ForceRefresh();
+        if (SubtreeHasLabelContaining(home.SlotPicker()->OverlayRoot(), "73%")) {
+            sawBattery = true;
+        }
+        if (SubtreeHasLabelContaining(home.SlotPicker()->OverlayRoot(), "19:45")) {
+            sawClock = true;
+        }
+    }
+    EXPECT_TRUE(sawBattery);
+    EXPECT_TRUE(sawClock);
+    EXPECT_TRUE(home.HandleBack());
+    home.SyncFromState();
+
+    // 4. Workout Open button under LV_STATE_FOCUS_KEY uses white inset ring (never #2196F3).
+    slotCfg.home_slot_pill_wide_0 = "workout.summary";
+    home.SyncFromState();
+    home.SetFocusIndex(3U);
+    lv_obj_send_event(lv_group_get_focused(home.Group()), LV_EVENT_CLICKED, nullptr);
+    home.SyncFromState();
+    ASSERT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::SlotControls);
+    lv_obj_t* openBtn = lv_group_get_focused(home.Group());
+    lv_obj_add_state(openBtn, static_cast<lv_state_t>(LV_STATE_FOCUSED | LV_STATE_FOCUS_KEY));
+    EXPECT_EQ(lv_obj_get_style_outline_width(openBtn, LV_PART_MAIN), 2);
+    EXPECT_EQ(lv_obj_get_style_outline_pad(openBtn, LV_PART_MAIN), -2);
+    EXPECT_EQ(lv_color_to_u32(lv_obj_get_style_outline_color(openBtn, LV_PART_MAIN)) & 0xFFFFFFU,
+              0xFFFFFFU);
+
+    // 5. Wide Settings subtitle refreshes live on accent switch (Rose -> Cyan).
+    home.DestroyView();
+    lv_obj_clean(h.host);
+    h.app.ApplyDisplayPreset(800, 480);
+    home.BuildView(h.host, h.app.State().displayProfile);
+    EXPECT_TRUE(SubtreeHasLabelContaining(h.host, "Rose"));
+    settingsState.accent = AccentColor::Cyan;
+    h.wbTheme.SetAccent(AccentColor::Cyan);
+    home.SyncFromState();
+    EXPECT_TRUE(SubtreeHasLabelContaining(h.host, "Cyan"));
+
+    home.DestroyView();
+    lv_obj_clean(h.host);
+}
+
 }  // namespace

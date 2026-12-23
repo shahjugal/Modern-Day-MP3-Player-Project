@@ -118,8 +118,10 @@ WorkbenchSlotPickerOverlay::WorkbenchSlotPickerOverlay(lv_obj_t* root, lv_group_
       theme_(theme),
       profile_(profile),
       opts_(std::move(opts)),
+      telemetry_(opts_.telemetry != nullptr ? *opts_.telemetry : HomeTelemetrySnapshot{}),
       p1Mode_(profile.layoutClass == core::LayoutClass::Qvga ||
               profile.layoutClass == core::LayoutClass::Compact) {
+    opts_.telemetry = nullptr;
     candidates_.push_back(Candidate{core::UserSettings::kEmptyHomeSlotId, "None", "Hidden slot",
                                     0x64748BU, false, false, SlotWireframeKind::Empty, nullptr});
     for (IHomeSlotProvider* p : registry.ListProvidersForSize(opts_.slotSize)) {
@@ -266,15 +268,17 @@ void WorkbenchSlotPickerOverlay::BuildHeader(lv_obj_t* parent, bool isQvga) {
     lv_label_set_text(titleLbl, title.c_str());
     lv_obj_set_style_text_color(
         titleLbl, lv_color_hex(theme_.IsLightMode() ? 0x0F172AU : 0xF8FAFCU), LV_PART_MAIN);
-    lv_obj_set_style_text_font(titleLbl, isQvga ? &lv_font_montserrat_12 : &lv_font_montserrat_16,
-                               LV_PART_MAIN);
+    lv_obj_set_style_text_font(
+        titleLbl, theme_.ScaleFont(isQvga ? &lv_font_montserrat_12 : &lv_font_montserrat_16),
+        LV_PART_MAIN);
 
     if (isQvga) {
         hdrMetaLbl_ = lv_label_create(hdr);
         lv_label_set_text(hdrMetaLbl_, "");
         lv_obj_set_style_text_color(
             hdrMetaLbl_, lv_color_hex(theme_.IsLightMode() ? 0x334155U : 0xCBD5E1U), LV_PART_MAIN);
-        lv_obj_set_style_text_font(hdrMetaLbl_, &lv_font_montserrat_10, LV_PART_MAIN);
+        lv_obj_set_style_text_font(hdrMetaLbl_, theme_.ScaleFont(&lv_font_montserrat_10),
+                                   LV_PART_MAIN);
         lv_label_set_long_mode(hdrMetaLbl_, LV_LABEL_LONG_DOT);
         lv_obj_set_flex_grow(hdrMetaLbl_, 1);
         lv_obj_set_style_text_align(hdrMetaLbl_, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
@@ -293,11 +297,12 @@ void WorkbenchSlotPickerOverlay::BuildHeader(lv_obj_t* parent, bool isQvga) {
     lv_obj_set_style_border_color(backBtn, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
     lv_obj_set_style_border_opa(backBtn, 48U, LV_PART_MAIN);
     lv_obj_set_style_shadow_width(backBtn, 0, LV_PART_MAIN);
+    theme_.ApplyZeroTransition(backBtn);
     lv_obj_t* bl = lv_label_create(backBtn);
     lv_label_set_text(bl, "Back");
     lv_obj_set_style_text_color(bl, lv_color_hex(theme_.IsLightMode() ? 0x0F172AU : 0xF8FAFCU),
                                 LV_PART_MAIN);
-    lv_obj_set_style_text_font(bl, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_style_text_font(bl, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
     lv_obj_center(bl);
     WireClick(backBtn, [this]() {
         if (opts_.onCancel) {
@@ -327,7 +332,8 @@ void WorkbenchSlotPickerOverlay::BuildP1Layout(bool isQvga) {
         lv_obj_set_style_text_color(
             previewMetaLbl_, lv_color_hex(theme_.IsLightMode() ? 0x334155U : 0xCBD5E1U),
             LV_PART_MAIN);
-        SetOneLine(previewMetaLbl_, &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+        SetOneLine(previewMetaLbl_, theme_.ScaleFont(&lv_font_montserrat_12),
+                   LV_TEXT_ALIGN_CENTER);
     }
 
     lv_obj_t* listPanel = lv_obj_create(overlay_);
@@ -367,6 +373,7 @@ void WorkbenchSlotPickerOverlay::BuildP1Layout(bool isQvga) {
         lv_obj_set_style_pad_column(r.btn, 7, LV_PART_MAIN);
         lv_obj_set_style_shadow_width(r.btn, 0, LV_PART_MAIN);
         lv_obj_set_style_border_width(r.btn, 1, LV_PART_MAIN);
+        theme_.ApplyZeroTransition(r.btn);
         lv_obj_set_flex_flow(r.btn, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(r.btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
@@ -379,14 +386,16 @@ void WorkbenchSlotPickerOverlay::BuildP1Layout(bool isQvga) {
         lv_obj_set_scrollable(r.dot, false);
         lv_obj_set_clickable(r.dot, false);
 
+        const lv_font_t* rowTitleFont = theme_.ScaleFont(&lv_font_montserrat_12);
         r.titleLbl = lv_label_create(r.btn);
         lv_label_set_long_mode(r.titleLbl, LV_LABEL_LONG_DOT);
         lv_obj_set_flex_grow(r.titleLbl, 1);
-        lv_obj_set_height(r.titleLbl, lv_font_get_line_height(&lv_font_montserrat_12) + 2);
-        lv_obj_set_style_text_font(r.titleLbl, &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_obj_set_height(r.titleLbl, lv_font_get_line_height(rowTitleFont) + 2);
+        lv_obj_set_style_text_font(r.titleLbl, rowTitleFont, LV_PART_MAIN);
 
         r.tagLbl = lv_label_create(r.btn);
-        lv_obj_set_style_text_font(r.tagLbl, &lv_font_montserrat_10, LV_PART_MAIN);
+        lv_obj_set_style_text_font(r.tagLbl, theme_.ScaleFont(&lv_font_montserrat_10),
+                                   LV_PART_MAIN);
 
         const std::size_t slot = s;
         WireClick(r.btn, [this, slot]() {
@@ -400,7 +409,8 @@ void WorkbenchSlotPickerOverlay::BuildP1Layout(bool isQvga) {
         p1Pool_.push_back(r);
     }
 
-    const int32_t trackH = isQvga ? 96 : 210;
+    lv_obj_update_layout(overlay_);
+    const int32_t trackH = std::max<int32_t>(24, lv_obj_get_content_height(listPanel) - 4);
     scrollTrack_ = lv_obj_create(listPanel);
     lv_obj_set_ignore_layout(scrollTrack_, true);
     lv_obj_set_size(scrollTrack_, 4, trackH);
@@ -480,7 +490,14 @@ void WorkbenchSlotPickerOverlay::RebuildP1Preview(std::size_t index) {
         lv_label_set_text(previewMetaLbl_, (meta + "  \xE2\x80\xA2  Enter to select").c_str());
     }
 
-    const int32_t pillH = (profile_.layoutClass == core::LayoutClass::Qvga) ? 48 : 56;
+    const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
+    int32_t pillH = isQvga ? 48 : 56;
+    if (opts_.slotSize == HomeSlotSize::PillSmall) {
+        pillH = 44;
+    } else if (opts_.slotSize == HomeSlotSize::WidgetMedium ||
+               opts_.slotSize == HomeSlotSize::WidgetLarge) {
+        pillH = 92;
+    }
     lv_obj_t* card = lv_obj_create(previewHost_);
     lv_obj_set_size(card, LV_PCT(100), pillH);
     lv_obj_set_style_radius(card, LV_RADIUS_CIRCLE, LV_PART_MAIN);
@@ -518,7 +535,7 @@ void WorkbenchSlotPickerOverlay::RebuildP1Preview(std::size_t index) {
     pCtx.sdAvailable = opts_.sdAvailable;
     pCtx.previewMode = true;
     pCtx.deferArtwork = true;
-    pCtx.telemetry = opts_.telemetry;
+    pCtx.telemetry = &telemetry_;
     pCtx.gaussianTargets = nullptr;
     preview_ = c.provider->Build(card, opts_.slotSize, pCtx);
     assert(preview_ == nullptr || preview_->Controls().empty());
@@ -561,6 +578,7 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
         lv_obj_set_style_pad_all(pc.card, isWide ? 14 : 9, LV_PART_MAIN);
         lv_obj_set_style_pad_row(pc.card, isWide ? 8 : 5, LV_PART_MAIN);
         lv_obj_set_style_shadow_width(pc.card, 0, LV_PART_MAIN);
+        theme_.ApplyZeroTransition(pc.card);
         lv_obj_set_flex_flow(pc.card, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(pc.card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                               LV_FLEX_ALIGN_START);
@@ -585,7 +603,8 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
         lv_obj_set_clickable(meta, false);
 
         pc.titleLbl = lv_label_create(meta);
-        SetOneLine(pc.titleLbl, isWide ? &lv_font_montserrat_16 : &lv_font_montserrat_12);
+        SetOneLine(pc.titleLbl,
+                   theme_.ScaleFont(isWide ? &lv_font_montserrat_16 : &lv_font_montserrat_12));
 
         lv_obj_t* ownerRow = lv_obj_create(meta);
         lv_obj_set_size(ownerRow, LV_PCT(100), LV_SIZE_CONTENT);
@@ -607,14 +626,15 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
         lv_obj_set_scrollable(pc.ownerDot, false);
         lv_obj_set_clickable(pc.ownerDot, false);
 
+        const lv_font_t* metaFont = theme_.ScaleFont(&lv_font_montserrat_10);
         pc.ownerLbl = lv_label_create(ownerRow);
         lv_label_set_long_mode(pc.ownerLbl, LV_LABEL_LONG_DOT);
         lv_obj_set_flex_grow(pc.ownerLbl, 1);
-        lv_obj_set_height(pc.ownerLbl, lv_font_get_line_height(&lv_font_montserrat_10) + 2);
-        lv_obj_set_style_text_font(pc.ownerLbl, &lv_font_montserrat_10, LV_PART_MAIN);
+        lv_obj_set_height(pc.ownerLbl, lv_font_get_line_height(metaFont) + 2);
+        lv_obj_set_style_text_font(pc.ownerLbl, metaFont, LV_PART_MAIN);
 
         pc.tagLbl = lv_label_create(meta);
-        SetOneLine(pc.tagLbl, &lv_font_montserrat_10);
+        SetOneLine(pc.tagLbl, metaFont);
 
         WireClick(pc.card, [this, slot]() {
             if (slot == 1) {
@@ -649,14 +669,15 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
     pageCountLbl_ = lv_label_create(footer);
     lv_obj_set_style_text_color(
         pageCountLbl_, lv_color_hex(theme_.IsLightMode() ? 0x334155U : 0xCBD5E1U), LV_PART_MAIN);
-    lv_obj_set_style_text_font(pageCountLbl_, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_style_text_font(pageCountLbl_, theme_.ScaleFont(&lv_font_montserrat_10),
+                               LV_PART_MAIN);
     lv_obj_set_hidden(pageCountLbl_, true);
 
     lv_obj_t* hint = lv_label_create(footer);
     lv_label_set_text(hint, "Rotate to browse  \xE2\x80\xA2  Enter to choose");
     lv_obj_set_style_text_color(
         hint, lv_color_hex(theme_.IsLightMode() ? 0x475569U : 0x94A3B8U), LV_PART_MAIN);
-    lv_obj_set_style_text_font(hint, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_style_text_font(hint, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
 }
 
 void WorkbenchSlotPickerOverlay::BuildWireframe(lv_obj_t* box, SlotWireframeKind kind,
@@ -858,9 +879,11 @@ void WorkbenchSlotPickerOverlay::ConfirmSelected() {
 }
 
 void WorkbenchSlotPickerOverlay::Sync(const HomeTelemetrySnapshot* telemetry) {
-    opts_.telemetry = telemetry;
+    if (telemetry != nullptr) {
+        telemetry_ = *telemetry;
+    }
     if (preview_ != nullptr) {
-        preview_->Sync(telemetry);
+        preview_->Sync(&telemetry_);
     }
 }
 

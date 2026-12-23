@@ -12,8 +12,6 @@
 namespace player::presentation {
 namespace {
 
-constexpr uint32_t kMusicBadgeHex = 0xFF375FU;
-
 struct ActionBinding {
     std::function<void()>* fn = nullptr;
 };
@@ -63,13 +61,12 @@ lv_obj_t* MakeSlotIconBtn(lv_obj_t* parent, const WorkbenchTheme& theme, MediaIc
                           std::function<void()>* actionFn) {
     lv_obj_t* btn = lv_button_create(parent);
     lv_obj_set_size(btn, btnSize, btnSize);
-    lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_pad_all(btn, 0, LV_PART_MAIN);
     lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
     if (primary) {
-        lv_obj_set_style_bg_color(btn, lv_color_hex(theme.AccentHex()), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
+        // Shared PrimaryBtn style keeps fill + contrast live on SetAccent() and kills LVGL's
+        // default blue #2196F3 LV_STATE_FOCUS_KEY outline + delayed transition.
+        theme.ApplyPrimaryFocusable(btn);
     } else {
         lv_obj_set_style_bg_color(
             btn, lv_color_hex(theme.IsLightMode() ? 0xE2E8F0U : 0xFFFFFFU), LV_PART_MAIN);
@@ -77,14 +74,10 @@ lv_obj_t* MakeSlotIconBtn(lv_obj_t* parent, const WorkbenchTheme& theme, MediaIc
         lv_obj_set_style_border_width(btn, 1, LV_PART_MAIN);
         lv_obj_set_style_border_color(btn, lv_color_hex(theme.BorderHex()), LV_PART_MAIN);
         lv_obj_set_style_border_opa(btn, 40U, LV_PART_MAIN);
+        theme.ApplyFocusable(btn);
     }
-    // Inset focus ring so it never clips against outerBtn's clip_corner = true.
-    lv_obj_set_style_outline_width(btn, 2, LV_PART_MAIN | LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_pad(btn, -2, LV_PART_MAIN | LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_color(btn,
-                                   lv_color_hex(primary ? 0xFFFFFFU : theme.AccentHex()),
-                                   LV_PART_MAIN | LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_opa(btn, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_FOCUSED);
+    // Re-apply circle radius after shared style attachment (PrimaryBtn defaults to radius 8).
+    lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 
     const uint32_t glyphHex = primary ? theme.OnAccentTextHex() : theme.TextHex();
     outIcon = CreateMediaIcon(btn, icon, glyphHex, iconPx);
@@ -194,9 +187,36 @@ public:
         if (bar_ != nullptr) {
             lv_bar_set_value(bar_, permille, LV_ANIM_OFF);
         }
+        if (artBox_ != nullptr) {
+            lv_obj_set_style_bg_color(
+                artBox_,
+                lv_color_hex(theme_.IsLightMode() ? 0xE2E8F0U : WorkbenchColors::kSurfaceAlt),
+                LV_PART_MAIN);
+            lv_obj_set_style_border_color(artBox_, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
+            lv_obj_set_style_border_opa(artBox_, theme_.IsLightMode() ? 42U : 48U, LV_PART_MAIN);
+        }
+        if (playBtn_ != nullptr) {
+            theme_.ApplyInsetFocusRing(playBtn_, theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+        }
         if (playIcon_ != nullptr) {
             SetMediaIcon(playIcon_, musicState_.isPlaying ? MediaIcon::Pause : MediaIcon::Play,
                          theme_.OnAccentTextHex());
+        }
+        const uint32_t secHex = theme_.TextHex();
+        if (prevIcon_ != nullptr) {
+            SetMediaIcon(prevIcon_, MediaIcon::Prev, secHex);
+        }
+        if (nextIcon_ != nullptr) {
+            SetMediaIcon(nextIcon_, MediaIcon::Next, secHex);
+        }
+        if (openIcon_ != nullptr) {
+            SetMediaIcon(openIcon_, MediaIcon::QueueList, secHex);
+        }
+        for (lv_obj_t* btn : secondaryBtns_) {
+            lv_obj_set_style_bg_color(
+                btn, lv_color_hex(theme_.IsLightMode() ? 0xE2E8F0U : 0xFFFFFFU), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(btn, theme_.IsLightMode() ? 190U : 26U, LV_PART_MAIN);
+            lv_obj_set_style_border_color(btn, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
         }
         if (hasTracks && artBadge_ != nullptr) {
             if (tr.hasGif && musicState_.animatedArtworkEnabled) {
@@ -328,15 +348,18 @@ private:
         lv_obj_set_scrollable(row, false);
         lv_obj_set_clickable(row, false);
 
-        lv_obj_t* dummy = nullptr;
-        MakeSlotIconBtn(row, theme_, MediaIcon::Prev, btnSize, iconPx, false, previewMode_,
-                        controls_, dummy, &prevFn_);
-        MakeSlotIconBtn(row, theme_, MediaIcon::Play, playSize, iconPx + 1, true, previewMode_,
-                        controls_, playIcon_, &playPauseFn_);
-        MakeSlotIconBtn(row, theme_, MediaIcon::Next, btnSize, iconPx, false, previewMode_,
-                        controls_, dummy, &nextFn_);
-        MakeSlotIconBtn(row, theme_, MediaIcon::QueueList, btnSize, iconPx, false, previewMode_,
-                        controls_, dummy, &openFn_);
+        secondaryBtns_.clear();
+        secondaryBtns_.push_back(MakeSlotIconBtn(row, theme_, MediaIcon::Prev, btnSize, iconPx,
+                                                 false, previewMode_, controls_, prevIcon_,
+                                                 &prevFn_));
+        playBtn_ = MakeSlotIconBtn(row, theme_, MediaIcon::Play, playSize, iconPx + 1, true,
+                                   previewMode_, controls_, playIcon_, &playPauseFn_);
+        secondaryBtns_.push_back(MakeSlotIconBtn(row, theme_, MediaIcon::Next, btnSize, iconPx,
+                                                 false, previewMode_, controls_, nextIcon_,
+                                                 &nextFn_));
+        secondaryBtns_.push_back(MakeSlotIconBtn(row, theme_, MediaIcon::QueueList, btnSize, iconPx,
+                                                 false, previewMode_, controls_, openIcon_,
+                                                 &openFn_));
     }
 
     void BuildPillWideLayout(const core::DisplayProfile& profile) {
@@ -357,18 +380,18 @@ private:
 
         titleLbl_ = lv_label_create(info);
         lv_obj_add_style(titleLbl_, theme_.LabelPrimary(), LV_PART_MAIN);
-        SetTruncatedText(titleLbl_, &lv_font_montserrat_12);
+        SetTruncatedText(titleLbl_, theme_.ScaleFont(&lv_font_montserrat_12));
 
         artistLbl_ = lv_label_create(info);
         lv_obj_add_style(artistLbl_, theme_.LabelMuted(), LV_PART_MAIN);
-        SetTruncatedText(artistLbl_, &lv_font_montserrat_10);
+        SetTruncatedText(artistLbl_, theme_.ScaleFont(&lv_font_montserrat_10));
 
         BuildControlsRow(root_, tight ? 24 : 28, tight ? 28 : 32, tight ? 11 : 13, tight ? 3 : 5);
 
         bar_ = lv_bar_create(root_);
         lv_obj_set_ignore_layout(bar_, true);
-        lv_obj_set_size(bar_, LV_PCT(70), 2);
-        lv_obj_align(bar_, LV_ALIGN_BOTTOM_MID, 0, 2);
+        lv_obj_set_size(bar_, LV_PCT(70), 3);
+        lv_obj_align(bar_, LV_ALIGN_BOTTOM_MID, 0, 1);
         lv_obj_add_style(bar_, theme_.ProgressTrack(), LV_PART_MAIN);
         lv_obj_add_style(bar_, theme_.ProgressFill(), LV_PART_INDICATOR);
         lv_bar_set_range(bar_, 0, 1000);
@@ -453,7 +476,12 @@ private:
     lv_obj_t* artistLbl_ = nullptr;
     lv_obj_t* timeLbl_ = nullptr;
     lv_obj_t* bar_ = nullptr;
+    lv_obj_t* playBtn_ = nullptr;
+    lv_obj_t* prevIcon_ = nullptr;
     lv_obj_t* playIcon_ = nullptr;
+    lv_obj_t* nextIcon_ = nullptr;
+    lv_obj_t* openIcon_ = nullptr;
+    std::vector<lv_obj_t*> secondaryBtns_;
     std::vector<lv_obj_t*> controls_;
     std::unique_ptr<WorkbenchImageBuffer> cover_;
 };
@@ -488,7 +516,7 @@ public:
             lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(root_, 12, LV_PART_MAIN);
-            CreateMediaIcon(root_, MediaIcon::Shuffle, kMusicBadgeHex, 38);
+            CreateMediaIcon(root_, MediaIcon::Shuffle, AppBadgeColors::kMusic, 38);
             titleLbl_ = lv_label_create(root_);
             lv_label_set_text(titleLbl_, "Shuffle All");
             lv_obj_add_style(titleLbl_, theme_.LabelPrimary(), LV_PART_MAIN);
@@ -583,7 +611,7 @@ public:
             lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_column(root_, 8, LV_PART_MAIN);
-            CreateMediaIcon(root_, MediaIcon::MusicNote, kMusicBadgeHex, 18);
+            CreateMediaIcon(root_, MediaIcon::MusicNote, AppBadgeColors::kMusic, 18);
             lv_obj_t* col = MakeCol(root_, 1, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
             lv_obj_set_height(col, LV_SIZE_CONTENT);
             lv_obj_set_flex_grow(col, 1);
@@ -633,7 +661,7 @@ public:
           desc_{"music.now_playing",
                 "Now Playing",
                 "Music",
-                kMusicBadgeHex,
+                AppBadgeColors::kMusic,
                 static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillWide) |
                                      SlotSizeBit(HomeSlotSize::WidgetMedium) |
                                      SlotSizeBit(HomeSlotSize::WidgetLarge)),
@@ -663,7 +691,7 @@ public:
           desc_{"music.shuffle_all",
                 "Shuffle All",
                 "Music",
-                kMusicBadgeHex,
+                AppBadgeColors::kMusic,
                 static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillSmall) |
                                      SlotSizeBit(HomeSlotSize::PillWide) |
                                      SlotSizeBit(HomeSlotSize::WidgetMedium) |
@@ -693,7 +721,7 @@ public:
           desc_{"music.library",
                 "Library",
                 "Music",
-                kMusicBadgeHex,
+                AppBadgeColors::kMusic,
                 static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillSmall) |
                                      SlotSizeBit(HomeSlotSize::PillWide)),
                 /*isInteractive=*/false,
@@ -727,7 +755,7 @@ struct MusicAppModule::Impl {
 MusicAppModule::MusicAppModule(UiFactoryContext& uiCtx, MusicModuleCallbacks callbacks)
     : uiCtx_(uiCtx),
       callbacks_(std::move(callbacks)),
-      desc_{"music", "Music", LV_SYMBOL_AUDIO, kMusicBadgeHex},
+      desc_{"music", "Music", LV_SYMBOL_AUDIO, AppBadgeColors::kMusic},
       impl_(std::make_unique<Impl>(uiCtx_, callbacks_)) {}
 
 MusicAppModule::~MusicAppModule() = default;

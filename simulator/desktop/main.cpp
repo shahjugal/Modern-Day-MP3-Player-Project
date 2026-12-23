@@ -1342,8 +1342,9 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
             QueueNowPlaying(navigator, uiCtx);
         }
     });
-    audioOutput.SetSfxEnabled(
-        settingsManager.Get().key_click_sound != player::core::KeyClickSound::Off);
+    // Keep SFX mixer enabled from boot regardless of key_click_sound (key clicks are gated
+    // at their call site so Workout beeps and chimes are never silenced on startup).
+    audioOutput.SetSfxEnabled(true);
 
     AnimateBootStage(boot.get(), clock, display, &input, "Preloading home screen...");
     RefreshHomeStorageCache(internalStorage, sdStorage, telemetryCache);

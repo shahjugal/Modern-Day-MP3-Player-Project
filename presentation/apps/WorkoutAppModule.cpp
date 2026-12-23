@@ -10,8 +10,6 @@
 namespace player::presentation {
 namespace {
 
-constexpr uint32_t kWorkoutBadgeHex = 0x30D158U;
-
 struct OpenBinding {
     std::function<void()>* fn = nullptr;
 };
@@ -74,7 +72,7 @@ public:
             lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(root_, 10, LV_PART_MAIN);
-            CreateMediaIcon(root_, MediaIcon::Heartbeat, kWorkoutBadgeHex, 36);
+            CreateMediaIcon(root_, MediaIcon::Heartbeat, AppBadgeColors::kWorkout, 36);
             titleLbl_ = lv_label_create(root_);
             lv_label_set_text(titleLbl_, kind_ == Kind::LastSession ? "Last Session" : "Workout");
             lv_obj_add_style(titleLbl_, theme_.LabelPrimary(), LV_PART_MAIN);
@@ -93,7 +91,7 @@ public:
             lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_column(root_, 8, LV_PART_MAIN);
-            CreateMediaIcon(root_, MediaIcon::Heartbeat, kWorkoutBadgeHex, 18);
+            CreateMediaIcon(root_, MediaIcon::Heartbeat, AppBadgeColors::kWorkout, 18);
 
             lv_obj_t* col = lv_obj_create(root_);
             lv_obj_set_height(col, LV_SIZE_CONTENT);
@@ -164,24 +162,20 @@ private:
 
     void AddOpenButton(bool disabled, const char* label, bool wideBtn) {
         lv_obj_t* btn = lv_button_create(root_);
-        lv_obj_set_size(btn, wideBtn ? LV_SIZE_CONTENT : LV_SIZE_CONTENT, wideBtn ? 30 : 26);
+        lv_obj_set_size(btn, LV_SIZE_CONTENT, wideBtn ? 30 : 26);
         lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, LV_PART_MAIN);
         lv_obj_set_style_pad_hor(btn, wideBtn ? 14 : 10, LV_PART_MAIN);
         lv_obj_set_style_pad_ver(btn, 2, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(kWorkoutBadgeHex), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(AppBadgeColors::kWorkout), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
         lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
-        lv_obj_set_style_outline_width(btn, 2, LV_PART_MAIN | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_pad(btn, -2, LV_PART_MAIN | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_color(btn, lv_color_hex(0xFFFFFFU),
-                                       LV_PART_MAIN | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_opa(btn, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_FOCUSED);
+        theme_.ApplyInsetFocusRing(btn, 0xFFFFFFU);
 
         lv_obj_t* l = lv_label_create(btn);
         lv_label_set_text(l, label);
-        lv_obj_set_style_text_color(l, lv_color_hex(0x0B1016U), LV_PART_MAIN);
-        lv_obj_set_style_text_font(l, &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_obj_set_style_text_color(l, lv_color_hex(0x0B0F19U), LV_PART_MAIN);
+        lv_obj_set_style_text_font(l, theme_.ScaleFont(&lv_font_montserrat_12), LV_PART_MAIN);
         lv_obj_center(l);
 
         if (disabled) {
@@ -239,7 +233,7 @@ struct WorkoutAppModule::Impl {
                   HomeSlotDescriptor{"workout.summary",
                                      "Workout",
                                      "Workout",
-                                     kWorkoutBadgeHex,
+                                     AppBadgeColors::kWorkout,
                                      static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillWide) |
                                                           SlotSizeBit(HomeSlotSize::WidgetMedium) |
                                                           SlotSizeBit(HomeSlotSize::WidgetLarge)),
@@ -252,7 +246,7 @@ struct WorkoutAppModule::Impl {
               HomeSlotDescriptor{"workout.last_session",
                                  "Last Session",
                                  "Workout",
-                                 kWorkoutBadgeHex,
+                                 AppBadgeColors::kWorkout,
                                  static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillWide) |
                                                       SlotSizeBit(HomeSlotSize::WidgetMedium) |
                                                       SlotSizeBit(HomeSlotSize::WidgetLarge)),
@@ -264,7 +258,7 @@ struct WorkoutAppModule::Impl {
                  HomeSlotDescriptor{"workout.status",
                                     "Workout",
                                     "Workout",
-                                    kWorkoutBadgeHex,
+                                    AppBadgeColors::kWorkout,
                                     static_cast<uint8_t>(SlotSizeBit(HomeSlotSize::PillSmall) |
                                                          SlotSizeBit(HomeSlotSize::PillWide)),
                                     /*isInteractive=*/false,
@@ -276,7 +270,7 @@ struct WorkoutAppModule::Impl {
 WorkoutAppModule::WorkoutAppModule(UiFactoryContext& uiCtx, WorkoutModuleCallbacks callbacks)
     : uiCtx_(uiCtx),
       callbacks_(std::move(callbacks)),
-      desc_{"workout", "Workout", LV_SYMBOL_CHARGE, kWorkoutBadgeHex},
+      desc_{"workout", "Workout", LV_SYMBOL_CHARGE, AppBadgeColors::kWorkout},
       impl_(std::make_unique<Impl>(uiCtx_, callbacks_.onOpenWorkout)) {}
 
 WorkoutAppModule::~WorkoutAppModule() = default;

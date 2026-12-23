@@ -389,11 +389,35 @@ void WorkbenchTheme::RefreshStyles() {
     lv_obj_report_style_change(nullptr);
 }
 
-void WorkbenchTheme::ApplyFocusable(lv_obj_t* obj) const {
+void WorkbenchTheme::ApplyZeroTransition(lv_obj_t* obj) const {
     if (obj == nullptr) {
         return;
     }
     lv_obj_set_style_transition(obj, &impl_->zeroTransition, LV_PART_MAIN);
+}
+
+void WorkbenchTheme::ApplyInsetFocusRing(lv_obj_t* obj, uint32_t ringHex) const {
+    if (obj == nullptr) {
+        return;
+    }
+    ApplyZeroTransition(obj);
+    lv_obj_set_style_outline_width(obj, 0, LV_PART_MAIN);
+    lv_obj_set_style_outline_color(obj, lv_color_hex(ringHex), LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_opa(obj, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_width(obj, 2, LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_pad(obj, -2, LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_color(obj, lv_color_hex(ringHex), LV_PART_MAIN | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_opa(obj, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_width(obj, 2, LV_PART_MAIN | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_pad(obj, -2, LV_PART_MAIN | LV_STATE_FOCUS_KEY);
+}
+
+void WorkbenchTheme::ApplyFocusable(lv_obj_t* obj) const {
+    if (obj == nullptr) {
+        return;
+    }
+    ApplyZeroTransition(obj);
+    lv_obj_set_style_outline_width(obj, 0, LV_PART_MAIN);
     lv_obj_add_style(obj, &impl_->focused, LV_PART_MAIN | LV_STATE_FOCUSED);
     lv_obj_add_style(obj, &impl_->focused, LV_PART_MAIN | LV_STATE_FOCUS_KEY);
 }
@@ -403,17 +427,7 @@ void WorkbenchTheme::ApplyPrimaryFocusable(lv_obj_t* obj) const {
         return;
     }
     lv_obj_add_style(obj, &impl_->primaryBtn, LV_PART_MAIN);
-    lv_obj_set_style_transition(obj, &impl_->zeroTransition, LV_PART_MAIN);
-    lv_obj_set_style_outline_width(obj, 0, LV_PART_MAIN);
-    const uint32_t ringHex = IsLightMode() ? 0x0F172AU : 0xFFFFFFU;
-    lv_obj_set_style_outline_color(obj, lv_color_hex(ringHex), LV_PART_MAIN | LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_opa(obj, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_width(obj, 2, LV_PART_MAIN | LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_pad(obj, -2, LV_PART_MAIN | LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_color(obj, lv_color_hex(ringHex), LV_PART_MAIN | LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_outline_opa(obj, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_outline_width(obj, 2, LV_PART_MAIN | LV_STATE_FOCUS_KEY);
-    lv_obj_set_style_outline_pad(obj, -2, LV_PART_MAIN | LV_STATE_FOCUS_KEY);
+    ApplyInsetFocusRing(obj, IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
 }
 
 void WorkbenchTheme::ApplyRowButton(lv_obj_t* obj, bool compact) const {

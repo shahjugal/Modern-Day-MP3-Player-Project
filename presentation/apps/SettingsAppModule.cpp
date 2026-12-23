@@ -4,12 +4,8 @@
 
 namespace player::presentation {
 
-namespace {
-constexpr uint32_t kSettingsBadgeHex = 0x0A84FFU;
-}  // namespace
-
 SettingsAppModule::SettingsAppModule(UiFactoryContext& uiCtx)
-    : uiCtx_(uiCtx), desc_{"settings", "Settings", LV_SYMBOL_SETTINGS, kSettingsBadgeHex} {}
+    : uiCtx_(uiCtx), desc_{"settings", "Settings", LV_SYMBOL_SETTINGS, AppBadgeColors::kSettings} {}
 
 std::string SettingsAppModule::SubtitleForLayout(core::LayoutClass layout) const {
     if (layout == core::LayoutClass::Qvga) {

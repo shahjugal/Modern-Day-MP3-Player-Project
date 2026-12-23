@@ -349,6 +349,14 @@ void WorkbenchSettingsScreen::BuildAppearancePane() {
     AddKvActionRow("Player Layout", settings_.NowPlayingLayoutText(), kActCyclePlayerLayout);
     AddKvActionRow(settings_.experimentalGaussianBlur ? "Surface (3-State)" : "Surface Style",
                    settings_.SurfaceStyleText(), kActToggleSurface);
+
+    lv_obj_t* slotHint = lv_label_create(detailHost_);
+    lv_label_set_text(slotHint, "Tip: Hold Enter on any Home widget or pill to customize it.");
+    lv_obj_set_width(slotHint, LV_PCT(100));
+    lv_label_set_long_mode(slotHint, LV_LABEL_LONG_WRAP);
+    lv_obj_add_style(slotHint, theme_.LabelMuted(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(slotHint, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(slotHint, 4, LV_PART_MAIN);
 }
 
 void WorkbenchSettingsScreen::BuildStoragePane() {

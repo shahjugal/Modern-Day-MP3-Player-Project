@@ -79,6 +79,10 @@ public:
     const lv_style_t* BadgeArt() const;
     const lv_style_t* BadgeNone() const;
 
+    // Clears LVGL's default delayed button transitions so focus/state updates snap instantly.
+    void ApplyZeroTransition(lv_obj_t* obj) const;
+    // Keeps a button's custom fill while applying an inset focus ring for FOCUSED and FOCUS_KEY.
+    void ApplyInsetFocusRing(lv_obj_t* obj, uint32_t ringHex) const;
     // Applies crisp single focus ring + soft tinted accent fill (zero double-border outline).
     void ApplyFocusable(lv_obj_t* obj) const;
     // Keeps solid accent fill on primary buttons while adding a crisp white focus ring.

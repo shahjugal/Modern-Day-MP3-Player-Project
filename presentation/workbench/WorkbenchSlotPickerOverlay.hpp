@@ -104,6 +104,8 @@ private:
     WorkbenchTheme& theme_;
     core::DisplayProfile profile_;
     SlotPickerOptions opts_;
+    // Owned copy prevents dangling stack pointers from OpenSlotPicker() / SyncFromState().
+    HomeTelemetrySnapshot telemetry_{};
     bool p1Mode_ = false;
     bool hasBlur_ = false;
 

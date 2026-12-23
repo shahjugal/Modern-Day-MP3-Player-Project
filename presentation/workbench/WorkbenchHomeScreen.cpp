@@ -102,9 +102,9 @@ void UpdateArtBadgeWidget(lv_obj_t* badge, lv_obj_t* badgeLbl, const WorkbenchTh
     theme.UpdateCoverCornerBadge(badge, badgeLbl, "");
 }
 
-constexpr uint32_t kMusicBadgeHex = 0xFF375FU;
-constexpr uint32_t kWorkoutBadgeHex = 0x30D158U;
-constexpr uint32_t kSettingsBadgeHex = 0x0A84FFU;
+constexpr uint32_t kMusicBadgeHex = AppBadgeColors::kMusic;
+constexpr uint32_t kWorkoutBadgeHex = AppBadgeColors::kWorkout;
+constexpr uint32_t kSettingsBadgeHex = AppBadgeColors::kSettings;
 
 }  // namespace
 
@@ -1240,7 +1240,8 @@ void WorkbenchHomeScreen::ApplyTextUpdates() {
     const std::string key = hdrSub + "|" + mSub + "|" + wSub + "|" + sSub + "|" + timeStr + "|" +
                             npTitle + "|" + npArtist + "|" + wwText + "|" + wsText + "|" +
                             (musicState_.isPlaying ? "1" : "0") + "|" + std::to_string(permille) +
-                            "|" + (theme_.IsLightMode() ? "L" : "D") + "|" +
+                            "|" + std::to_string(theme_.AccentHex()) + "|" +
+                            (theme_.IsLightMode() ? "L" : "D") + "|" +
                             (wallpaperLoaded_ ? "W" : "N");
     if (key == lastTextKey_) {
         return;

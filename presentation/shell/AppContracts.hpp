@@ -16,6 +16,13 @@ typedef struct _lv_group_t lv_group_t;
 
 namespace player::presentation {
 
+struct AppBadgeColors {
+    static constexpr uint32_t kMusic = 0xFF375FU;
+    static constexpr uint32_t kWorkout = 0x30D158U;
+    static constexpr uint32_t kSettings = 0x0A84FFU;
+    static constexpr uint32_t kSystem = 0x0A84FFU;
+};
+
 enum class HomeSlotSize : uint8_t {
     PillSmall = 0,     // Wide bottom-left chip (info or micro-action)
     PillWide = 1,      // QVGA / Compact / Standard bottom capsule bar
