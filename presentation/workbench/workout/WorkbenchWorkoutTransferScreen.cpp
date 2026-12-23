@@ -88,7 +88,7 @@ public:
                 loading_->Hide();
             }
             statusMsg_ = "Export cancelled.";
-            statusHex_ = WorkbenchColors::kWarning;
+            statusHex_ = theme_.WarningTextHex();
             pendingRebuild_ = true;
             return true;
         }
@@ -113,12 +113,12 @@ public:
                 }
                 if (res.ok) {
                     statusMsg_ = "Exported: " + res.outputPath;
-                    statusHex_ = AppBadgeColors::kWorkout;
+                    statusHex_ = theme_.SuccessTextHex();
                 } else {
                     statusMsg_ = res.errorMessage.empty()
                                      ? core::WorkoutTransferService::FormatStorageFault(res.error)
                                      : res.errorMessage;
-                    statusHex_ = WorkbenchColors::kDanger;
+                    statusHex_ = theme_.DangerTextHex();
                 }
                 pendingRebuild_ = true;
             }
@@ -138,7 +138,7 @@ private:
         const auto err = transfer_.ListImportFiles(importFiles_);
         if (err != platform::StorageError::Ok && err != platform::StorageError::NotFound) {
             statusMsg_ = core::WorkoutTransferService::FormatStorageFault(err);
-            statusHex_ = WorkbenchColors::kDanger;
+            statusHex_ = theme_.DangerTextHex();
         }
     }
 
@@ -153,13 +153,13 @@ private:
             statusMsg_ = begin.errorMessage.empty()
                              ? core::WorkoutTransferService::FormatStorageFault(begin.error)
                              : begin.errorMessage;
-            statusHex_ = WorkbenchColors::kDanger;
+            statusHex_ = theme_.DangerTextHex();
             pendingRebuild_ = true;
             return;
         }
         if (begin.done) {
             statusMsg_ = "Exported: " + begin.outputPath;
-            statusHex_ = AppBadgeColors::kWorkout;
+            statusHex_ = theme_.SuccessTextHex();
             pendingRebuild_ = true;
             return;
         }
@@ -173,42 +173,74 @@ private:
         focusables_.clear();
         lv_obj_clean(root_);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
-        MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
+        const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
 
-        if (!statusMsg_.empty()) {
-            MakeBannerCard(root_, theme_, statusMsg_.c_str(), statusHex_);
+        lv_obj_t* exportHost = root_;
+        lv_obj_t* importHost = root_;
+        if (isWide) {
+            lv_obj_add_style(root_, theme_.ScreenRoot(), LV_PART_MAIN);
+            lv_obj_set_style_pad_all(root_, 16, LV_PART_MAIN);
+            lv_obj_set_style_pad_row(root_, 10, LV_PART_MAIN);
+            lv_obj_set_style_pad_column(root_, 0, LV_PART_MAIN);
+            lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                                  LV_FLEX_ALIGN_START);
+            lv_obj_set_scrollable(root_, false);
+            if (!statusMsg_.empty()) {
+                MakeBannerCard(root_, theme_, statusMsg_.c_str(), statusHex_);
+            }
+            lv_obj_t* cols = MakeRow(root_, 16, LV_FLEX_ALIGN_START);
+            lv_obj_set_flex_grow(cols, 1);
+            lv_obj_set_height(cols, 0);
+            lv_obj_set_flex_align(cols, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                                  LV_FLEX_ALIGN_START);
+            exportHost = MakeCol(cols, 8);
+            lv_obj_set_size(exportHost, 0, LV_PCT(100));
+            lv_obj_set_flex_grow(exportHost, 1);
+            importHost = MakeCol(cols, 8);
+            lv_obj_set_size(importHost, 0, LV_PCT(100));
+            lv_obj_set_flex_grow(importHost, 1);
+            lv_obj_set_scroll_dir(importHost, LV_DIR_VER);
+            EnableAutoFadeScrollbar(importHost, theme_.IsLightMode());
+        } else {
+            MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
+            if (!statusMsg_.empty()) {
+                MakeBannerCard(root_, theme_, statusMsg_.c_str(), statusHex_);
+            }
         }
-        MakeLabel(root_, "EXPORT TO SD (Workouts/Exports)", theme_.LabelMuted(),
+
+        MakeLabel(exportHost, "EXPORT TO SD (Workouts/Exports)", theme_.LabelMuted(),
                   theme_.ScaleFont(&lv_font_montserrat_10));
-        MakeActionRow(root_, theme_, "Export JSON Backup", "Hevy bundle",
+        MakeActionRow(exportHost, theme_, "Export JSON Backup", "Hevy bundle",
                       theme_.AccentTextHex(), [this]() { StartExport(false); }, focusables_,
                       isQvga);
-        MakeActionRow(root_, theme_, "Export CSV Log",
+        MakeActionRow(exportHost, theme_, "Export CSV Log",
                       service_.Prefs().useMetricUnits ? "kg (14-col)" : "lb (14-col)",
                       theme_.AccentTextHex(), [this]() { StartExport(true); }, focusables_,
                       isQvga);
 
-        MakeLabel(root_, "IMPORT FROM SD (Workouts/Imports)", theme_.LabelMuted(),
+        MakeLabel(importHost, "IMPORT FROM SD (Workouts/Imports)", theme_.LabelMuted(),
                   theme_.ScaleFont(&lv_font_montserrat_10));
-        MakePillBtn(root_, theme_, "Refresh List", false, false, [this]() {
+        MakePillBtn(importHost, theme_, "Refresh List", false, false, [this]() {
             RefreshImports();
             pendingRebuild_ = true;
         }, focusables_, isQvga);
 
         if (importFiles_.empty()) {
-            MakeBannerCard(root_, theme_, "Drop .json files into sdcard/Workouts/Imports/",
+            MakeBannerCard(importHost, theme_, "Drop .json files into sdcard/Workouts/Imports/",
                            theme_.MutedHex());
         } else {
             for (const std::string& rel : importFiles_) {
                 const auto slash = rel.find_last_of('/');
                 const std::string name = (slash == std::string::npos) ? rel : rel.substr(slash + 1);
                 const std::string relCopy = rel;
-                MakeActionRow(root_, theme_, name.c_str(), "Import", AppBadgeColors::kWorkout,
+                MakeActionRow(importHost, theme_, name.c_str(), "Import",
+                              theme_.SuccessTextHex(),
                               [this, relCopy]() {
                                   const auto rep = service_.ImportBackup(transfer_, relCopy);
                                   if (!rep.ok) {
                                       statusMsg_ = rep.errorMessage;
-                                      statusHex_ = WorkbenchColors::kDanger;
+                                      statusHex_ = theme_.DangerTextHex();
                                   } else {
                                       statusMsg_ =
                                           "Imported: " + std::to_string(rep.workoutsImported) +
@@ -219,7 +251,7 @@ private:
                                           " old routines, +" +
                                           std::to_string(rep.exercisesAdded) + " ex, " +
                                           std::to_string(rep.rejectedRows) + " rej";
-                                      statusHex_ = AppBadgeColors::kWorkout;
+                                      statusHex_ = theme_.SuccessTextHex();
                                   }
                                   pendingRebuild_ = true;
                               },

@@ -74,10 +74,32 @@ inline lv_obj_t* MakeScrollBody(lv_obj_t* root, const WorkbenchTheme& theme, int
     lv_obj_add_style(root, theme.ScreenRoot(), LV_PART_MAIN);
     lv_obj_set_style_pad_all(root, pad, LV_PART_MAIN);
     lv_obj_set_style_pad_row(root, rowGap, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(root, 0, LV_PART_MAIN);
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+    // Reset alignment explicitly so reused containers never inherit SPACE_BETWEEN collapse.
+    lv_obj_set_flex_align(root, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_scroll_dir(root, LV_DIR_VER);
     EnableAutoFadeScrollbar(root, theme.IsLightMode());
     return root;
+}
+
+inline std::string FormatMuscleName(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    bool capNext = true;
+    for (char c : raw) {
+        if (c == '_' || c == '-') {
+            out.push_back(' ');
+            capNext = true;
+        } else if (capNext && c >= 'a' && c <= 'z') {
+            out.push_back(static_cast<char>(c - ('a' - 'A')));
+            capNext = false;
+        } else {
+            out.push_back(c);
+            capNext = false;
+        }
+    }
+    return out;
 }
 
 inline lv_obj_t* MakeLabel(lv_obj_t* parent, const char* text, const lv_style_t* style,
@@ -138,7 +160,9 @@ inline lv_obj_t* MakePillBtn(lv_obj_t* parent, const WorkbenchTheme& theme, cons
     lv_obj_set_scroll_on_focus(btn, true);
 
     if (danger) {
-        lv_obj_set_style_bg_color(btn, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(
+            btn, lv_color_hex(theme.IsLightMode() ? 0xDC2626U : WorkbenchColors::kDanger),
+            LV_PART_MAIN);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
         theme.ApplyInsetFocusRing(btn, theme.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);

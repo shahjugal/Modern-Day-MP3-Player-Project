@@ -485,7 +485,7 @@ private:
                 MakeLabel(root_, "NEW PERSONAL RECORDS", theme_.LabelAccent(),
                           theme_.ScaleFont(&lv_font_montserrat_10));
                 for (const std::string& p : finishedPrs_) {
-                    MakeBannerCard(root_, theme_, p.c_str(), AppBadgeColors::kWorkout);
+                    MakeBannerCard(root_, theme_, p.c_str(), theme_.SuccessTextHex());
                 }
             }
             MakePillBtn(root_, theme_, "Done", true, false, [this]() {
@@ -498,7 +498,7 @@ private:
         if (subMode_ == SubMode::DiscardConfirm) {
             MakeScrollBody(root_, theme_, isQvga ? 10 : 16, 10);
             MakeBannerCard(root_, theme_, "Discard this workout? Logged sets will be lost.",
-                           WorkbenchColors::kDanger);
+                           theme_.DangerTextHex());
             lv_obj_t* r = MakeRow(root_, 8, LV_FLEX_ALIGN_START);
             MakePillBtn(r, theme_, "Discard", false, true, [this]() {
                 service_.DiscardSession();
@@ -515,7 +515,7 @@ private:
         if (subMode_ == SubMode::More) {
             MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
             const auto& cp = service_.Active();
-            MakeActionRow(root_, theme_, "+ Add Exercise", "", AppBadgeColors::kWorkout,
+            MakeActionRow(root_, theme_, "+ Add Exercise", "", theme_.SuccessTextHex(),
                           [this]() { pendingNavExercises_ = true; }, focusables_, isQvga);
             if (!cp.session.exercises.empty() &&
                 cp.activeExerciseIdx < cp.session.exercises.size()) {
@@ -539,7 +539,7 @@ private:
                                       pendingRebuild_ = true;
                                   },
                                   focusables_, isQvga);
-                    MakeActionRow(root_, theme_, "Remove Set", "", WorkbenchColors::kWarning,
+                    MakeActionRow(root_, theme_, "Remove Set", "", theme_.WarningTextHex(),
                                   [this]() {
                                       const auto& c = service_.Active();
                                       service_.RemoveSet(c.activeExerciseIdx, c.activeSetIdx);
@@ -548,7 +548,7 @@ private:
                                   },
                                   focusables_, isQvga);
                 }
-                MakeActionRow(root_, theme_, "Remove Exercise", "", WorkbenchColors::kDanger,
+                MakeActionRow(root_, theme_, "Remove Exercise", "", theme_.DangerTextHex(),
                               [this]() {
                                   service_.RemoveExerciseFromSession(
                                       service_.Active().activeExerciseIdx);
@@ -565,7 +565,7 @@ private:
                               pendingRebuild_ = true;
                           },
                           focusables_, isQvga);
-            MakeActionRow(root_, theme_, "Discard Workout", "", WorkbenchColors::kDanger,
+            MakeActionRow(root_, theme_, "Discard Workout", "", theme_.DangerTextHex(),
                           [this]() {
                               subMode_ = SubMode::DiscardConfirm;
                               pendingRebuild_ = true;
@@ -583,19 +583,23 @@ private:
         lv_obj_t* leftHost = nullptr;
         lv_obj_t* rightHost = nullptr;
 
-        if (isQvga || isWide) {
+        const bool isStd = (profile_.layoutClass == core::LayoutClass::Standard);
+        if (isQvga || isStd || isWide) {
             lv_obj_add_style(root_, theme_.ScreenRoot(), LV_PART_MAIN);
-            lv_obj_set_style_pad_all(root_, isQvga ? 6 : 14, LV_PART_MAIN);
-            lv_obj_set_style_pad_column(root_, isQvga ? 6 : 14, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(root_, isQvga ? 6 : (isStd ? 8 : 14), LV_PART_MAIN);
+            lv_obj_set_style_pad_column(root_, isQvga ? 6 : (isStd ? 10 : 14), LV_PART_MAIN);
+            lv_obj_set_style_pad_row(root_, 0, LV_PART_MAIN);
             lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                                  LV_FLEX_ALIGN_START);
             lv_obj_set_scrollable(root_, false);
 
-            leftHost = MakeCol(root_, isQvga ? 4 : 8);
-            lv_obj_set_size(leftHost, isQvga ? 152 : LV_PCT(46), LV_PCT(100));
+            leftHost = MakeCol(root_, isQvga ? 4 : (isStd ? 6 : 8));
+            lv_obj_set_size(leftHost, isQvga ? 152 : (isStd ? 248 : LV_PCT(50)), LV_PCT(100));
             lv_obj_set_scroll_dir(leftHost, LV_DIR_VER);
             EnableAutoFadeScrollbar(leftHost, theme_.IsLightMode());
 
-            rightHost = MakeCol(root_, isQvga ? 4 : 8);
+            rightHost = MakeCol(root_, isQvga ? 4 : (isStd ? 6 : 8));
             lv_obj_set_height(rightHost, LV_PCT(100));
             lv_obj_set_flex_grow(rightHost, 1);
             lv_obj_set_scroll_dir(rightHost, LV_DIR_VER);
@@ -703,10 +707,10 @@ private:
         }
 
         // Right / bottom pane: UNSAVED badge, Rest Timer, summary, Finish, More
-        unsavedLbl_ = MakeBannerCard(rightHost, theme_, "UNSAVED", WorkbenchColors::kDanger);
+        unsavedLbl_ = MakeBannerCard(rightHost, theme_, "UNSAVED", theme_.DangerTextHex());
         lv_obj_set_hidden(unsavedLbl_, !service_.SaveFailed());
 
-        BuildRestCard(rightHost, isQvga);
+        BuildRestCard(rightHost, isQvga || isStd);
 
         lv_obj_t* sumRow = MakeRow(rightHost, 4, LV_FLEX_ALIGN_SPACE_BETWEEN);
         elapsedLbl_ = MakeLabel(sumRow, ComputeSummaryLine().c_str(), theme_.LabelMuted(),
@@ -727,6 +731,56 @@ private:
             subMode_ = SubMode::More;
             pendingRebuild_ = true;
         }, focusables_, isQvga);
+
+        // Wide 800x480 dashboard cards: exercise queue on left + active set table on right.
+        if (isWide && !cp.session.exercises.empty()) {
+            MakeLabel(leftHost, "WORKOUT EXERCISES", theme_.LabelMuted(),
+                      theme_.ScaleFont(&lv_font_montserrat_10));
+            for (std::size_t ei = 0; ei < cp.session.exercises.size(); ++ei) {
+                const auto& exItem = cp.session.exercises[ei];
+                std::size_t doneEx = 0U;
+                for (const auto& s : exItem.sets) {
+                    if (s.completed) ++doneEx;
+                }
+                const std::string cnt =
+                    std::to_string(doneEx) + "/" + std::to_string(exItem.sets.size());
+                const bool isCur = (ei == cp.activeExerciseIdx);
+                MakeActionRow(leftHost, theme_, exItem.titleSnapshot.c_str(), cnt,
+                              isCur ? theme_.AccentTextHex() : theme_.MutedHex(),
+                              [this, ei]() {
+                                  service_.SelectSlot(ei, 0U);
+                                  pendingRebuild_ = true;
+                              },
+                              focusables_, true);
+            }
+
+            const auto& curEx = cp.session.exercises[cp.activeExerciseIdx];
+            if (!curEx.sets.empty()) {
+                MakeLabel(rightHost, "CURRENT EXERCISE SETS", theme_.LabelMuted(),
+                          theme_.ScaleFont(&lv_font_montserrat_10));
+                for (std::size_t si = 0; si < curEx.sets.size(); ++si) {
+                    const auto& s = curEx.sets[si];
+                    std::string lhs = "Set " + std::to_string(si + 1U) + " (" +
+                                      SetTypeShort(s.type) + ")  " +
+                                      FormatActiveWeight(curEx, s) + " x " +
+                                      std::to_string(s.reps);
+                    std::string rhs;
+                    if (s.completed) rhs = LV_SYMBOL_OK;
+                    if (s.isPrWeight || s.isPr1Rm || s.isPrVolume || s.isPrReps) {
+                        rhs += rhs.empty() ? "*PR" : " *PR";
+                    }
+                    if (rhs.empty() && si == cp.activeSetIdx) rhs = "Active";
+                    MakeActionRow(rightHost, theme_, lhs.c_str(), rhs,
+                                  (s.completed || si == cp.activeSetIdx) ? theme_.SuccessTextHex()
+                                                                         : theme_.MutedHex(),
+                                  [this, si]() {
+                                      service_.SelectSlot(service_.Active().activeExerciseIdx, si);
+                                      pendingRebuild_ = true;
+                                  },
+                                  focusables_, true);
+                }
+            }
+        }
 
         if (editTarget_ != EditTarget::None) {
             MountEditGroup(root_);

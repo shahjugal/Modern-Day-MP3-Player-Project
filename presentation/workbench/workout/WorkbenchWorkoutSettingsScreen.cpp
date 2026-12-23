@@ -175,7 +175,9 @@ private:
         focusables_.clear();
         lv_obj_clean(root_);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
-        MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
+        const bool isStd = (profile_.layoutClass == core::LayoutClass::Standard);
+        MakeScrollBody(root_, theme_, isQvga ? 6 : (isStd ? 8 : 12),
+                       isQvga ? 5 : (isStd ? 4 : 8));
 
         BuildWorkoutSettingsRows(
             root_, theme_, settings_,

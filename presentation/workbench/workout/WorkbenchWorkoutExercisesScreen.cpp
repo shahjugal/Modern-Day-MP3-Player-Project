@@ -109,95 +109,171 @@ private:
         focusables_.clear();
         lv_obj_clean(root_);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
-        MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
+        const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
+        MakeScrollBody(root_, theme_, isQvga ? 6 : (isWide ? 14 : 10), isQvga ? 5 : 7);
 
         if (!detailId_.empty()) {
-            PopulateDetail(isQvga);
+            PopulateDetail(isQvga, isWide);
             ReplaceGroup(group_, focusables_);
             return;
         }
 
-        // Dual-mode toggle: A-Z vs Muscle -> A-Z + muscle filter chip strip
-        lv_obj_t* filterRow = MakeRow(root_, 4, LV_FLEX_ALIGN_START);
-        lv_obj_set_flex_flow(filterRow, LV_FLEX_FLOW_ROW_WRAP);
-        MakePillBtn(filterRow, theme_, byMuscle_ ? "Sort: Muscle" : "Sort: A-Z", true, false,
-                    [this]() {
-                        byMuscle_ = !byMuscle_;
-                        pendingRebuild_ = true;
-                    },
-                    focusables_, true);
-        MakePillBtn(filterRow, theme_, "All", filterMuscle_.empty(), false, [this]() {
-            filterMuscle_.clear();
-            pendingRebuild_ = true;
-        }, focusables_, true);
-        for (const std::string& m : service_.PrimaryMuscles()) {
-            const std::string mCopy = m;
-            MakePillBtn(filterRow, theme_, m.c_str(), filterMuscle_ == m, false,
-                        [this, mCopy]() {
-                            filterMuscle_ = mCopy;
+        const auto muscles = service_.PrimaryMuscles();
+        if (isQvga) {
+            // Single compact filter row on 320x240 so 5+ exercises show immediately above the fold.
+            lv_obj_t* filterRow = MakeRow(root_, 5, LV_FLEX_ALIGN_START);
+            MakePillBtn(filterRow, theme_, byMuscle_ ? "Sort: Muscle" : "Sort: A-Z", true, false,
+                        [this]() {
+                            byMuscle_ = !byMuscle_;
                             pendingRebuild_ = true;
                         },
                         focusables_, true);
+            const std::string mLabel = filterMuscle_.empty()
+                                           ? "Muscle: All"
+                                           : ("Muscle: " + FormatMuscleName(filterMuscle_));
+            MakePillBtn(filterRow, theme_, mLabel.c_str(), !filterMuscle_.empty(), false,
+                        [this, muscles]() {
+                            if (muscles.empty()) {
+                                return;
+                            }
+                            if (filterMuscle_.empty()) {
+                                filterMuscle_ = muscles.front();
+                            } else {
+                                auto it = std::find(muscles.begin(), muscles.end(), filterMuscle_);
+                                if (it == muscles.end() || std::next(it) == muscles.end()) {
+                                    filterMuscle_.clear();
+                                } else {
+                                    filterMuscle_ = *std::next(it);
+                                }
+                            }
+                            pendingRebuild_ = true;
+                        },
+                        focusables_, true);
+        } else {
+            lv_obj_t* filterRow = MakeRow(root_, 4, LV_FLEX_ALIGN_START);
+            lv_obj_set_flex_flow(filterRow, LV_FLEX_FLOW_ROW_WRAP);
+            MakePillBtn(filterRow, theme_, byMuscle_ ? "Sort: Muscle" : "Sort: A-Z", true, false,
+                        [this]() {
+                            byMuscle_ = !byMuscle_;
+                            pendingRebuild_ = true;
+                        },
+                        focusables_, true);
+            MakePillBtn(filterRow, theme_, "All", filterMuscle_.empty(), false, [this]() {
+                filterMuscle_.clear();
+                pendingRebuild_ = true;
+            }, focusables_, true);
+            for (const std::string& m : muscles) {
+                const std::string mCopy = m;
+                const std::string label = FormatMuscleName(m);
+                MakePillBtn(filterRow, theme_, label.c_str(), filterMuscle_ == m, false,
+                            [this, mCopy]() {
+                                filterMuscle_ = mCopy;
+                                pendingRebuild_ = true;
+                            },
+                            focusables_, true);
+            }
         }
 
         const auto list = service_.QueryExercises(byMuscle_, filterMuscle_);
         std::string lastMuscle;
-        for (const core::ExerciseDef* ex : list) {
-            if (ex == nullptr) {
-                continue;
+        if (isWide && !(byMuscle_ && filterMuscle_.empty())) {
+            for (std::size_t i = 0; i < list.size(); i += 2) {
+                lv_obj_t* pair = MakeRow(root_, 10, LV_FLEX_ALIGN_START);
+                for (std::size_t j = i; j < std::min(i + 2, list.size()); ++j) {
+                    const core::ExerciseDef* ex = list[j];
+                    if (ex == nullptr) continue;
+                    const char* badge = core::ExerciseTypeBadge(ex->type);
+                    const std::string right =
+                        (badge[0] != '\0') ? badge : FormatMuscleName(ex->primaryMuscle);
+                    const std::string exId = ex->id;
+                    lv_obj_t* b = MakeActionRow(pair, theme_, ex->title.c_str(), right,
+                                                theme_.MutedHex(),
+                                                [this, exId]() {
+                                                    if (pickMode_) {
+                                                        service_.AddExerciseToSession(exId);
+                                                        pendingDonePick_ = true;
+                                                    } else {
+                                                        detailId_ = exId;
+                                                        pendingRebuild_ = true;
+                                                    }
+                                                },
+                                                focusables_, false);
+                    lv_obj_set_width(b, 0);
+                    lv_obj_set_flex_grow(b, 1);
+                }
             }
-            if (byMuscle_ && filterMuscle_.empty() && ex->primaryMuscle != lastMuscle) {
-                lastMuscle = ex->primaryMuscle;
-                MakeLabel(root_, lastMuscle.c_str(), theme_.LabelAccent(),
-                          theme_.ScaleFont(&lv_font_montserrat_10));
+        } else {
+            for (const core::ExerciseDef* ex : list) {
+                if (ex == nullptr) {
+                    continue;
+                }
+                if (byMuscle_ && filterMuscle_.empty() && ex->primaryMuscle != lastMuscle) {
+                    lastMuscle = ex->primaryMuscle;
+                    MakeLabel(root_, FormatMuscleName(lastMuscle).c_str(), theme_.LabelAccent(),
+                              theme_.ScaleFont(&lv_font_montserrat_10));
+                }
+                const char* badge = core::ExerciseTypeBadge(ex->type);
+                const std::string right = (badge[0] != '\0')
+                                              ? badge
+                                              : (byMuscle_ ? "" : FormatMuscleName(ex->primaryMuscle));
+                const std::string exId = ex->id;
+                MakeActionRow(root_, theme_, ex->title.c_str(), right, theme_.MutedHex(),
+                              [this, exId]() {
+                                  if (pickMode_) {
+                                      service_.AddExerciseToSession(exId);
+                                      pendingDonePick_ = true;
+                                  } else {
+                                      detailId_ = exId;
+                                      pendingRebuild_ = true;
+                                  }
+                              },
+                              focusables_, isQvga);
             }
-            const char* badge = ExerciseTypeBadge(ex->type);
-            const std::string right =
-                (badge[0] != '\0') ? badge : (byMuscle_ ? "" : ex->primaryMuscle);
-            const std::string exId = ex->id;
-            MakeActionRow(root_, theme_, ex->title.c_str(), right, theme_.MutedHex(),
-                          [this, exId]() {
-                              if (pickMode_) {
-                                  service_.AddExerciseToSession(exId);
-                                  pendingDonePick_ = true;
-                              } else {
-                                  detailId_ = exId;
-                                  pendingRebuild_ = true;
-                              }
-                          },
-                          focusables_, isQvga);
         }
 
         ReplaceGroup(group_, focusables_);
     }
 
-    void PopulateDetail(bool isQvga) {
+    void PopulateDetail(bool isQvga, bool isWide) {
         const core::ExerciseDef* ex = service_.FindExerciseById(detailId_);
         if (ex == nullptr) {
             detailId_.clear();
-            MakeBannerCard(root_, theme_, "Exercise not found.", WorkbenchColors::kDanger);
+            MakeBannerCard(root_, theme_, "Exercise not found.", theme_.DangerTextHex());
             return;
         }
         const bool metric = service_.Prefs().useMetricUnits;
         MakeLabel(root_, ex->title.c_str(), theme_.LabelPrimary(),
                   theme_.ScaleFont(&lv_font_montserrat_16), true);
 
-        std::string meta = ex->primaryMuscle;
-        const char* badge = ExerciseTypeBadge(ex->type);
+        std::string meta = FormatMuscleName(ex->primaryMuscle);
+        const char* badge = core::ExerciseTypeBadge(ex->type);
         if (badge[0] != '\0') {
             meta += std::string("  |  ") + badge;
         }
         MakeLabel(root_, meta.c_str(), theme_.LabelMuted(),
                   theme_.ScaleFont(&lv_font_montserrat_10));
 
+        lv_obj_t* splitHost = isWide ? MakeRow(root_, 14, LV_FLEX_ALIGN_START) : root_;
+        if (isWide) {
+            lv_obj_set_flex_align(splitHost, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                                  LV_FLEX_ALIGN_START);
+        }
+
         const core::ExercisePr* pr = service_.FindPr(ex->id);
-        lv_obj_t* prCard = lv_obj_create(root_);
+        lv_obj_t* prCard = lv_obj_create(splitHost);
         lv_obj_add_style(prCard, theme_.ContentCard(), LV_PART_MAIN);
-        lv_obj_set_size(prCard, LV_PCT(100), LV_SIZE_CONTENT);
+        if (isWide) {
+            lv_obj_set_size(prCard, 0, LV_SIZE_CONTENT);
+            lv_obj_set_flex_grow(prCard, 1);
+        } else {
+            lv_obj_set_size(prCard, LV_PCT(100), LV_SIZE_CONTENT);
+        }
         lv_obj_set_style_pad_all(prCard, isQvga ? 8 : 10, LV_PART_MAIN);
-        lv_obj_set_style_pad_row(prCard, 4, LV_PART_MAIN);
+        lv_obj_set_style_pad_row(prCard, 5, LV_PART_MAIN);
         lv_obj_set_flex_flow(prCard, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_scrollable(prCard, false);
+        MakeLabel(prCard, "PERSONAL RECORDS", theme_.LabelMuted(),
+                  theme_.ScaleFont(&lv_font_montserrat_10));
 
         if (pr == nullptr || (pr->bestWeightG == 0 && pr->bestReps == 0 && pr->lowestAssistG < 0)) {
             MakeLabel(prCard, "No recorded sets yet.", theme_.LabelMuted(),
@@ -225,15 +301,21 @@ private:
         }
 
         if (pr != nullptr && !pr->lastSessionSets.empty()) {
-            MakeLabel(root_, "LAST SESSION", theme_.LabelMuted(),
-                      theme_.ScaleFont(&lv_font_montserrat_10));
-            lv_obj_t* lastCard = lv_obj_create(root_);
+            lv_obj_t* lastHost = isWide ? splitHost : root_;
+            lv_obj_t* lastCard = lv_obj_create(lastHost);
             lv_obj_add_style(lastCard, theme_.ContentCard(), LV_PART_MAIN);
-            lv_obj_set_size(lastCard, LV_PCT(100), LV_SIZE_CONTENT);
-            lv_obj_set_style_pad_all(lastCard, 8, LV_PART_MAIN);
-            lv_obj_set_style_pad_row(lastCard, 3, LV_PART_MAIN);
+            if (isWide) {
+                lv_obj_set_size(lastCard, 0, LV_SIZE_CONTENT);
+                lv_obj_set_flex_grow(lastCard, 1);
+            } else {
+                lv_obj_set_size(lastCard, LV_PCT(100), LV_SIZE_CONTENT);
+            }
+            lv_obj_set_style_pad_all(lastCard, isQvga ? 8 : 10, LV_PART_MAIN);
+            lv_obj_set_style_pad_row(lastCard, 4, LV_PART_MAIN);
             lv_obj_set_flex_flow(lastCard, LV_FLEX_FLOW_COLUMN);
             lv_obj_set_scrollable(lastCard, false);
+            MakeLabel(lastCard, "LAST SESSION", theme_.LabelMuted(),
+                      theme_.ScaleFont(&lv_font_montserrat_10));
             for (std::size_t i = 0; i < pr->lastSessionSets.size(); ++i) {
                 const auto& s = pr->lastSessionSets[i];
                 const std::string rowTxt =

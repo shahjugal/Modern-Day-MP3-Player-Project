@@ -239,7 +239,7 @@ void WorkbenchStatusBar::SetSdMounted(bool mounted) {
     hasSdState_ = true;
     lastSdMounted_ = mounted;
     lv_obj_set_style_text_color(
-        sdIcon_, lv_color_hex(mounted ? theme_.TextHex() : WorkbenchColors::kDanger),
+        sdIcon_, lv_color_hex(mounted ? theme_.TextHex() : theme_.DangerTextHex()),
         LV_PART_MAIN);
 }
 
@@ -249,12 +249,12 @@ void WorkbenchStatusBar::RefreshThemeColors() {
     }
     if (sdIcon_ != nullptr) {
         lv_obj_set_style_text_color(
-            sdIcon_, lv_color_hex(lastSdMounted_ ? theme_.TextHex() : WorkbenchColors::kDanger),
+            sdIcon_, lv_color_hex(lastSdMounted_ ? theme_.TextHex() : theme_.DangerTextHex()),
             LV_PART_MAIN);
     }
     if (volLabel_ != nullptr) {
         lv_obj_set_style_text_color(
-            volLabel_, lv_color_hex(lastVol_ == 0U ? WorkbenchColors::kDanger : theme_.MutedHex()),
+            volLabel_, lv_color_hex(lastVol_ == 0U ? theme_.DangerTextHex() : theme_.MutedHex()),
             LV_PART_MAIN);
     }
     if (chargeIcon_ != nullptr) {
@@ -321,10 +321,10 @@ void WorkbenchStatusBar::RefreshBatteryVisual() {
                              : mid            ? WorkbenchColors::kWarning
                                               : WorkbenchColors::kSuccess;
     const uint32_t frameHex = batteryCharging_ ? okHex
-                              : low            ? WorkbenchColors::kDanger
+                              : low            ? theme_.DangerTextHex()
                                                : theme_.MutedHex();
     const uint32_t textHex = batteryCharging_ ? okHex
-                             : low            ? WorkbenchColors::kDanger
+                             : low            ? theme_.DangerTextHex()
                              : mid            ? warnHex
                                               : theme_.TextHex();
 
@@ -347,7 +347,7 @@ void WorkbenchStatusBar::SetVolumePercent(uint8_t percent) {
     lastVol_ = clamped;
     if (clamped == 0U) {
         lv_label_set_text(volLabel_, LV_SYMBOL_MUTE);
-        lv_obj_set_style_text_color(volLabel_, lv_color_hex(WorkbenchColors::kDanger),
+        lv_obj_set_style_text_color(volLabel_, lv_color_hex(theme_.DangerTextHex()),
                                     LV_PART_MAIN);
         return;
     }

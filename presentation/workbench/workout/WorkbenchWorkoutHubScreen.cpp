@@ -130,52 +130,94 @@ private:
         lastHistoryCount_ = service_.History().size();
 
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
-        MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
+        const bool isStd = (profile_.layoutClass == core::LayoutClass::Standard);
+        const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
+
+        lv_obj_t* bannerHost = root_;
+        lv_obj_t* heroHost = root_;
+        lv_obj_t* actionsHost = root_;
+
+        if (isWide) {
+            lv_obj_add_style(root_, theme_.ScreenRoot(), LV_PART_MAIN);
+            lv_obj_set_style_pad_all(root_, 16, LV_PART_MAIN);
+            lv_obj_set_style_pad_column(root_, 16, LV_PART_MAIN);
+            lv_obj_set_style_pad_row(root_, 0, LV_PART_MAIN);
+            lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                                  LV_FLEX_ALIGN_START);
+            lv_obj_set_scrollable(root_, false);
+
+            lv_obj_t* leftCol = MakeCol(root_, 10);
+            lv_obj_set_size(leftCol, LV_PCT(44), LV_PCT(100));
+            lv_obj_set_scroll_dir(leftCol, LV_DIR_VER);
+            EnableAutoFadeScrollbar(leftCol, theme_.IsLightMode());
+
+            lv_obj_t* rightCol = MakeCol(root_, 8);
+            lv_obj_set_height(rightCol, LV_PCT(100));
+            lv_obj_set_flex_grow(rightCol, 1);
+            lv_obj_set_scroll_dir(rightCol, LV_DIR_VER);
+            EnableAutoFadeScrollbar(rightCol, theme_.IsLightMode());
+
+            bannerHost = leftCol;
+            heroHost = leftCol;
+            actionsHost = rightCol;
+        } else {
+            MakeScrollBody(root_, theme_, isQvga ? 6 : (isStd ? 8 : 12),
+                           isQvga ? 5 : (isStd ? 6 : 8));
+        }
 
         if (service_.CorruptCheckpointQuarantined()) {
             lv_obj_t* card = MakeBannerCard(
-                root_, theme_, "Corrupt session checkpoint was quarantined.",
-                WorkbenchColors::kWarning);
+                bannerHost, theme_, "Corrupt session checkpoint was quarantined.",
+                theme_.WarningTextHex());
             MakePillBtn(card, theme_, "Dismiss", false, false, [this]() {
                 service_.DismissCorruptNotice();
                 pendingRebuild_ = true;
             }, focusables_, true);
         }
         if (service_.SaveFailed()) {
-            MakeBannerCard(root_, theme_, "UNSAVED: Internal flash write failed. Live workout kept in RAM.",
-                           WorkbenchColors::kDanger);
+            MakeBannerCard(
+                bannerHost, theme_,
+                "UNSAVED: Internal flash write failed. Live workout kept in RAM.",
+                theme_.DangerTextHex());
         }
         if (service_.IsFlashWarning()) {
-            MakeBannerCard(root_, theme_, "Warning: Internal flash nearly full (>85%). Export backups to microSD.",
-                           WorkbenchColors::kWarning);
+            MakeBannerCard(
+                bannerHost, theme_,
+                "Warning: Internal flash nearly full (>85%). Export backups to microSD.",
+                theme_.WarningTextHex());
         } else if (service_.IsSessionCountWarning()) {
-            MakeBannerCard(root_, theme_, "Note: Approaching 500 stored workouts. Export backup to microSD.",
-                           WorkbenchColors::kWarning);
+            MakeBannerCard(
+                bannerHost, theme_,
+                "Note: Approaching 500 stored workouts. Export backup to microSD.",
+                theme_.WarningTextHex());
         }
 
         // Prominent Resume / Discard card whenever an active or recovered session exists.
         if (service_.HasActiveSession()) {
-            lv_obj_t* card = lv_obj_create(root_);
+            lv_obj_t* card = lv_obj_create(heroHost);
             lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
             lv_obj_set_style_border_color(card, lv_color_hex(AppBadgeColors::kWorkout),
                                           LV_PART_MAIN);
             lv_obj_set_style_border_opa(card, LV_OPA_COVER, LV_PART_MAIN);
             lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
-            lv_obj_set_style_pad_all(card, isQvga ? 8 : 10, LV_PART_MAIN);
-            lv_obj_set_style_pad_row(card, 6, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(card, isQvga ? 7 : (isStd ? 8 : 12), LV_PART_MAIN);
+            lv_obj_set_style_pad_row(card, isWide ? 10 : 6, LV_PART_MAIN);
             lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
             lv_obj_set_scrollable(card, false);
 
             lv_obj_t* top = MakeRow(card, 6, LV_FLEX_ALIGN_SPACE_BETWEEN);
-            CreateMediaIcon(top, MediaIcon::Dumbbell, AppBadgeColors::kWorkout, 16);
+            CreateMediaIcon(top, MediaIcon::Dumbbell, AppBadgeColors::kWorkout,
+                            isWide ? 22 : 16);
             lv_obj_t* ttl = MakeLabel(
                 top,
                 service_.IsRecoveredSession() ? "Recovered Workout" : "Active Workout",
-                theme_.LabelPrimary(), theme_.ScaleFont(&lv_font_montserrat_12));
+                theme_.LabelPrimary(),
+                theme_.ScaleFont(isWide ? &lv_font_montserrat_16 : &lv_font_montserrat_12));
             lv_obj_set_flex_grow(ttl, 1);
             activeClockLbl_ = MakeLabel(
                 top, service_.ElapsedClockText().c_str(), theme_.LabelAccent(),
-                theme_.ScaleFont(&lv_font_montserrat_10));
+                theme_.ScaleFont(isWide ? &lv_font_montserrat_12 : &lv_font_montserrat_10));
 
             lv_obj_t* btnRow = MakeRow(card, 6, LV_FLEX_ALIGN_START);
             MakePillBtn(btnRow, theme_, "Resume", true, false, [this]() {
@@ -192,31 +234,74 @@ private:
                                 pendingRebuild_ = true;
                             }
                         }, focusables_, isQvga);
-        }
-
-        // Core Workout actions
-        if (!service_.HasActiveSession()) {
-            MakeActionRow(root_, theme_, "Quick Empty Workout", "Start",
-                          AppBadgeColors::kWorkout, [this]() {
+        } else {
+            MakeActionRow(heroHost, theme_, "Quick Empty Workout", "Start",
+                          theme_.SuccessTextHex(), [this]() {
                               if (service_.StartEmptyWorkout()) {
                                   QueueNav(WorkoutRoute::Active);
                               }
-                          }, focusables_, isQvga);
+                          }, focusables_, isQvga || isStd);
         }
-        MakeActionRow(root_, theme_, "Routines",
-                      std::to_string(service_.Routines().size()), theme_.AccentTextHex(),
-                      [this]() { QueueNav(WorkoutRoute::Routines); }, focusables_, isQvga);
-        MakeActionRow(root_, theme_, "Exercises & PRs",
-                      std::to_string(service_.Exercises().size()), theme_.MutedHex(),
-                      [this]() { QueueNav(WorkoutRoute::Exercises); }, focusables_, isQvga);
-        MakeActionRow(root_, theme_, "History",
-                      std::to_string(service_.History().size()), theme_.MutedHex(),
-                      [this]() { QueueNav(WorkoutRoute::History); }, focusables_, isQvga);
-        MakeActionRow(root_, theme_, "Import / Export (SD)", "", theme_.MutedHex(),
-                      [this]() { QueueNav(WorkoutRoute::Transfer); }, focusables_, isQvga);
-        MakeActionRow(root_, theme_, "Workout Settings",
-                      service_.Prefs().useMetricUnits ? "kg" : "lb", theme_.MutedHex(),
-                      [this]() { QueueNav(WorkoutRoute::Settings); }, focusables_, isQvga);
+
+        if (isWide) {
+            lv_obj_t* stats = lv_obj_create(heroHost);
+            lv_obj_add_style(stats, theme_.ContentCard(), LV_PART_MAIN);
+            lv_obj_set_size(stats, LV_PCT(100), LV_SIZE_CONTENT);
+            lv_obj_set_style_pad_all(stats, 12, LV_PART_MAIN);
+            lv_obj_set_style_pad_row(stats, 6, LV_PART_MAIN);
+            lv_obj_set_flex_flow(stats, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_scrollable(stats, false);
+            MakeLabel(stats, "LIBRARY OVERVIEW", theme_.LabelMuted(),
+                      theme_.ScaleFont(&lv_font_montserrat_10));
+            const std::string line1 =
+                std::to_string(service_.Routines().size()) + " routines  |  " +
+                std::to_string(service_.Exercises().size()) + " exercises";
+            const std::string line2 =
+                std::to_string(service_.History().size()) + " logged sessions  |  Unit: " +
+                (service_.Prefs().useMetricUnits ? "kg" : "lb");
+            MakeLabel(stats, line1.c_str(), theme_.LabelPrimary(),
+                      theme_.ScaleFont(&lv_font_montserrat_12));
+            MakeLabel(stats, line2.c_str(), theme_.LabelMuted(),
+                      theme_.ScaleFont(&lv_font_montserrat_12));
+        }
+
+        struct HubItem {
+            const char* label;
+            std::string right;
+            uint32_t rightHex;
+            WorkoutRoute route;
+        };
+        // Workout settings live strictly in main Settings -> Workout (matching Music).
+        const HubItem items[4] = {
+            {"Routines", std::to_string(service_.Routines().size()), theme_.AccentTextHex(),
+             WorkoutRoute::Routines},
+            {"Exercises & PRs", std::to_string(service_.Exercises().size()), theme_.MutedHex(),
+             WorkoutRoute::Exercises},
+            {"History", std::to_string(service_.History().size()), theme_.MutedHex(),
+             WorkoutRoute::History},
+            {"Import / Export (SD)", "", theme_.MutedHex(), WorkoutRoute::Transfer},
+        };
+
+        if (isStd) {
+            // Symmetric 2x2 action grid keeps all items cleanly above the fold on 480x320.
+            for (std::size_t i = 0; i < 4; i += 2) {
+                lv_obj_t* pair = MakeRow(actionsHost, 6, LV_FLEX_ALIGN_START);
+                for (std::size_t j = i; j < i + 2; ++j) {
+                    const WorkoutRoute r = items[j].route;
+                    lv_obj_t* b = MakeActionRow(pair, theme_, items[j].label, items[j].right,
+                                                items[j].rightHex,
+                                                [this, r]() { QueueNav(r); }, focusables_, true);
+                    lv_obj_set_width(b, 0);
+                    lv_obj_set_flex_grow(b, 1);
+                }
+            }
+        } else {
+            for (const HubItem& it : items) {
+                const WorkoutRoute r = it.route;
+                MakeActionRow(actionsHost, theme_, it.label, it.right, it.rightHex,
+                              [this, r]() { QueueNav(r); }, focusables_, isQvga);
+            }
+        }
 
         ReplaceGroup(group_, focusables_);
         SetFocusIndex(savedFocus_);

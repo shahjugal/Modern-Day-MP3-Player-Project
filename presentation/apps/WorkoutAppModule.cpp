@@ -393,17 +393,30 @@ public:
             lv_obj_set_flex_align(restRow_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_column(restRow_, isQvga ? 4 : 6, LV_PART_MAIN);
-            lv_obj_t* bMinus = makeBtn(restRow_, "-5", false, isQvga, [this]() {
+            lv_obj_t* timerCluster = lv_obj_create(restRow_);
+            lv_obj_set_size(timerCluster, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_set_flex_grow(timerCluster, 1);
+            lv_obj_set_style_bg_opa(timerCluster, LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_obj_set_style_border_width(timerCluster, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(timerCluster, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_column(timerCluster, isQvga ? 6 : 10, LV_PART_MAIN);
+            lv_obj_set_flex_flow(timerCluster, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(timerCluster, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                                  LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_scrollable(timerCluster, false);
+            lv_obj_set_clickable(timerCluster, false);
+
+            lv_obj_t* bMinus = makeBtn(timerCluster, "-5", false, isQvga, [this]() {
                 if (svc_ != nullptr) {
                     svc_->AddRestSeconds(-5);
                 }
             });
-            restTimeLbl_ = lv_label_create(restRow_);
+            restTimeLbl_ = lv_label_create(timerCluster);
             lv_obj_add_style(restTimeLbl_, theme_.LabelAccent(), LV_PART_MAIN);
             lv_obj_set_style_text_font(restTimeLbl_, &lv_font_montserrat_12, LV_PART_MAIN);
             lv_obj_set_style_text_align(restTimeLbl_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-            lv_obj_set_flex_grow(restTimeLbl_, 1);
-            lv_obj_t* bPlus = makeBtn(restRow_, "+5", false, isQvga, [this]() {
+            lv_obj_set_width(restTimeLbl_, isQvga ? 50 : 62);
+            lv_obj_t* bPlus = makeBtn(timerCluster, "+5", false, isQvga, [this]() {
                 if (svc_ != nullptr) {
                     svc_->AddRestSeconds(5);
                 }

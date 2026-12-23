@@ -55,6 +55,7 @@ public:
     uint32_t AccentTextHex() const;
     uint32_t SuccessTextHex() const;
     uint32_t WarningTextHex() const;
+    uint32_t DangerTextHex() const;
     uint32_t OnAccentTextHex() const;
     core::LayoutClass Layout() const { return layout_; }
 

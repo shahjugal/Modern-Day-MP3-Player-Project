@@ -160,8 +160,9 @@ private:
         lv_obj_clean(root_);
 
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
+        const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
         if (showingDetail_) {
-            MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
+            MakeScrollBody(root_, theme_, isQvga ? 8 : (isWide ? 14 : 12), isQvga ? 6 : 8);
             const bool metric = service_.Prefs().useMetricUnits;
             MakeLabel(root_, detail_.title.c_str(), theme_.LabelPrimary(),
                       theme_.ScaleFont(&lv_font_montserrat_16), true);
@@ -171,34 +172,61 @@ private:
             MakeLabel(root_, sub.c_str(), theme_.LabelMuted(),
                       theme_.ScaleFont(&lv_font_montserrat_10));
 
-            for (const auto& ex : detail_.exercises) {
-                lv_obj_t* card = lv_obj_create(root_);
-                lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
-                lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
-                lv_obj_set_style_pad_all(card, isQvga ? 7 : 9, LV_PART_MAIN);
-                lv_obj_set_style_pad_row(card, 2, LV_PART_MAIN);
-                lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-                lv_obj_set_scrollable(card, false);
-                MakeLabel(card, ex.titleSnapshot.c_str(), theme_.LabelPrimary(),
-                          theme_.ScaleFont(&lv_font_montserrat_12));
-                for (std::size_t si = 0; si < ex.sets.size(); ++si) {
-                    const auto& s = ex.sets[si];
-                    std::string line = std::to_string(si + 1U) + ". " +
-                                       core::FormatWeight(s.weightG, metric, ex.type) + " x " +
-                                       std::to_string(s.reps);
-                    if (s.type == core::SetType::Warmup) {
-                        line += " (W)";
-                    } else if (s.type == core::SetType::Dropset) {
-                        line += " (D)";
-                    } else if (s.type == core::SetType::Failure) {
-                        line += " (F)";
+            const std::size_t step = isWide ? 2U : 1U;
+            for (std::size_t i = 0; i < detail_.exercises.size(); i += step) {
+                lv_obj_t* host = isWide ? MakeRow(root_, 10, LV_FLEX_ALIGN_START) : root_;
+                if (isWide) {
+                    lv_obj_set_flex_align(host, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
+                                          LV_FLEX_ALIGN_START);
+                }
+                for (std::size_t j = i; j < std::min(i + step, detail_.exercises.size()); ++j) {
+                    const auto& ex = detail_.exercises[j];
+                    lv_obj_t* card = lv_obj_create(host);
+                    lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
+                    theme_.ApplyFocusable(card);
+                    lv_obj_set_click_focusable(card, true);
+                    lv_obj_set_scroll_on_focus(card, true);
+                    if (isWide) {
+                        lv_obj_set_size(card, 0, LV_SIZE_CONTENT);
+                        lv_obj_set_flex_grow(card, 1);
+                    } else {
+                        lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
                     }
-                    if (s.isPrWeight || s.isPr1Rm || s.isPrVolume || s.isPrReps) {
-                        line += " *PR";
+                    lv_obj_set_style_pad_all(card, isQvga ? 7 : 9, LV_PART_MAIN);
+                    lv_obj_set_style_pad_row(card, 2, LV_PART_MAIN);
+                    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+                    lv_obj_set_scrollable(card, false);
+                    MakeLabel(card, ex.titleSnapshot.c_str(), theme_.LabelPrimary(),
+                              theme_.ScaleFont(&lv_font_montserrat_12));
+                    for (std::size_t si = 0; si < ex.sets.size(); ++si) {
+                        const auto& s = ex.sets[si];
+                        const bool hasPr =
+                            s.isPrWeight || s.isPr1Rm || s.isPrVolume || s.isPrReps;
+                        std::string line = std::to_string(si + 1U) + ". " +
+                                           core::FormatWeight(s.weightG, metric, ex.type) + " x " +
+                                           std::to_string(s.reps);
+                        if (s.type == core::SetType::Warmup) {
+                            line += " (W)";
+                        } else if (s.type == core::SetType::Dropset) {
+                            line += " (D)";
+                        } else if (s.type == core::SetType::Failure) {
+                            line += " (F)";
+                        }
+                        if (s.completed) {
+                            line += " " LV_SYMBOL_OK;
+                        }
+                        if (hasPr) {
+                            line += " *PR";
+                        }
+                        // Completed sets stand out in Primary/Accent; unlogged sets stay Muted.
+                        const lv_style_t* st = s.completed
+                                                   ? (hasPr ? theme_.LabelAccent()
+                                                            : theme_.LabelPrimary())
+                                                   : theme_.LabelMuted();
+                        MakeLabel(card, line.c_str(), st,
+                                  theme_.ScaleFont(&lv_font_montserrat_10));
                     }
-                    MakeLabel(card, line.c_str(),
-                              s.completed ? theme_.LabelMuted() : theme_.LabelPrimary(),
-                              theme_.ScaleFont(&lv_font_montserrat_10));
+                    detailFocusables_.push_back(card);
                 }
             }
             MakePillBtn(root_, theme_, "Back", false, false, [this]() {

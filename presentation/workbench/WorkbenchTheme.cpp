@@ -172,13 +172,19 @@ uint32_t WorkbenchTheme::WarningTextHex() const {
     return IsLightMode() ? 0xB45309U : WorkbenchColors::kWarning;
 }
 
+uint32_t WorkbenchTheme::DangerTextHex() const {
+    return IsLightMode() ? 0xB91C1CU : WorkbenchColors::kDanger;
+}
+
 uint32_t WorkbenchTheme::OnAccentTextHex() const {
     const uint32_t p = AccentHex();
     const uint32_t r = (p >> 16U) & 0xFFU;
     const uint32_t g = (p >> 8U) & 0xFFU;
     const uint32_t b = p & 0xFFU;
     const uint32_t luma = (299U * r + 587U * g + 114U * b) / 1000U;
-    return (luma >= 165U) ? 0x0B0F19U : 0xFFFFFFU;
+    // All 5 Workbench accents have sRGB luma 143-161; dark ink yields 6.6:1-10.3:1 contrast
+    // vs 1.9:1-2.9:1 for white ink.
+    return (luma >= 128U) ? 0x0B0F19U : 0xFFFFFFU;
 }
 
 uint32_t WorkbenchTheme::SurfaceHex() const {
