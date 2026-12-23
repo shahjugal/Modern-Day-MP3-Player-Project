@@ -89,7 +89,7 @@ std::vector<uint32_t> PlaylistPickerScreen::SelectedTrackIds() const {
 void PlaylistPickerScreen::RebuildItems() {
     std::vector<FocusListItem> items;
     if (state_.tracks.empty()) {
-        items.push_back({LV_SYMBOL_WARNING, "No MP3 files to add", ""});
+        items.push_back({LV_SYMBOL_WARNING, "No audio files to add", ""});
         list_->SetItems(items);
         list_->ApplyProfile(profile_);
         return;

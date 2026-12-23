@@ -932,13 +932,13 @@ void WorkbenchMusicLibraryScreen::BuildGroupRows(lv_obj_t* scroll, bool isQvga) 
     const char* emptyMsg = "No items yet.";
     if (category_ == MusicCategory::Albums) {
         names = state_.UniqueAlbums();
-        emptyMsg = "No albums yet. Add MP3 files to microSD.";
+        emptyMsg = "No albums yet. Add audio files to microSD.";
     } else if (category_ == MusicCategory::Artists) {
         names = state_.UniqueArtists();
-        emptyMsg = "No artists yet. Add MP3 files to microSD.";
+        emptyMsg = "No artists yet. Add audio files to microSD.";
     } else {
         names = state_.UniqueGenres();
-        emptyMsg = "No genres yet. Add MP3 files to microSD.";
+        emptyMsg = "No genres yet. Add audio files to microSD.";
     }
     if (names.empty()) {
         lv_obj_t* empty = lv_label_create(scroll);
@@ -1611,7 +1611,7 @@ void WorkbenchPlaylistPickerScreen::RebuildTrackList() {
 
     if (state_.tracks.empty()) {
         lv_obj_t* empty = lv_label_create(scroll_);
-        lv_label_set_text(empty, "No MP3 files to add.");
+        lv_label_set_text(empty, "No audio files to add.");
         lv_obj_add_style(empty, theme_.LabelMuted(), LV_PART_MAIN);
         lv_obj_set_style_text_font(empty, &lv_font_montserrat_12, LV_PART_MAIN);
         lv_obj_set_style_pad_all(empty, 8, LV_PART_MAIN);

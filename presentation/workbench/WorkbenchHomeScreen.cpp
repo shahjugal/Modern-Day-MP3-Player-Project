@@ -774,7 +774,7 @@ void WorkbenchHomeScreen::ApplyTextUpdates() {
     const TrackInfo empty{};
     const TrackInfo& tr = hasTracks ? musicState_.CurrentTrack() : empty;
     const std::string npTitle = hasTracks ? tr.title : "No Music Found";
-    const std::string npArtist = hasTracks ? tr.artist : "Add MP3 to sdcard/Music";
+    const std::string npArtist = hasTracks ? tr.artist : "Add music to sdcard/Music";
     const uint32_t dur = std::max<uint32_t>(1U, tr.durationSec);
     const int32_t permille =
         hasTracks ? static_cast<int32_t>((std::min(musicState_.elapsedSec, tr.durationSec) * 1000ULL) / dur)

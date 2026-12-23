@@ -363,7 +363,7 @@ void NowPlayingScreen::ApplyTrackAndModeText() {
         }
         lv_label_set_text(widgets_.titleLabel, "No Track Loaded");
         lv_label_set_text(widgets_.metaLabel,
-                          state_.statusMessage.empty() ? "Drop .mp3 files in sdcard/Music/"
+                          state_.statusMessage.empty() ? "Add audio files to sdcard/Music/"
                                                        : state_.statusMessage.c_str());
         lv_label_set_text(widgets_.bgBadgeLabel, "BG: Fallback");
         lv_bar_set_range(widgets_.progressBar, 0, 1);

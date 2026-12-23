@@ -218,6 +218,7 @@ void WorkbenchNowPlayingScreen::DestroyView() {
     artistLbl_ = nullptr;
     albumLbl_ = nullptr;
     genreLbl_ = nullptr;
+    codecLbl_ = nullptr;
     shuffleBtn_ = nullptr;
     shuffleIcon_ = nullptr;
     shuffleDot_ = nullptr;
@@ -1018,9 +1019,14 @@ void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
                                            ? "GIF  \xE2\x80\xA2  "
                                            : (hasDecodedCover_ ? "ART  \xE2\x80\xA2  " : "");
             const std::string gText =
-                !hasTracks ? "MP3"
+                !hasTracks ? "AUDIO"
                            : (prefix + (tr.genre.empty() ? std::string("Music") : tr.genre));
             lv_label_set_text(genreLbl_, gText.c_str());
+        }
+        if (codecLbl_ != nullptr) {
+            const char* cText = (!hasTracks || tr.codecLabel.empty()) ? "AUDIO"
+                                                                      : tr.codecLabel.c_str();
+            lv_label_set_text(codecLbl_, cText);
         }
     }
     if (progressChanged) {

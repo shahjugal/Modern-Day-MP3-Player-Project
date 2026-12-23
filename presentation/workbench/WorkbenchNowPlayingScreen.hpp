@@ -134,6 +134,7 @@ private:
     lv_obj_t* artistLbl_ = nullptr;
     lv_obj_t* albumLbl_ = nullptr;
     lv_obj_t* genreLbl_ = nullptr;
+    lv_obj_t* codecLbl_ = nullptr;
     lv_obj_t* shuffleBtn_ = nullptr;
     lv_obj_t* shuffleIcon_ = nullptr;
     lv_obj_t* shuffleDot_ = nullptr;

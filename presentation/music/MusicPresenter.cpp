@@ -59,6 +59,14 @@ TrackInfo MapTrack(const core::Track& t) {
     info.coverPath = t.cover_path;
     info.gifPath = t.gif_path;
     info.hasEmbeddedArt = t.has_embedded_art;
+    const std::size_t dot = t.relative_path.rfind('.');
+    if (dot != std::string::npos) {
+        std::string ext = t.relative_path.substr(dot + 1U);
+        for (char& ch : ext) {
+            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        }
+        info.codecLabel = std::move(ext);
+    }
     return info;
 }
 
@@ -83,7 +91,7 @@ core::LibraryStatus MusicPresenter::RescanLibrary() {
     if (status == core::LibraryStatus::SdNotPresent) {
         viewState_.statusMessage = "SD removed (using cache)";
     } else if (status == core::LibraryStatus::Ok && viewState_.totalTrackCount == 0U) {
-        viewState_.statusMessage = "No MP3 files in sdcard/Music/";
+        viewState_.statusMessage = "No audio files in sdcard/Music/";
     } else if (status == core::LibraryStatus::Ok) {
         char buf[80]{};
         if (library_.IndexPersistError() != platform::StorageError::Ok) {
@@ -530,7 +538,7 @@ void MusicPresenter::RefreshStatusMessage(const std::string& playbackError) {
         return;
     }
     if (viewState_.totalTrackCount == 0U && viewState_.tracks.empty()) {
-        viewState_.statusMessage = "No MP3 files in sdcard/Music/";
+        viewState_.statusMessage = "No audio files in sdcard/Music/";
         return;
     }
     viewState_.statusMessage.clear();

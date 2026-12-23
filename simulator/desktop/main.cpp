@@ -169,7 +169,7 @@ void LogInfo(const char* tag, const std::string& msg) {
 
 void ExecuteCacheRebuild(player::platform::WindowsDisplay& display, player::core::App& app,
                          UiFactoryContext& uiCtx, IUiFeedback& feedback) {
-    feedback.ShowLoadingIndeterminate("Scanning Library", "Reading MP3 metadata...",
+    feedback.ShowLoadingIndeterminate("Scanning Library", "Reading audio metadata...",
                                       app.State().displayProfile);
     display.ForceRefresh();
     const auto status = uiCtx.musicPresenter.RescanLibrary();

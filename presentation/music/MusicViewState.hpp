@@ -42,6 +42,7 @@ struct TrackInfo {
     std::string coverPath;
     std::string gifPath;
     bool hasEmbeddedArt = false;
+    std::string codecLabel;
 };
 
 struct PlaylistInfo {

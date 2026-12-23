@@ -473,10 +473,10 @@ void WorkbenchNowPlayingScreen::BuildVinylSplitBody(lv_obj_t* parent) {
     lv_obj_set_flex_align(starRow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
     BuildInlineStars(starRow, isQvga);
-    lv_obj_t* codec = lv_label_create(starRow);
-    lv_label_set_text(codec, "MP3");
-    lv_obj_set_style_text_color(codec, lv_color_hex(kNpMuted), LV_PART_MAIN);
-    lv_obj_set_style_text_font(codec, &lv_font_montserrat_10, LV_PART_MAIN);
+    codecLbl_ = lv_label_create(starRow);
+    lv_label_set_text(codecLbl_, "AUDIO");
+    lv_obj_set_style_text_color(codecLbl_, lv_color_hex(kNpMuted), LV_PART_MAIN);
+    lv_obj_set_style_text_font(codecLbl_, &lv_font_montserrat_10, LV_PART_MAIN);
 
     BuildSlimScrubber(right, theme_.AccentHex(), /*showRemaining=*/true);
     BuildVinylTransport(right, isQvga);
