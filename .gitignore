@@ -9,3 +9,4 @@ device_storage/
 # Keep committed visual regression baselines
 !tests/visual/golden/
 !tests/visual/golden/*.bmp
+sessionResume.txt
