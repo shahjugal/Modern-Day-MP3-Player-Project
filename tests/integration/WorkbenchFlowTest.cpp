@@ -812,7 +812,7 @@ TEST(WorkbenchFlowTest, NavigatorSetsCurrentScreenTitleOnlyWithoutBreadcrumb) {
 
 TEST(WorkbenchFlowTest, AllMediaIconsHaveValidAntiAliasedA8Descriptors) {
     const int count = static_cast<int>(MediaIcon::Count);
-    EXPECT_EQ(count, 22);
+    EXPECT_EQ(count, 23);
     for (int i = 0; i < count; ++i) {
         const MediaIcon icon = static_cast<MediaIcon>(i);
         const lv_image_dsc_t* dsc = GetMediaIconDsc(icon);

@@ -30,6 +30,7 @@ enum class MediaIcon {
     Terminal,
     Heartbeat,
     Palette,
+    Dumbbell,
     Count,
 };
 

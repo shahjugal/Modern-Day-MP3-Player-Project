@@ -111,6 +111,8 @@ struct IHomeSlotInstance {
     virtual lv_obj_t* RootObject() const = 0;
     // Must remain empty when ctx.previewMode == true.
     virtual const std::vector<lv_obj_t*>& Controls() const = 0;
+    virtual uint32_t ControlsVersion() const { return 0U; }
+    virtual void SetAllControlsClickable(bool clickable) { (void)clickable; }
     virtual std::size_t DefaultControlIndex() const { return 0U; }
     virtual void LoadDeferredArtwork() {}
 };
@@ -153,6 +155,8 @@ struct AppTileDescriptor {
     std::string title;
     std::string symbol;
     uint32_t badgeColorHex = 0x0A84FFU;
+    // Optional MediaIcon index (>= 0 draws crisp A8 vector icon instead of symbol text).
+    int vectorIcon = -1;
 };
 
 struct IAppModule {

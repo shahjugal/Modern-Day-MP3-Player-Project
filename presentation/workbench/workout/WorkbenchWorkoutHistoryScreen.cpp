@@ -1,0 +1,310 @@
+#include "workbench/workout/WorkbenchWorkoutScreens.hpp"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "common/components/SentinelRing.hpp"
+#include "domain/workout/WorkoutUnits.hpp"
+#include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
+
+namespace player::presentation {
+namespace {
+
+using namespace wb_workout;
+
+class WorkbenchWorkoutHistoryScreen final : public IScreen {
+public:
+    WorkbenchWorkoutHistoryScreen(UiFactoryContext& uiCtx, core::WorkoutService& service,
+                                  WorkoutScreenCallbacks callbacks)
+        : theme_(uiCtx.wbTheme), service_(service), callbacks_(std::move(callbacks)) {}
+
+    ~WorkbenchWorkoutHistoryScreen() override { DestroyView(); }
+
+    std::string Title() const override {
+        return showingDetail_ ? "Session Detail" : "History";
+    }
+
+    void BuildView(lv_obj_t* root, const core::DisplayProfile& profile) override {
+        root_ = root;
+        profile_ = profile;
+        showingDetail_ = false;
+        pendingRebuild_ = false;
+        group_ = lv_group_create();
+        lv_group_set_wrap(group_, false);
+        Populate();
+    }
+
+    void DestroyView() override {
+        ring_.Detach(/*deleteWidgets=*/false);
+        rows_.clear();
+        detailFocusables_.clear();
+        scrollTrack_ = nullptr;
+        scrollThumb_ = nullptr;
+        root_ = nullptr;
+        if (group_ != nullptr && lv_is_initialized()) {
+            lv_group_delete(group_);
+        }
+        group_ = nullptr;
+    }
+
+    lv_group_t* Group() const override { return group_; }
+
+    std::size_t FocusIndex() const override {
+        return showingDetail_ ? 0U : selectedRow_;
+    }
+
+    void SetFocusIndex(std::size_t index) override {
+        if (showingDetail_) {
+            if (!detailFocusables_.empty() && group_ != nullptr) {
+                lv_group_focus_obj(detailFocusables_.front());
+            }
+            return;
+        }
+        const std::size_t count = service_.History().size();
+        if (count == 0U) {
+            return;
+        }
+        selectedRow_ = std::min(index, count - 1U);
+        if (ring_.IsAttached()) {
+            ring_.FocusRow(selectedRow_);
+        }
+    }
+
+    bool HandleBack() override {
+        if (showingDetail_) {
+            showingDetail_ = false;
+            pendingRebuild_ = true;
+            return true;
+        }
+        return false;
+    }
+
+    void OnResize(const core::DisplayProfile& profile) override { profile_ = profile; }
+
+    void SyncFromState() override {
+        if (root_ == nullptr || !pendingRebuild_) {
+            return;
+        }
+        pendingRebuild_ = false;
+        Populate();
+    }
+
+private:
+    struct RowSlot {
+        lv_obj_t* card = nullptr;
+        lv_obj_t* titleLbl = nullptr;
+        lv_obj_t* metaLbl = nullptr;
+    };
+
+    void UpdateWindow() {
+        const auto& hist = service_.History();
+        const std::size_t total = hist.size();
+        const std::size_t pool = rows_.size();
+        if (pool == 0U || total == 0U) {
+            return;
+        }
+        selectedRow_ = std::min(selectedRow_, total - 1U);
+        if (selectedRow_ < topRow_) {
+            topRow_ = selectedRow_;
+        } else if (selectedRow_ >= topRow_ + pool) {
+            topRow_ = selectedRow_ - pool + 1U;
+        }
+        const std::size_t maxTop = (total > pool) ? (total - pool) : 0U;
+        topRow_ = std::min(topRow_, maxTop);
+        const bool metric = service_.Prefs().useMetricUnits;
+
+        for (std::size_t i = 0; i < pool; ++i) {
+            const std::size_t idx = topRow_ + i;
+            if (idx >= total) {
+                lv_obj_set_hidden(rows_[i].card, true);
+                continue;
+            }
+            const auto& e = hist[idx];
+            lv_obj_set_hidden(rows_[i].card, false);
+            lv_label_set_text(rows_[i].titleLbl, e.title);
+            const std::string meta =
+                core::WorkoutService::FormatClockMmSs(e.durationSec) + "  |  " +
+                std::to_string(e.workingSets) + " sets  |  " +
+                core::FormatWeight(
+                    static_cast<int32_t>(std::min<uint64_t>(e.workingVolumeG, 2000000000ULL)),
+                    metric, core::ExerciseType::WeightReps) +
+                (e.prCount > 0U ? ("  *" + std::to_string(e.prCount) + "PR") : "");
+            lv_label_set_text(rows_[i].metaLbl, meta.c_str());
+
+            const bool sel = (idx == selectedRow_);
+            lv_obj_set_style_border_color(
+                rows_[i].card, lv_color_hex(sel ? theme_.AccentHex() : theme_.BorderHex()),
+                LV_PART_MAIN);
+            lv_obj_set_style_border_width(rows_[i].card, sel ? 2 : 1, LV_PART_MAIN);
+            lv_obj_set_style_border_opa(rows_[i].card, sel ? LV_OPA_COVER : theme_.BorderOpa(),
+                                        LV_PART_MAIN);
+            lv_obj_set_style_bg_color(
+                rows_[i].card,
+                lv_color_hex(sel ? theme_.AccentSoftHex()
+                                 : (theme_.IsLightMode() ? 0xFFFFFFU : WorkbenchColors::kSurface)),
+                LV_PART_MAIN);
+        }
+        SentinelRing::UpdateScrollbarThumb(scrollTrack_, scrollThumb_,
+                                           static_cast<uint32_t>(total),
+                                           static_cast<uint32_t>(pool),
+                                           static_cast<uint32_t>(topRow_));
+    }
+
+    void Populate() {
+        ring_.Detach(/*deleteWidgets=*/false);
+        rows_.clear();
+        detailFocusables_.clear();
+        scrollTrack_ = nullptr;
+        scrollThumb_ = nullptr;
+        lv_obj_clean(root_);
+
+        const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
+        if (showingDetail_) {
+            MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
+            const bool metric = service_.Prefs().useMetricUnits;
+            MakeLabel(root_, detail_.title.c_str(), theme_.LabelPrimary(),
+                      theme_.ScaleFont(&lv_font_montserrat_16), true);
+            const std::string sub =
+                detail_.startTimeIso.substr(0, std::min<std::size_t>(10, detail_.startTimeIso.size())) +
+                "  |  " + core::WorkoutService::FormatClockMmSs(detail_.durationSec);
+            MakeLabel(root_, sub.c_str(), theme_.LabelMuted(),
+                      theme_.ScaleFont(&lv_font_montserrat_10));
+
+            for (const auto& ex : detail_.exercises) {
+                lv_obj_t* card = lv_obj_create(root_);
+                lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
+                lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+                lv_obj_set_style_pad_all(card, isQvga ? 7 : 9, LV_PART_MAIN);
+                lv_obj_set_style_pad_row(card, 2, LV_PART_MAIN);
+                lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+                lv_obj_set_scrollable(card, false);
+                MakeLabel(card, ex.titleSnapshot.c_str(), theme_.LabelPrimary(),
+                          theme_.ScaleFont(&lv_font_montserrat_12));
+                for (std::size_t si = 0; si < ex.sets.size(); ++si) {
+                    const auto& s = ex.sets[si];
+                    std::string line = std::to_string(si + 1U) + ". " +
+                                       core::FormatWeight(s.weightG, metric, ex.type) + " x " +
+                                       std::to_string(s.reps);
+                    if (s.type == core::SetType::Warmup) {
+                        line += " (W)";
+                    } else if (s.type == core::SetType::Dropset) {
+                        line += " (D)";
+                    } else if (s.type == core::SetType::Failure) {
+                        line += " (F)";
+                    }
+                    if (s.isPrWeight || s.isPr1Rm || s.isPrVolume || s.isPrReps) {
+                        line += " *PR";
+                    }
+                    MakeLabel(card, line.c_str(),
+                              s.completed ? theme_.LabelMuted() : theme_.LabelPrimary(),
+                              theme_.ScaleFont(&lv_font_montserrat_10));
+                }
+            }
+            MakePillBtn(root_, theme_, "Back", false, false, [this]() {
+                showingDetail_ = false;
+                pendingRebuild_ = true;
+            }, detailFocusables_, isQvga);
+            ReplaceGroup(group_, detailFocusables_);
+            return;
+        }
+
+        // Windowed History list (fixed pool of 5..9 row widgets even for 500 sessions).
+        lv_obj_add_style(root_, theme_.ScreenRoot(), LV_PART_MAIN);
+        lv_obj_set_style_pad_all(root_, isQvga ? 6 : 10, LV_PART_MAIN);
+        lv_obj_set_style_pad_column(root_, 4, LV_PART_MAIN);
+        lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_ROW);
+        lv_obj_set_scrollable(root_, false);
+
+        lv_obj_t* col = MakeCol(root_, isQvga ? 4 : 6);
+        lv_obj_set_height(col, LV_PCT(100));
+        lv_obj_set_flex_grow(col, 1);
+
+        if (service_.History().empty()) {
+            MakeBannerCard(col, theme_, "No completed workouts yet.", theme_.MutedHex());
+            lv_group_remove_all_objs(group_);
+            return;
+        }
+
+        const std::size_t poolSize = isQvga ? 4U : (profile_.height >= 460U ? 8U : 6U);
+        rows_.reserve(poolSize);
+        for (std::size_t i = 0; i < poolSize; ++i) {
+            RowSlot slot{};
+            slot.card = lv_obj_create(col);
+            lv_obj_add_style(slot.card, theme_.ContentCard(), LV_PART_MAIN);
+            lv_obj_set_size(slot.card, LV_PCT(100), isQvga ? 44 : 46);
+            lv_obj_set_style_pad_hor(slot.card, 8, LV_PART_MAIN);
+            lv_obj_set_style_pad_ver(slot.card, 4, LV_PART_MAIN);
+            lv_obj_set_style_pad_row(slot.card, 1, LV_PART_MAIN);
+            lv_obj_set_flex_flow(slot.card, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_flex_align(slot.card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START,
+                                  LV_FLEX_ALIGN_START);
+            lv_obj_set_scrollable(slot.card, false);
+            lv_obj_set_clickable(slot.card, false);
+            slot.titleLbl = MakeLabel(slot.card, "", theme_.LabelPrimary(),
+                                      theme_.ScaleFont(&lv_font_montserrat_12));
+            slot.metaLbl = MakeLabel(slot.card, "", theme_.LabelMuted(),
+                                     theme_.ScaleFont(&lv_font_montserrat_10));
+            rows_.push_back(slot);
+        }
+
+        scrollTrack_ = lv_obj_create(root_);
+        lv_obj_set_size(scrollTrack_, 4, LV_PCT(100));
+        lv_obj_set_style_bg_color(
+            scrollTrack_, lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : 0x334155U), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(scrollTrack_, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_border_width(scrollTrack_, 0, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(scrollTrack_, 0, LV_PART_MAIN);
+        lv_obj_set_style_radius(scrollTrack_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        scrollThumb_ = lv_obj_create(scrollTrack_);
+        lv_obj_set_style_bg_color(scrollThumb_, lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(scrollThumb_, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_border_width(scrollThumb_, 0, LV_PART_MAIN);
+        lv_obj_set_style_radius(scrollThumb_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+
+        lv_group_remove_all_objs(group_);
+        SentinelRing::Callbacks cbs{};
+        cbs.itemCount = [this]() { return service_.History().size(); };
+        cbs.onSelect = [this](std::size_t idx) {
+            selectedRow_ = idx;
+            UpdateWindow();
+        };
+        cbs.onActivate = [this](std::size_t idx) {
+            const auto& hist = service_.History();
+            if (idx < hist.size() && service_.LoadSessionDetail(hist[idx], detail_)) {
+                showingDetail_ = true;
+                pendingRebuild_ = true;
+            }
+        };
+        ring_.Attach(root_, group_, SentinelBoundaryMode::Clamp, std::move(cbs));
+        ring_.FocusRow(std::min(selectedRow_, service_.History().size() - 1U));
+        UpdateWindow();
+    }
+
+    WorkbenchTheme& theme_;
+    core::WorkoutService& service_;
+    WorkoutScreenCallbacks callbacks_;
+    core::DisplayProfile profile_ = core::DisplayProfile::FromDimensions(480, 320);
+    lv_obj_t* root_ = nullptr;
+    lv_group_t* group_ = nullptr;
+    SentinelRing ring_;
+    std::vector<RowSlot> rows_;
+    std::vector<lv_obj_t*> detailFocusables_;
+    lv_obj_t* scrollTrack_ = nullptr;
+    lv_obj_t* scrollThumb_ = nullptr;
+    std::size_t selectedRow_ = 0U;
+    std::size_t topRow_ = 0U;
+    bool showingDetail_ = false;
+    bool pendingRebuild_ = false;
+    core::WorkoutSession detail_{};
+};
+
+}  // namespace
+
+std::unique_ptr<IScreen> MakeWorkbenchWorkoutHistoryScreen(
+    UiFactoryContext& uiCtx, core::WorkoutService& service,
+    WorkoutScreenCallbacks callbacks) {
+    return std::make_unique<WorkbenchWorkoutHistoryScreen>(uiCtx, service, std::move(callbacks));
+}
+
+}  // namespace player::presentation

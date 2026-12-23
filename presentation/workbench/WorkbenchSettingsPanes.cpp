@@ -1,4 +1,5 @@
 #include "workbench/WorkbenchSettingsInternal.hpp"
+#include "workbench/workout/WorkbenchWorkoutScreens.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -491,30 +492,19 @@ void WorkbenchSettingsScreen::BuildMusicSettingsPane() {
 }
 
 void WorkbenchSettingsScreen::BuildWorkoutSettingsPane() {
-    AddKvActionRow("Default Rest Timer",
-                   std::to_string(settings_.workoutRestSeconds) + "s", kActWorkoutRest);
-    AddKvActionRow("Auto-Start Rest", settings_.workoutAutoStartRest ? "ON" : "OFF",
-                   kActWorkoutAutoRest);
-    AddKvActionRow("Rest Audio Cues", settings_.workoutRestCuesEnabled ? "ON" : "OFF",
-                   kActWorkoutRestCues);
-    AddKvActionRow("Weight Unit", settings_.workoutUnitMetric ? "kg" : "lb", kActWorkoutUnit);
-    AddKvActionRow("Weight Step (kg)", settings_.WorkoutWeightStepKgText(), kActWorkoutStepKg);
-    AddKvActionRow("Weight Step (lb)", settings_.WorkoutWeightStepLbText(), kActWorkoutStepLb);
-    AddKvActionRow("Export Format", core::ToString(settings_.workoutExportFormat),
-                   kActWorkoutExportFmt);
-
-    lv_obj_t* card = lv_obj_create(detailHost_);
-    lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
-    lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_hor(card, 10, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(card, 8, LV_PART_MAIN);
-    lv_obj_set_scrollable(card, false);
-    lv_obj_t* note = lv_label_create(card);
-    lv_label_set_text(note, "Shared across Workout app & microSD exports (volume/mute applies to cues).");
-    lv_obj_add_style(note, theme_.LabelMuted(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(note, &lv_font_montserrat_10, LV_PART_MAIN);
-    lv_obj_set_width(note, LV_PCT(100));
-    lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+    static constexpr int kRowToAction[7] = {
+        kActWorkoutRest,      kActWorkoutAutoRest, kActWorkoutRestCues,
+        kActWorkoutUnit,      kActWorkoutStepKg,   kActWorkoutStepLb,
+        kActWorkoutExportFmt,
+    };
+    BuildWorkoutSettingsRows(
+        detailHost_, theme_, settings_,
+        [this](lv_obj_t* rowObj, int rowIndex) {
+            if (rowIndex >= 0 && rowIndex < 7) {
+                AttachClick(rowObj, this, kRowToAction[rowIndex], 0);
+            }
+        },
+        detailFocusables_);
 }
 
 void WorkbenchSettingsScreen::BuildDeveloperPane() {

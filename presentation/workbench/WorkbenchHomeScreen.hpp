@@ -118,10 +118,10 @@ private:
 
     lv_obj_t* AddGlassAppTile(lv_obj_t* parent, const char* symbol, uint32_t badgeHex,
                               const char* title, const std::string& sub, int actionId,
-                              lv_obj_t*& outSubLabel, bool compact);
+                              lv_obj_t*& outSubLabel, bool compact, int vectorIcon = -1);
     lv_obj_t* AddGlassMenuRow(lv_obj_t* parent, const char* symbol, uint32_t badgeHex,
                               const char* title, const std::string& sub, int actionId,
-                              lv_obj_t*& outSubLabel);
+                              lv_obj_t*& outSubLabel, int vectorIcon = -1);
     lv_obj_t* BuildGlassMiniDock(lv_obj_t* parent, uint16_t artSize, bool compact);
     lv_obj_t* BuildWideNowPlayingHero(lv_obj_t* parent);
     lv_obj_t* BuildArtTile(lv_obj_t* parent, uint16_t sizePx, bool showBadge);
@@ -165,6 +165,7 @@ private:
 
     FocusMode focusMode_ = FocusMode::HomeTop;
     std::size_t activeControlSlot_ = 0U;
+    uint32_t activeControlsVersion_ = 0U;
     std::size_t pickerSlotIndex_ = 0U;
     int32_t pendingDrillInSlot_ = -1;
     int32_t pendingOpenPickerSlot_ = -1;

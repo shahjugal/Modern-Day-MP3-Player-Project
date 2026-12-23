@@ -24,7 +24,7 @@ CategoryBadgeSpec BadgeForCategory(std::size_t index, std::size_t deviceCount) {
         return {nullptr, MediaIcon::MusicNote, true, 0xFF453AU};  // Music
     }
     if (index == deviceCount + 1U) {
-        return {nullptr, MediaIcon::Heartbeat, true, 0x30D158U};  // Workout
+        return {nullptr, MediaIcon::Dumbbell, true, 0x30D158U};  // Workout
     }
     if (index >= deviceCount + 2U) {
         return {nullptr, MediaIcon::Terminal, true, 0xFF9F0AU};  // Developer

@@ -64,7 +64,7 @@ lv_obj_t* MakeFlexColumn(lv_obj_t* parent, int32_t gap, lv_flex_align_t mainAlig
 }
 
 lv_obj_t* MakeIconBadge(lv_obj_t* parent, const char* symbol, uint32_t bgHex, int32_t sizePx,
-                        int32_t radius) {
+                        int32_t radius, int vectorIcon = -1) {
     lv_obj_t* badge = lv_obj_create(parent);
     lv_obj_set_size(badge, sizePx, sizePx);
     lv_obj_set_style_radius(badge, radius, LV_PART_MAIN);
@@ -74,12 +74,18 @@ lv_obj_t* MakeIconBadge(lv_obj_t* parent, const char* symbol, uint32_t bgHex, in
     lv_obj_set_style_pad_all(badge, 0, LV_PART_MAIN);
     lv_obj_set_scrollable(badge, false);
     lv_obj_set_clickable(badge, false);
-    lv_obj_t* ic = lv_label_create(badge);
-    lv_label_set_text(ic, symbol);
-    lv_obj_set_style_text_color(ic, lv_color_hex(0xFFFFFFU), LV_PART_MAIN);
-    lv_obj_set_style_text_font(ic, sizePx >= 36 ? &lv_font_montserrat_16 : &lv_font_montserrat_12,
-                               LV_PART_MAIN);
-    lv_obj_center(ic);
+    if (vectorIcon >= 0 && vectorIcon < static_cast<int>(MediaIcon::Count)) {
+        lv_obj_t* ic = CreateMediaIcon(badge, static_cast<MediaIcon>(vectorIcon), 0xFFFFFFU,
+                                       sizePx >= 36 ? 22 : 16);
+        lv_obj_center(ic);
+    } else {
+        lv_obj_t* ic = lv_label_create(badge);
+        lv_label_set_text(ic, symbol != nullptr ? symbol : "");
+        lv_obj_set_style_text_color(ic, lv_color_hex(0xFFFFFFU), LV_PART_MAIN);
+        lv_obj_set_style_text_font(
+            ic, sizePx >= 36 ? &lv_font_montserrat_16 : &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_obj_center(ic);
+    }
     return badge;
 }
 
@@ -333,6 +339,7 @@ void WorkbenchHomeScreen::SetSlotControlsClickable(SlotEntry& entry, bool clicka
     if (!entry.instance) {
         return;
     }
+    entry.instance->SetAllControlsClickable(clickable);
     for (lv_obj_t* ctrl : entry.instance->Controls()) {
         if (ctrl != nullptr) {
             lv_obj_set_clickable(ctrl, clickable);
@@ -365,6 +372,7 @@ void WorkbenchHomeScreen::EnterSlotControls(std::size_t slotIndex) {
     }
     savedFocusIndex_ = FocusIndex();
     activeControlSlot_ = slotIndex;
+    activeControlsVersion_ = entry.instance->ControlsVersion();
     focusMode_ = FocusMode::SlotControls;
     SetSlotControlsClickable(entry, true);
     lv_group_remove_all_objs(group_);
@@ -499,6 +507,12 @@ void WorkbenchHomeScreen::SyncFromState() {
                 s.instance->Sync(&snap);
             }
         }
+        if (focusMode_ == FocusMode::SlotControls && activeControlSlot_ < mountedSlots_.size() &&
+            mountedSlots_[activeControlSlot_].instance &&
+            mountedSlots_[activeControlSlot_].instance->ControlsVersion() !=
+                activeControlsVersion_) {
+            ExitSlotControls();
+        }
         if (slotPicker_ != nullptr) {
             slotPicker_->Sync(&snap);
         }
@@ -563,7 +577,8 @@ void WorkbenchHomeScreen::RegisterFocusable(lv_obj_t* obj, int actionId) {
 lv_obj_t* WorkbenchHomeScreen::AddGlassAppTile(lv_obj_t* parent, const char* symbol,
                                                uint32_t badgeHex, const char* title,
                                                const std::string& sub, int actionId,
-                                               lv_obj_t*& outSubLabel, bool compact) {
+                                               lv_obj_t*& outSubLabel, bool compact,
+                                               int vectorIcon) {
     lv_obj_t* card = lv_button_create(parent);
     lv_obj_add_style(card, theme_.Card(), LV_PART_MAIN);
     theme_.ApplyFocusable(card);
@@ -577,7 +592,7 @@ lv_obj_t* WorkbenchHomeScreen::AddGlassAppTile(lv_obj_t* parent, const char* sym
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
 
-    MakeIconBadge(card, symbol, badgeHex, compact ? 28 : 42, compact ? 8 : 12);
+    MakeIconBadge(card, symbol, badgeHex, compact ? 28 : 42, compact ? 8 : 12, vectorIcon);
 
     lv_obj_t* textCol = MakeFlexColumn(card, 1, LV_FLEX_ALIGN_END);
     lv_obj_set_size(textCol, LV_PCT(100), LV_SIZE_CONTENT);
@@ -600,7 +615,7 @@ lv_obj_t* WorkbenchHomeScreen::AddGlassAppTile(lv_obj_t* parent, const char* sym
 lv_obj_t* WorkbenchHomeScreen::AddGlassMenuRow(lv_obj_t* parent, const char* symbol,
                                                uint32_t badgeHex, const char* title,
                                                const std::string& sub, int actionId,
-                                               lv_obj_t*& outSubLabel) {
+                                               lv_obj_t*& outSubLabel, int vectorIcon) {
     lv_obj_t* btn = lv_button_create(parent);
     lv_obj_add_style(btn, theme_.Card(), LV_PART_MAIN);
     theme_.ApplyFocusable(btn);
@@ -614,7 +629,7 @@ lv_obj_t* WorkbenchHomeScreen::AddGlassMenuRow(lv_obj_t* parent, const char* sym
     lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
-    MakeIconBadge(btn, symbol, badgeHex, 36, 10);
+    MakeIconBadge(btn, symbol, badgeHex, 36, 10, vectorIcon);
 
     lv_obj_t* textCol = MakeFlexColumn(btn, 2, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_height(textCol, LV_SIZE_CONTENT);
@@ -825,10 +840,11 @@ void WorkbenchHomeScreen::BuildDynamicAppTiles(lv_obj_t* parent, bool rowCards, 
         const int actionId = kActionAppTileBase + static_cast<int>(i);
         lv_obj_t* card =
             rowCards ? AddGlassMenuRow(parent, d.symbol.c_str(), d.badgeColorHex, d.title.c_str(),
-                                       mod->SubtitleForLayout(profile_.layoutClass), actionId, subLbl)
+                                       mod->SubtitleForLayout(profile_.layoutClass), actionId, subLbl,
+                                       d.vectorIcon)
                      : AddGlassAppTile(parent, d.symbol.c_str(), d.badgeColorHex, d.title.c_str(),
                                        mod->SubtitleForLayout(profile_.layoutClass), actionId, subLbl,
-                                       compact);
+                                       compact, d.vectorIcon);
         if (!rowCards && overflow) {
             lv_obj_set_flex_grow(card, 0);
             lv_obj_set_width(card, compact ? 76 : 102);
@@ -968,8 +984,9 @@ void WorkbenchHomeScreen::BuildQvgaLayout(lv_obj_t* root) {
 
     AddGlassAppTile(row, LV_SYMBOL_AUDIO, kMusicBadgeHex, "Music", MusicSubtitle(), kActionMusic,
                     musicSubLabel_, /*compact=*/true);
-    AddGlassAppTile(row, LV_SYMBOL_CHARGE, kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
-                    kActionWorkout, workoutSubLabel_, /*compact=*/true);
+    AddGlassAppTile(row, "", kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
+                    kActionWorkout, workoutSubLabel_, /*compact=*/true,
+                    static_cast<int>(MediaIcon::Dumbbell));
     AddGlassAppTile(row, LV_SYMBOL_SETTINGS, kSettingsBadgeHex, "Settings", SettingsSubtitle(),
                     kActionSettings, settingsSubLabel_, /*compact=*/true);
 
@@ -1013,8 +1030,8 @@ void WorkbenchHomeScreen::BuildCompactLayout(lv_obj_t* root) {
 
     AddGlassMenuRow(menuCol, LV_SYMBOL_AUDIO, kMusicBadgeHex, "Music", MusicSubtitle(),
                     kActionMusic, musicSubLabel_);
-    AddGlassMenuRow(menuCol, LV_SYMBOL_CHARGE, kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
-                    kActionWorkout, workoutSubLabel_);
+    AddGlassMenuRow(menuCol, "", kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
+                    kActionWorkout, workoutSubLabel_, static_cast<int>(MediaIcon::Dumbbell));
     AddGlassMenuRow(menuCol, LV_SYMBOL_SETTINGS, kSettingsBadgeHex, "Settings", SettingsSubtitle(),
                     kActionSettings, settingsSubLabel_);
 
@@ -1065,8 +1082,9 @@ void WorkbenchHomeScreen::BuildStandardLayout(lv_obj_t* root) {
 
     AddGlassAppTile(tiles, LV_SYMBOL_AUDIO, kMusicBadgeHex, "Music", MusicSubtitle(), kActionMusic,
                     musicSubLabel_, /*compact=*/false);
-    AddGlassAppTile(tiles, LV_SYMBOL_CHARGE, kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
-                    kActionWorkout, workoutSubLabel_, /*compact=*/false);
+    AddGlassAppTile(tiles, "", kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
+                    kActionWorkout, workoutSubLabel_, /*compact=*/false,
+                    static_cast<int>(MediaIcon::Dumbbell));
     AddGlassAppTile(tiles, LV_SYMBOL_SETTINGS, kSettingsBadgeHex, "Settings", SettingsSubtitle(),
                     kActionSettings, settingsSubLabel_, /*compact=*/false);
 
@@ -1126,8 +1144,8 @@ void WorkbenchHomeScreen::BuildWideLayout(lv_obj_t* root) {
 
     AddGlassMenuRow(menuCol, LV_SYMBOL_AUDIO, kMusicBadgeHex, "Music", MusicSubtitle(),
                     kActionMusic, musicSubLabel_);
-    AddGlassMenuRow(menuCol, LV_SYMBOL_CHARGE, kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
-                    kActionWorkout, workoutSubLabel_);
+    AddGlassMenuRow(menuCol, "", kWorkoutBadgeHex, "Workout", WorkoutSubtitle(),
+                    kActionWorkout, workoutSubLabel_, static_cast<int>(MediaIcon::Dumbbell));
     AddGlassMenuRow(menuCol, LV_SYMBOL_SETTINGS, kSettingsBadgeHex, "Settings", SettingsSubtitle(),
                     kActionSettings, settingsSubLabel_);
 

@@ -244,6 +244,15 @@ float SdPalette(Vec2 p) {
     return std::max({body, cutout, d1, d2, d3, d4});
 }
 
+float SdDumbbell(Vec2 p) {
+    const float bar = SdRoundedBox(p, {0.50f, 0.50f}, {0.32f, 0.055f}, 0.030f);
+    const float inL = SdRoundedBox(p, {0.26f, 0.50f}, {0.065f, 0.27f}, 0.035f);
+    const float inR = SdRoundedBox(p, {0.74f, 0.50f}, {0.065f, 0.27f}, 0.035f);
+    const float outL = SdRoundedBox(p, {0.14f, 0.50f}, {0.045f, 0.18f}, 0.028f);
+    const float outR = SdRoundedBox(p, {0.86f, 0.50f}, {0.045f, 0.18f}, 0.028f);
+    return std::min({bar, inL, inR, outL, outR});
+}
+
 float EvalIcon(MediaIcon icon, Vec2 p) {
     switch (icon) {
         case MediaIcon::Play:
@@ -290,6 +299,8 @@ float EvalIcon(MediaIcon icon, Vec2 p) {
             return SdHeartbeat(p);
         case MediaIcon::Palette:
             return SdPalette(p);
+        case MediaIcon::Dumbbell:
+            return SdDumbbell(p);
         case MediaIcon::Count:
             return 1.0f;
     }

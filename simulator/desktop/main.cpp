@@ -21,6 +21,9 @@
 #include "application/music/MusicLibraryService.hpp"
 #include "application/music/PlaybackService.hpp"
 #include "application/settings/SettingsManager.hpp"
+#include "application/workout/WorkoutService.hpp"
+#include "application/workout/WorkoutStore.hpp"
+#include "application/workout/WorkoutTransferService.hpp"
 #include "apps/MusicAppModule.hpp"
 #include "apps/SettingsAppModule.hpp"
 #include "apps/WorkoutAppModule.hpp"
@@ -46,6 +49,7 @@
 #include "workbench/WorkbenchToast.hpp"
 #include "workbench/WorkbenchUiFeedback.hpp"
 #include "workbench/WorkbenchVolumeHud.hpp"
+#include "workbench/workout/WorkbenchWorkoutScreens.hpp"
 #include "workout/WorkoutExportScreen.hpp"
 #include "workout/WorkoutHistoryScreen.hpp"
 #include "workout/WorkoutHomeScreen.hpp"
@@ -726,6 +730,72 @@ void ExecutePowerOnSequence(player::platform::WindowsClock& clock,
     LogInfo("Power.State", "Powered ON");
 }
 
+void SyncWorkoutPrefsFromSettings(const player::core::UserSettings& cfg,
+                                  player::core::WorkoutService& workoutService) {
+    player::core::WorkoutPrefs prefs{};
+    prefs.defaultRestSec = cfg.workout_rest_seconds;
+    prefs.useMetricUnits = cfg.workout_unit_metric;
+    prefs.preferCsvExport = (cfg.workout_export_format == player::core::WorkoutExportFormat::Csv);
+    prefs.autoStartRest = cfg.workout_auto_start_rest;
+    prefs.restCuesEnabled = cfg.workout_rest_cues_enabled;
+    prefs.weightStepKgX10 = cfg.workout_weight_step_kg_x10;
+    prefs.weightStepLbX10 = cfg.workout_weight_step_lb_x10;
+    workoutService.SetPrefs(prefs);
+}
+
+player::core::WallClockTime MakeUtcWallClock() {
+    const std::time_t now = std::time(nullptr);
+    if (now <= 0) {
+        return player::core::WallClockTime{false, 0U};
+    }
+    return player::core::WallClockTime{true, static_cast<uint64_t>(now)};
+}
+
+void QueueWorkoutRoute(WorkoutRoute route, bool pickForActive, Navigator& navigator,
+                       UiFactoryContext& uiCtx, player::core::WorkoutService& workoutService,
+                       player::core::WorkoutTransferService& workoutTransfer,
+                       const AppRegistry& appRegistry) {
+    auto makeCbs = [&navigator, &uiCtx, &workoutService, &workoutTransfer, &appRegistry](
+                       bool activeOrigin) {
+        WorkoutScreenCallbacks cbs{};
+        cbs.onBack = [&navigator]() { navigator.QueuePop(); };
+        cbs.onNavigate = [&navigator, &uiCtx, &workoutService, &workoutTransfer, &appRegistry,
+                          activeOrigin](WorkoutRoute next) {
+            QueueWorkoutRoute(next, activeOrigin && next == WorkoutRoute::Exercises, navigator,
+                              uiCtx, workoutService, workoutTransfer, appRegistry);
+        };
+        return cbs;
+    };
+    switch (route) {
+        case WorkoutRoute::Hub:
+            QueueAppById("workout", appRegistry, navigator, uiCtx);
+            return;
+        case WorkoutRoute::Active:
+            navigator.QueuePush(
+                MakeWorkbenchWorkoutActiveScreen(uiCtx, workoutService, makeCbs(true)));
+            return;
+        case WorkoutRoute::Routines:
+            navigator.QueuePush(
+                MakeWorkbenchWorkoutRoutinesScreen(uiCtx, workoutService, makeCbs(false)));
+            return;
+        case WorkoutRoute::Exercises:
+            navigator.QueuePush(MakeWorkbenchWorkoutExercisesScreen(uiCtx, workoutService,
+                                                                    pickForActive, makeCbs(false)));
+            return;
+        case WorkoutRoute::History:
+            navigator.QueuePush(
+                MakeWorkbenchWorkoutHistoryScreen(uiCtx, workoutService, makeCbs(false)));
+            return;
+        case WorkoutRoute::Transfer:
+            navigator.QueuePush(MakeWorkbenchWorkoutTransferScreen(uiCtx, workoutService,
+                                                                   workoutTransfer, makeCbs(false)));
+            return;
+        case WorkoutRoute::Settings:
+            navigator.QueuePush(MakeWorkbenchWorkoutSettingsScreen(uiCtx, makeCbs(false)));
+            return;
+    }
+}
+
 void RunEventLoop(player::platform::WindowsClock& clock, player::platform::WindowsDisplay& display,
                   player::platform::WindowsInput& input,
                   player::platform::WindowsPowerManager& power,
@@ -733,6 +803,7 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
                   player::platform::WindowsRemovableStorage& sdStorage,
                   player::core::MusicLibraryService& musicLibrary,
                   player::core::PlaybackService& playback,
+                  player::core::WorkoutService& workoutService,
                   player::core::SettingsManager& settingsManager,
                   SettingsPresenter& settingsPresenter,
                   player::core::LogCapture& logCapture,
@@ -757,9 +828,11 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
     RefreshHomeStorageCache(internalStorage, sdStorage, telemetryCache);
     uint64_t sleepTimerAccumMs = 0;
     uint64_t idleOffAccumMs = 0;
+    bool wasDisplayOn = power.IsDisplayOn();
     activeBar->SetHeadphonesConnected(simDevice.headphonesConnected);
     activeBar->SetBatteryCharging(simDevice.batteryCharging);
     activeBar->SetBatteryPercent(simDevice.batteryPercent);
+    activeBar->SetRestTimerText(workoutService.RestTimerBarText(), workoutService.IsRestPaused());
     std::string lastTitle =
         FormatHudTitle(app, power, sdStorage, simDevice, uiCtx.musicPresenter, uiCtx.style);
     display.SetTitle(lastTitle);
@@ -770,11 +843,13 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
     while (true) {
         input.PumpSdlEvents();
         if (input.ConsumeQuitRequested()) {
+            workoutService.FlushCheckpoint();
             return;
         }
 
         if (pending.powerOff) {
             pending.powerOff = false;
+            workoutService.FlushCheckpoint();
             playback.Stop();
             activeBar->SetPlaying(false);
             LogInfo("Power.State", "Powered OFF");
@@ -817,8 +892,14 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
                 (cfg.keep_awake_charging && simDevice.batteryCharging) ? 0U
                                                                        : cfg.sleep_timeout_seconds);
             states.workout.AdvanceMs(dtMs);
+            workoutService.Tick(dtMs);
             power.Tick();
-            app.SetDisplayOn(power.IsDisplayOn());
+            const bool dispOnNow = power.IsDisplayOn();
+            if (wasDisplayOn && !dispOnNow) {
+                workoutService.FlushCheckpoint();
+            }
+            wasDisplayOn = dispOnNow;
+            app.SetDisplayOn(dispOnNow);
 
             if (cfg.music_sleep_timer_min > 0U &&
                 uiCtx.musicPresenter.PlaybackState() == player::core::PlaybackState::Playing) {
@@ -828,12 +909,15 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
                     playback.Pause();
                     power.SetDisplayOn(false);
                     app.SetDisplayOn(false);
+                    workoutService.FlushCheckpoint();
                     pending.wakeToast = "Sleep timer paused playback";
                 }
             } else {
                 sleepTimerAccumMs = 0;
             }
+            // Active workout inhibits auto power-off during Display Sleep so rest timer survives.
             if (cfg.auto_power_off_min > 0U && !power.IsDisplayOn() &&
+                !workoutService.HasActiveSession() &&
                 uiCtx.musicPresenter.PlaybackState() != player::core::PlaybackState::Playing) {
                 idleOffAccumMs += dtMs;
                 if (idleOffAccumMs >= static_cast<uint64_t>(cfg.auto_power_off_min) * 60000ULL) {
@@ -884,6 +968,8 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
             activeBar->SetHeadphonesConnected(simDevice.headphonesConnected);
             activeBar->SetBatteryCharging(simDevice.batteryCharging);
             activeBar->SetBatteryPercent(simDevice.batteryPercent);
+            activeBar->SetRestTimerText(workoutService.RestTimerBarText(),
+                                        workoutService.IsRestPaused());
             navigator.ResetToRoot(MakeHomeRootScreen(navigator, uiCtx, appRegistry, settingsManager,
                                                      logCapture, simDevice, telemetryCache));
             LogInfo("UI.SwitchStyle",
@@ -974,6 +1060,8 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
         activeBar->SetBatteryCharging(simDevice.batteryCharging);
         activeBar->SetBatteryPercent(simDevice.batteryPercent);
         activeBar->SetVolumePercent(app.State().volumePercent);
+        activeBar->SetRestTimerText(workoutService.RestTimerBarText(),
+                                    workoutService.IsRestPaused());
         navigator.SyncActive();
 
         const std::string title =
@@ -1013,6 +1101,16 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     LiveStates states;
     SimDeviceState simDevice;
     player::platform::WindowsSystemStats sysStats;
+    // Declare Workout services before WorkoutAppModule & Navigator for safe reverse destruction.
+    player::core::WorkoutStore workoutStore(internalStorage);
+    player::core::WorkoutTransferService workoutTransfer(workoutStore, sdStorage);
+    player::core::WorkoutService workoutService(
+        workoutStore, &MakeUtcWallClock,
+        [&audioOutput](player::platform::SfxKind k) { audioOutput.PlaySfx(k); });
+    workoutService.Init();
+    if (workoutService.CorruptCheckpointQuarantined()) {
+        LogInfo("Workout.Recovery", "Quarantined corrupt active session checkpoint");
+    }
     MusicPresenter musicPresenter(musicLibrary, playback, sdStorage, states.music);
     SettingsPresenter settingsPresenter(settingsManager, power, internalStorage, sdStorage, app,
                                         classicTheme, states.music, states.settings);
@@ -1021,7 +1119,8 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     auto prevClickSound = std::make_shared<player::core::KeyClickSound>(
         settingsManager.Get().key_click_sound);
     auto applyPolicySettings = [&settingsManager, &input, &wbTheme, &classicTheme, &playback,
-                                &fileSink, &states, &audioOutput, prevClickSound]() {
+                                &fileSink, &states, &audioOutput, &workoutService,
+                                prevClickSound]() {
         const auto& cfg = settingsManager.Get();
         input.SetLongPressThresholdMs(cfg.long_press_ms);
         wbTheme.SetLargeText(cfg.large_text);
@@ -1046,6 +1145,7 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         states.workout.useMetricUnits = cfg.workout_unit_metric;
         states.workout.preferCsvExport =
             (cfg.workout_export_format == player::core::WorkoutExportFormat::Csv);
+        SyncWorkoutPrefsFromSettings(cfg, workoutService);
     };
 
     PendingUiTasks pending;
@@ -1242,8 +1342,16 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
             HandleWorkoutMenuAction(action, *navPtr, uiCtx.classicTheme, uiCtx.workoutState);
         }
     };
+    workoutModCbs.onNavigate = [&navPtr, &uiCtx, &workoutService, &workoutTransfer,
+                                &appRegistry](WorkoutRoute route) {
+        if (navPtr != nullptr) {
+            QueueWorkoutRoute(route, false, *navPtr, uiCtx, workoutService, workoutTransfer,
+                              appRegistry);
+        }
+    };
     MusicAppModule musicModule(uiCtx, std::move(musicModCbs));
-    WorkoutAppModule workoutModule(uiCtx, std::move(workoutModCbs));
+    WorkoutAppModule workoutModule(uiCtx, std::move(workoutModCbs), &workoutService,
+                                   &workoutTransfer);
     SettingsAppModule settingsModule(uiCtx);
     SystemSlotProviders systemProviders(wbTheme);
     appRegistry.RegisterModule(&musicModule);
@@ -1329,10 +1437,22 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         LogInfo("Nav.Transition", msg);
         if (msg.find("Now Playing") != std::string::npos) {
             SaveLastTopScreen(internalStorage, "NowPlaying");
+        } else if (msg.find("Workout Settings") != std::string::npos ||
+                   msg.find("Active Workout") != std::string::npos ||
+                   msg.find("Workout Summary") != std::string::npos ||
+                   msg.find("Workout Options") != std::string::npos ||
+                   msg.find("Discard Workout") != std::string::npos ||
+                   msg.find("Routines") != std::string::npos ||
+                   msg.find("New Routine") != std::string::npos ||
+                   msg.find("Edit Routine") != std::string::npos ||
+                   msg.find("Exercises") != std::string::npos ||
+                   msg.find("Exercise PRs") != std::string::npos ||
+                   msg.find("Session Detail") != std::string::npos ||
+                   msg.find("Import / Export") != std::string::npos ||
+                   msg.find("Workout") != std::string::npos) {
+            SaveLastTopScreen(internalStorage, "Workout");
         } else if (msg.find("Settings") != std::string::npos) {
             SaveLastTopScreen(internalStorage, "Settings");
-        } else if (msg.find("Workout") != std::string::npos) {
-            SaveLastTopScreen(internalStorage, "Workout");
         } else if (msg.find("Music") != std::string::npos) {
             SaveLastTopScreen(internalStorage, "Music");
         } else if (msg.find("Home") != std::string::npos) {
@@ -1385,9 +1505,9 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         input.ClearPendingInput();
     }
     RunEventLoop(clock, display, input, power, internalStorage, sdStorage, musicLibrary, playback,
-                 settingsManager, settingsPresenter, logCapture, fileSink, app, classicBar, wbBar,
-                 wbFeedback, nullFeedback, navigator, states, simDevice, uiCtx, pending,
-                 appRegistry, telemetryCache);
+                 workoutService, settingsManager, settingsPresenter, logCapture, fileSink, app,
+                 classicBar, wbBar, wbFeedback, nullFeedback, navigator, states, simDevice, uiCtx,
+                 pending, appRegistry, telemetryCache);
 }
 
 }  // namespace
