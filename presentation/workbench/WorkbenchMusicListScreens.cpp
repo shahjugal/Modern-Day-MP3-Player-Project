@@ -556,7 +556,9 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
     pendingThumbDecode_ = false;
     eqBars_.fill(nullptr);
     focusables_.clear();
+    // Clear stale group cache on teardown.
     actions_.clear();
+    groupRows_.clear();
     subsetIndices_.clear();
 
     lv_obj_add_style(root, theme_.ScreenRoot(), LV_PART_MAIN);
@@ -586,13 +588,14 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
             if (!presenter_->FetchPagedGroupAt(category_, i, g)) {
                 return false;
             }
-            out.id = 0U;
+            out.id = (category_ == MusicCategory::Albums) ? g.coverTrackId : 0U;
             out.title = g.name;
             out.artist = std::to_string(g.trackCount) + " songs";
             out.durationSec = g.trackCount;
             out.coverPath = (category_ == MusicCategory::Albums) ? g.coverPath : std::string{};
+            out.hasEmbeddedArt = (category_ == MusicCategory::Albums) && g.hasEmbeddedArt;
             out.hasGif = g.hasGif;
-            out.hasCoverColor = g.hasCover;
+            out.hasCoverColor = g.hasCover || g.hasEmbeddedArt;
             return true;
         };
         src.onPlayAt = [this](uint32_t i) {
@@ -605,14 +608,61 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
         BuildTrackRows(root, isQvga_);
         return;
     }
-    if (showPlaylists || showGroups) {
+    if (showGroups) {
+        std::vector<std::string> names;
+        if (category_ == MusicCategory::Albums) {
+            names = state_.UniqueAlbums();
+        } else if (category_ == MusicCategory::Artists) {
+            names = state_.UniqueArtists();
+        } else {
+            names = state_.UniqueGenres();
+        }
+        groupRows_.clear();
+        groupRows_.reserve(names.size());
+        for (const std::string& name : names) {
+            const auto matchIdx = state_.TracksMatching(category_, name);
+            GroupRowCache entry{};
+            entry.name = name;
+            entry.trackCount = static_cast<uint32_t>(matchIdx.size());
+            if (category_ == MusicCategory::Albums) {
+                for (std::size_t idx : matchIdx) {
+                    if (idx < state_.tracks.size() &&
+                        (!state_.tracks[idx].coverPath.empty() ||
+                         state_.tracks[idx].hasEmbeddedArt)) {
+                        entry.coverTrack = state_.tracks[idx];
+                        break;
+                    }
+                }
+            }
+            groupRows_.push_back(std::move(entry));
+        }
+        VirtualTrackSource src{};
+        src.isGroupRows = true;
+        src.totalCount = static_cast<uint32_t>(groupRows_.size());
+        src.fetchAt = [this](uint32_t i, TrackInfo& out) {
+            if (i >= groupRows_.size()) {
+                return false;
+            }
+            const GroupRowCache& g = groupRows_[i];
+            out = g.coverTrack;
+            out.title = g.name;
+            out.artist = std::to_string(g.trackCount) + " tracks";
+            out.durationSec = g.trackCount;
+            return true;
+        };
+        src.onPlayAt = [this](uint32_t i) {
+            if (onOpenSubList_ && i < groupRows_.size()) {
+                onOpenSubList_(groupRows_[i].name);
+            }
+        };
+        SetVirtualTrackSource(std::move(src));
+        BuildTrackRows(root, isQvga_);
+        return;
+    }
+    if (showPlaylists) {
         lv_obj_t* scroll =
             MakeScrollColumn(root, isQvga_ ? 6 : 8, isQvga_ ? 4 : 5, lastLightMode_);
-        if (showPlaylists) {
-            BuildPlaylistRows(scroll, isQvga_);
-        } else {
-            BuildGroupRows(scroll, isQvga_);
-        }
+        BuildPlaylistRows(scroll, isQvga_);
         SetFocusIndex(savedFocusIndex_);
         return;
     }
@@ -632,7 +682,9 @@ void WorkbenchMusicLibraryScreen::DestroyView() {
     vScrollThumb_ = nullptr;
     isTrackListMode_ = false;
     focusables_.clear();
+    // Clear stale group cache on teardown.
     actions_.clear();
+    groupRows_.clear();
     subsetIndices_.clear();
     root_ = nullptr;
     if (group_ != nullptr && lv_is_initialized()) {
@@ -1209,9 +1261,12 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
         return;
     }
     row.hasTrack = true;
+    const bool isGroupMode = hasVirtualSource_ && virtualSource_.isGroupRows;
     const uint32_t curId =
-        (state_.tracks.empty() && !state_.hasActiveTrack) ? 0U : state_.CurrentTrack().id;
-    const bool isCur = (tr.id != 0U && tr.id == curId);
+        (isGroupMode || (state_.tracks.empty() && !state_.hasActiveTrack))
+            ? 0U
+            : state_.CurrentTrack().id;
+    const bool isCur = (!isGroupMode && tr.id != 0U && tr.id == curId);
     row.isCurrent = isCur;
     if (isCur) {
         lv_obj_add_style(row.btn, theme_.AccentTintRow(), LV_PART_MAIN);

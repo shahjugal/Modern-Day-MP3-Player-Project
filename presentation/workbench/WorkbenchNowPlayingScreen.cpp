@@ -474,6 +474,8 @@ void WorkbenchNowPlayingScreen::BuildSdRemovedCard(lv_obj_t* root) {
 void WorkbenchNowPlayingScreen::BuildTopBar(lv_obj_t* parent, bool showQueueButton) {
     lv_obj_t* bar = MakeTransparentBox(parent, LV_FLEX_FLOW_ROW, 6);
     lv_obj_set_size(bar, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_ver(bar, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(bar, 4, LV_PART_MAIN);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
@@ -514,7 +516,7 @@ void WorkbenchNowPlayingScreen::BuildTopBar(lv_obj_t* parent, bool showQueueButt
 void WorkbenchNowPlayingScreen::BuildInlineStars(lv_obj_t* parent, bool compact) {
     lv_obj_t* wrap = MakeTransparentBox(parent, LV_FLEX_FLOW_ROW, compact ? 3 : 5);
     lv_obj_set_size(wrap, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(wrap, 2, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(wrap, 3, LV_PART_MAIN);
     for (uint8_t n = 1; n <= 5; ++n) {
         lv_obj_t* sb = lv_button_create(wrap);
         const int32_t sz = compact ? 20 : 24;
@@ -577,7 +579,9 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
     lv_obj_set_style_bg_opa(scroll, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(scroll, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(scroll, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_left(scroll, 4, LV_PART_MAIN);
     lv_obj_set_style_pad_right(scroll, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(scroll, 4, LV_PART_MAIN);
     lv_obj_set_style_pad_row(scroll, 4, LV_PART_MAIN);
     lv_obj_set_flex_flow(scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(scroll, LV_DIR_VER);
@@ -691,6 +695,9 @@ void WorkbenchNowPlayingScreen::BuildPlaylistPickerOverlay(lv_obj_t* parent) {
     lv_obj_set_style_bg_opa(scroll, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(scroll, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(scroll, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_left(scroll, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_right(scroll, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(scroll, 4, LV_PART_MAIN);
     lv_obj_set_style_pad_row(scroll, 4, LV_PART_MAIN);
     lv_obj_set_flex_flow(scroll, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(scroll, LV_DIR_VER);

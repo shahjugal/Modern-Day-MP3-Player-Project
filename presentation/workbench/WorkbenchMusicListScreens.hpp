@@ -177,6 +177,12 @@ private:
     lv_group_t* group_ = nullptr;
     std::vector<lv_obj_t*> focusables_;
     std::vector<RowAction> actions_;
+    struct GroupRowCache {
+        std::string name;
+        uint32_t trackCount = 0;
+        TrackInfo coverTrack{};
+    };
+    std::vector<GroupRowCache> groupRows_;
     std::vector<std::size_t> subsetIndices_;
 
     VirtualTrackSource virtualSource_{};

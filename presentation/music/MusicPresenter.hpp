@@ -20,8 +20,10 @@ struct PagedGroupInfo {
     std::string name;
     std::string subtitle;
     std::string coverPath;
+    uint32_t coverTrackId = 0;
     uint32_t trackCount = 0;
     bool hasCover = false;
+    bool hasEmbeddedArt = false;
     bool hasGif = false;
 };
 

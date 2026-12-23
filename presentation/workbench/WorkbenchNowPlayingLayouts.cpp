@@ -23,6 +23,7 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildCapsuleTransport(lv_obj_t* parent, boo
     lv_obj_set_flex_flow(cap, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(cap, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(cap, 4, LV_PART_MAIN);
     lv_obj_set_scrollable(cap, false);
 
     auto makePlain = [this, cap, compact](MediaIcon ico, int action) {
@@ -58,6 +59,8 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildCapsuleTransport(lv_obj_t* parent, boo
 
     lv_obj_t* tg = MakeTransparentBox(wrap, LV_FLEX_FLOW_ROW, 8);
     lv_obj_set_size(tg, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_ver(tg, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(tg, 4, LV_PART_MAIN);
     lv_obj_set_flex_align(tg, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
     BuildShuffleToggle(tg, compact ? 13 : 15);
@@ -81,6 +84,7 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildDockTransport(lv_obj_t* parent, bool c
 
     lv_obj_t* mid = MakeTransparentBox(row, LV_FLEX_FLOW_ROW, compact ? 16 : 26);
     lv_obj_set_size(mid, LV_SIZE_CONTENT, LV_PCT(100));
+    lv_obj_set_style_pad_hor(mid, 4, LV_PART_MAIN);
     lv_obj_set_flex_align(mid, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     auto makePlain = [this, mid, compact](MediaIcon ico, int action) {
@@ -122,6 +126,8 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildWaveformTransport(lv_obj_t* parent, bo
     useDarkPlayGlyph_ = false;
     lv_obj_t* row = MakeTransparentBox(parent, LV_FLEX_FLOW_ROW, 4);
     lv_obj_set_size(row, LV_PCT(100), compact ? 48 : 56);
+    lv_obj_set_style_pad_hor(row, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(row, 2, LV_PART_MAIN);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
@@ -167,6 +173,7 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildVinylTransport(lv_obj_t* parent, bool 
     useDarkPlayGlyph_ = false;
     lv_obj_t* trans = MakeTransparentBox(parent, LV_FLEX_FLOW_ROW, compact ? 14 : 20);
     lv_obj_set_size(trans, LV_PCT(100), compact ? 46 : 54);
+    lv_obj_set_style_pad_hor(trans, 4, LV_PART_MAIN);
     lv_obj_set_flex_align(trans, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
@@ -211,6 +218,8 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildVinylTransport(lv_obj_t* parent, bool 
 void WorkbenchNowPlayingScreen::BuildMicroActionRow(lv_obj_t* parent) {
     lv_obj_t* micro = MakeTransparentBox(parent, LV_FLEX_FLOW_ROW, 6);
     lv_obj_set_size(micro, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_ver(micro, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(micro, 4, LV_PART_MAIN);
     lv_obj_set_flex_align(micro, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 

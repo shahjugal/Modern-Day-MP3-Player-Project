@@ -244,7 +244,8 @@ bool MusicPresenter::FetchPagedGroupAt(MusicCategory category, uint32_t groupInd
     if (!library_.ReadGroupAt(order, groupIndex, g)) {
         return false;
     }
-    out = PagedGroupInfo{g.name, g.subtitle, g.coverPath, g.trackCount, g.hasCover, g.hasGif};
+    out = PagedGroupInfo{g.name, g.subtitle, g.coverPath, g.coverTrackId,
+                         g.trackCount, g.hasCover, g.hasEmbeddedArt, g.hasGif};
     return true;
 }
 

@@ -1175,10 +1175,14 @@ bool LibraryIndexStore::ReadGroupAt(SortOrder order, uint32_t groupIndex, GroupE
     out.hasGif = (flags & 2U) != 0U;
     out.coverPath = rep.cover_path;
     out.gifPath = rep.gif_path;
+    out.coverTrackId = rep.id;
+    out.hasEmbeddedArt = rep.has_embedded_art;
     if (out.hasCover && out.coverPath.empty() && coverRec != repRec) {
         Track cov{};
         if (ReadTrackAtLocked(coverRec, cov)) {
             out.coverPath = cov.cover_path;
+            out.coverTrackId = cov.id;
+            out.hasEmbeddedArt = cov.has_embedded_art;
         }
     }
     if (order == SortOrder::Album) {

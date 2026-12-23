@@ -67,9 +67,11 @@ struct GroupEntry {
     std::string subtitle;  // Artist name for Album groups.
     std::string coverPath;
     std::string gifPath;
+    uint32_t coverTrackId = 0;
     uint32_t firstOrdPos = 0;
     uint32_t trackCount = 0;
     bool hasCover = false;
+    bool hasEmbeddedArt = false;
     bool hasGif = false;
 };
 
