@@ -1,9 +1,11 @@
 #include "music/MusicPresenter.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 #include "application/music/ArtworkPolicy.hpp"
+#include "application/music/FlacParser.hpp"
 #include "application/music/Id3Parser.hpp"
 
 namespace player::presentation {
@@ -462,9 +464,22 @@ bool MusicPresenter::LoadTrackCover(const TrackInfo& track, std::vector<uint8_t>
     }
     std::string mime;
     std::vector<uint8_t> raw;
-    if (!core::Id3Parser::ReadEmbeddedArtwork(sdStorage_, full.relative_path,
-                                              full.file_size_bytes,
-                                              core::ArtworkPolicy::kMaxCoverBytes, raw, mime)) {
+    std::string lowerPath = full.relative_path;
+    for (char& ch : lowerPath) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    const bool isFlac = (lowerPath.size() > 5U &&
+                         lowerPath.compare(lowerPath.size() - 5U, 5U, ".flac") == 0);
+    const bool gotArt =
+        isFlac ? core::FlacParser::ReadEmbeddedArtwork(sdStorage_, full.relative_path,
+                                                       full.file_size_bytes,
+                                                       core::ArtworkPolicy::kMaxCoverBytes, raw,
+                                                       mime)
+               : core::Id3Parser::ReadEmbeddedArtwork(sdStorage_, full.relative_path,
+                                                      full.file_size_bytes,
+                                                      core::ArtworkPolicy::kMaxCoverBytes, raw,
+                                                      mime);
+    if (!gotArt) {
         return false;
     }
     core::ImageDimensions dim;

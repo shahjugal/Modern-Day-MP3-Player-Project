@@ -17,7 +17,7 @@
 #include "application/logging/ConsoleLogSink.hpp"
 #include "application/logging/LogCapture.hpp"
 #include "application/logging/RotatingFileLogSink.hpp"
-#include "application/music/Mp3Decoder.hpp"
+#include "application/music/MultiCodecDecoder.hpp"
 #include "application/music/MusicLibraryService.hpp"
 #include "application/music/PlaybackService.hpp"
 #include "application/settings/SettingsManager.hpp"
@@ -1237,9 +1237,10 @@ int main() {
     player::core::SettingsManager settingsManager(internalStorage);
     player::platform::WindowsClock clock;
     player::core::MusicLibraryService musicLibrary(sdStorage, internalStorage);
-    player::core::Mp3Decoder mp3Decoder;
+    player::core::MultiCodecDecoder audioDecoder;
     player::platform::WindowsAudio audioOutput;
-    player::core::PlaybackService playback(sdStorage, musicLibrary, mp3Decoder, audioOutput, clock);
+    player::core::PlaybackService playback(sdStorage, musicLibrary, audioDecoder, audioOutput,
+                                           clock);
 
     player::platform::WindowsDisplay display(clock, 480, 320, "Modern Player");
     if (!display.IsInitialized()) {

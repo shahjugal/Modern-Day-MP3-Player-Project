@@ -1,5 +1,8 @@
 #include "WindowsAudio.hpp"
+#include "application/music/FlacDecoder.hpp"
+#include "application/music/FlacParser.hpp"
 #include "application/music/Mp3Decoder.hpp"
+#include "application/music/MultiCodecDecoder.hpp"
 #include "platform/IByteStream.hpp"
 #include "platform/SpscRingBuffer.hpp"
 
@@ -205,6 +208,167 @@ TEST(AudioPipelineTest, WindowsAudioVolumeMuteAndDummyDeviceLifecycle) {
     EXPECT_EQ(audio.GetWritableSamples(), 1024u);
     audio.Close();
     EXPECT_FALSE(audio.IsOpen());
+}
+
+namespace {
+
+void PushBe24(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>((v >> 16U) & 0xFFU));
+    out.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
+    out.push_back(static_cast<uint8_t>(v & 0xFFU));
+}
+
+void PushBe32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>((v >> 24U) & 0xFFU));
+    out.push_back(static_cast<uint8_t>((v >> 16U) & 0xFFU));
+    out.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
+    out.push_back(static_cast<uint8_t>(v & 0xFFU));
+}
+
+void PushLe32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v & 0xFFU));
+    out.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
+    out.push_back(static_cast<uint8_t>((v >> 16U) & 0xFFU));
+    out.push_back(static_cast<uint8_t>((v >> 24U) & 0xFFU));
+}
+
+void PushBlock(std::vector<uint8_t>& flac, uint8_t type, bool last,
+               const std::vector<uint8_t>& body) {
+    flac.push_back(static_cast<uint8_t>((last ? 0x80U : 0x00U) | (type & 0x7FU)));
+    PushBe24(flac, static_cast<uint32_t>(body.size()));
+    flac.insert(flac.end(), body.begin(), body.end());
+}
+
+class SingleFileSd final : public platform::IRemovableStorage {
+public:
+    std::vector<uint8_t> data;
+    std::string path;
+
+    StorageError ReadFile(const std::string& p, std::vector<uint8_t>& out,
+                          std::size_t maxBytes) const override {
+        if (p != path) return StorageError::NotFound;
+        if (data.size() > maxBytes) return StorageError::TooLarge;
+        out = data;
+        return StorageError::Ok;
+    }
+    StorageError ReadFileRange(const std::string& p, uint64_t off, std::vector<uint8_t>& out,
+                               std::size_t maxBytes) const override {
+        out.clear();
+        if (p != path) return StorageError::NotFound;
+        if (off >= data.size()) return StorageError::Ok;
+        const std::size_t n = std::min<std::size_t>(maxBytes, data.size() - static_cast<std::size_t>(off));
+        out.assign(data.begin() + static_cast<std::ptrdiff_t>(off),
+                   data.begin() + static_cast<std::ptrdiff_t>(off + n));
+        return StorageError::Ok;
+    }
+    StorageError OpenReadStream(const std::string&,
+                                std::unique_ptr<platform::IByteStream>& out) const override {
+        out.reset();
+        return StorageError::IoError;
+    }
+    StorageError WriteFileAtomic(const std::string&, const std::vector<uint8_t>&) override {
+        return StorageError::ReadOnly;
+    }
+    bool Exists(const std::string& p) const override { return p == path; }
+    StorageError RemoveFile(const std::string&) override { return StorageError::ReadOnly; }
+    StorageError ListDirectory(const std::string&, std::vector<platform::StorageEntry>&) const override {
+        return StorageError::NotFound;
+    }
+    StorageError EnsureDirectory(const std::string&) override { return StorageError::ReadOnly; }
+    platform::StorageInfo GetInfo() const override { return {true, true, false, 1024, 0}; }
+};
+
+}  // namespace
+
+TEST(AudioPipelineTest, FlacParserExtractsStreamInfoVorbisAndEmbeddedPicture) {
+    std::vector<uint8_t> flac{'f', 'L', 'a', 'C'};
+
+    // STREAMINFO: 44100 Hz, 2ch, 16-bit, 88200 samples (2000 ms).
+    std::vector<uint8_t> si(34, 0);
+    si[10] = static_cast<uint8_t>(44100U >> 12U);
+    si[11] = static_cast<uint8_t>((44100U >> 4U) & 0xFFU);
+    si[12] = static_cast<uint8_t>(((44100U & 0x0FU) << 4U) | (1U << 1U) | 0U);
+    si[13] = static_cast<uint8_t>(15U << 4U);  // 16 bps
+    si[15] = static_cast<uint8_t>((88200U >> 16U) & 0xFFU);
+    si[16] = static_cast<uint8_t>((88200U >> 8U) & 0xFFU);
+    si[17] = static_cast<uint8_t>(88200U & 0xFFU);
+    PushBlock(flac, 0U, false, si);
+
+    // VORBIS_COMMENT (LE lengths).
+    std::vector<uint8_t> vc;
+    const std::string vendor = "libFLAC";
+    PushLe32(vc, static_cast<uint32_t>(vendor.size()));
+    vc.insert(vc.end(), vendor.begin(), vendor.end());
+    const std::vector<std::string> tags{
+        "TITLE=Lossless Track", "ARTIST=Glass Animals", "ALBUM=Dreamland",
+        "GENRE=Indie",          "TRACKNUMBER=4/16",     "DATE=2020-08-07",
+    };
+    PushLe32(vc, static_cast<uint32_t>(tags.size()));
+    for (const std::string& kv : tags) {
+        PushLe32(vc, static_cast<uint32_t>(kv.size()));
+        vc.insert(vc.end(), kv.begin(), kv.end());
+    }
+    PushBlock(flac, 4U, false, vc);
+
+    // PICTURE (type 3 front cover, JPEG payload).
+    std::vector<uint8_t> pic;
+    PushBe32(pic, 3U);
+    const std::string mime = "image/jpeg";
+    PushBe32(pic, static_cast<uint32_t>(mime.size()));
+    pic.insert(pic.end(), mime.begin(), mime.end());
+    PushBe32(pic, 0U);  // empty description
+    PushBe32(pic, 300U);
+    PushBe32(pic, 300U);
+    PushBe32(pic, 24U);
+    PushBe32(pic, 0U);
+    const std::vector<uint8_t> img{0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02};
+    PushBe32(pic, static_cast<uint32_t>(img.size()));
+    pic.insert(pic.end(), img.begin(), img.end());
+    PushBlock(flac, 6U, true, pic);
+
+    SingleFileSd sd;
+    sd.path = "Music/lossless.flac";
+    sd.data = flac;
+
+    core::ParsedTrackTags parsed;
+    ASSERT_TRUE(core::FlacParser::ParseFile(sd, sd.path, sd.data.size(), parsed));
+    EXPECT_EQ(parsed.title, "Lossless Track");
+    EXPECT_EQ(parsed.artist, "Glass Animals");
+    EXPECT_EQ(parsed.album, "Dreamland");
+    EXPECT_EQ(parsed.genre, "Indie");
+    EXPECT_EQ(parsed.track_number, 4U);
+    EXPECT_EQ(parsed.year, 2020U);
+    EXPECT_EQ(parsed.duration_ms, 2000U);
+    EXPECT_TRUE(parsed.has_embedded_art);
+    EXPECT_EQ(parsed.embedded_art_size, img.size());
+
+    std::vector<uint8_t> extracted;
+    std::string outMime;
+    ASSERT_TRUE(core::FlacParser::ReadEmbeddedArtwork(sd, sd.path, sd.data.size(), 1024U,
+                                                      extracted, outMime));
+    EXPECT_EQ(outMime, "image/jpeg");
+    EXPECT_EQ(extracted, img);
+}
+
+TEST(AudioPipelineTest, FlacDecoderRejectsInvalidAndMultiCodecRoutesMp3) {
+    core::FlacDecoder flacDec;
+    std::vector<uint8_t> garbage{'N', 'O', 'P', 'E', 1, 2, 3, 4};
+    MemoryByteStream badStream(garbage);
+    EXPECT_FALSE(flacDec.Open(badStream));
+
+    const std::string fixture = std::string(PLAYER_FIXTURES_DIR) + "/test_tone.mp3";
+    std::ifstream file(fixture, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    std::vector<uint8_t> mp3Bytes((std::istreambuf_iterator<char>(file)),
+                                  std::istreambuf_iterator<char>());
+    MemoryByteStream mp3Stream(mp3Bytes);
+    core::MultiCodecDecoder router;
+    ASSERT_TRUE(router.Open(mp3Stream));
+    EXPECT_EQ(router.GetFormat().sample_rate_hz, 44100u);
+    EXPECT_EQ(router.GetFormat().channels, 2u);
+    std::vector<int16_t> pcm(1024 * 2, 0);
+    EXPECT_GT(router.ReadPcmFrames(pcm.data(), 1024), 0u);
+    router.Close();
 }
 
 }  // namespace

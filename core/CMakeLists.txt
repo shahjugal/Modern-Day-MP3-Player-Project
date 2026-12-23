@@ -2,9 +2,12 @@ add_library(player_core STATIC
     application/logging/LogCapture.cpp
     application/logging/RotatingFileLogSink.cpp
     application/music/ArtworkPolicy.cpp
+    application/music/FlacDecoder.cpp
+    application/music/FlacParser.cpp
     application/music/Id3Parser.cpp
     application/music/LibraryIndexStore.cpp
     application/music/Mp3Decoder.cpp
+    application/music/MultiCodecDecoder.cpp
     application/music/MusicLibraryService.cpp
     application/music/PlaybackService.cpp
     application/settings/SettingsManager.cpp

@@ -8,6 +8,7 @@
 #include <set>
 #include <sstream>
 
+#include "application/music/FlacParser.hpp"
 #include "application/music/Id3Parser.hpp"
 
 namespace player::core {
@@ -539,7 +540,7 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
             continue;
         }
         files_ci[ToLowerAscii(entry.name)] = entry.relative_path;
-        if (HasExtensionCi(entry.name, ".mp3")) {
+        if (HasExtensionCi(entry.name, ".mp3") || HasExtensionCi(entry.name, ".flac")) {
             mp3_files.push_back(entry);
         }
     }
@@ -555,7 +556,12 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
             return;
         }
         ParsedTrackTags tags;
-        if (!Id3Parser::ParseFile(sd_storage_, mp3.relative_path, mp3.size_bytes, tags)) {
+        const bool is_flac = HasExtensionCi(mp3.name, ".flac");
+        const bool parsed = is_flac ? FlacParser::ParseFile(sd_storage_, mp3.relative_path,
+                                                            mp3.size_bytes, tags)
+                                    : Id3Parser::ParseFile(sd_storage_, mp3.relative_path,
+                                                           mp3.size_bytes, tags);
+        if (!parsed) {
             continue;
         }
         Track track;

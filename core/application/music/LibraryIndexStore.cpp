@@ -93,11 +93,11 @@ bool IsIgnoredEntryName(const std::string& name) {
     return lower == "thumbs.db" || lower == "desktop.ini";
 }
 
-bool HasMp3ExtensionCi(const std::string& name) {
-    if (name.size() <= 4U) {
-        return false;
+bool IsSupportedAudioExtensionCi(const std::string& name) {
+    if (name.size() > 4U && ToLowerAscii(name.substr(name.size() - 4U)) == ".mp3") {
+        return true;
     }
-    return ToLowerAscii(name.substr(name.size() - 4U)) == ".mp3";
+    return name.size() > 5U && ToLowerAscii(name.substr(name.size() - 5U)) == ".flac";
 }
 
 platform::StorageError FingerprintDirRecursive(const platform::IRemovableStorage& sd,
@@ -133,7 +133,7 @@ platform::StorageError FingerprintDirRecursive(const platform::IRemovableStorage
             subdirs.push_back(e.relative_path);
             continue;
         }
-        if (!HasMp3ExtensionCi(e.name)) {
+        if (!IsSupportedAudioExtensionCi(e.name)) {
             continue;
         }
         ++out.mp3Count;
