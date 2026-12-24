@@ -86,6 +86,7 @@ private:
         lv_obj_t* ownerDot = nullptr;
         lv_obj_t* ownerLbl = nullptr;
         lv_obj_t* tagLbl = nullptr;
+        int role = 3;  // 0=left, 1=center, 2=right, 3=spare offscreen
     };
 
     void BuildBackdrop();
@@ -94,10 +95,21 @@ private:
     void BuildP3Layout();
     void BindP1List();
     void RebuildP1Preview(std::size_t index);
+    void BindP3CardContent(P3Card& pc, std::size_t idx, bool focused);
+    void PlaceP3CardAtRect(P3Card& pc, int32_t x, int32_t y, int32_t w, int32_t h, int32_t wireH);
+    void GetP3SlotRect(int pos, int32_t& outX, int32_t& outY, int32_t& outW, int32_t& outH,
+                       int32_t& outWireH) const;
     void BindP3Carousel();
+    void StartP3Transition(std::size_t prevIdx, std::size_t nextIdx, int dir);
+    void CancelP3Transition();
+    void UpdateP3Dots();
     void BuildWireframe(lv_obj_t* box, SlotWireframeKind kind, uint32_t colorHex, bool focused);
     void CancelDebounceTimer();
+    void CancelP1SwapTimer();
     static void DebounceTimerCb(lv_timer_t* timer);
+    static void P1SwapTimerCb(lv_timer_t* timer);
+    static void P3AnimExecCb(void* var, int32_t p);
+    static void P3AnimDoneCb(lv_anim_t* anim);
 
     lv_obj_t* root_ = nullptr;
     lv_group_t* group_ = nullptr;
@@ -122,8 +134,22 @@ private:
     std::vector<P1Row> p1Pool_;
     std::unique_ptr<IHomeSlotInstance> preview_;
     lv_timer_t* debounceTimer_ = nullptr;
+    lv_timer_t* p1SwapTimer_ = nullptr;
+    int p1SwapDir_ = 0;
 
-    P3Card p3Cards_[3]{};
+    struct P3Rect {
+        int32_t x = 0;
+        int32_t y = 0;
+        int32_t w = 0;
+        int32_t h = 0;
+        int32_t wireH = 0;
+    };
+    P3Card p3Cards_[4]{};
+    P3Rect p3From_[4]{};
+    P3Rect p3To_[4]{};
+    bool p3AnimActive_ = false;
+    int p3AnimDir_ = 0;
+    int p3AnimOrder_[4]{0, 1, 2, 3};  // card index per slot role (left, center, right, spare)
     lv_obj_t* p3Row_ = nullptr;
     lv_obj_t* dotsRow_ = nullptr;
     lv_obj_t* pageCountLbl_ = nullptr;

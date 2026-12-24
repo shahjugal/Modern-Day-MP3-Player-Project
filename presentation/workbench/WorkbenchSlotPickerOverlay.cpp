@@ -179,6 +179,8 @@ WorkbenchSlotPickerOverlay::WorkbenchSlotPickerOverlay(lv_obj_t* root, lv_group_
 
 WorkbenchSlotPickerOverlay::~WorkbenchSlotPickerOverlay() {
     CancelDebounceTimer();
+    CancelP1SwapTimer();
+    CancelP3Transition();
     ring_.Detach(/*deleteWidgets=*/false);
     preview_.reset();
     p1Pool_.clear();
@@ -187,6 +189,38 @@ WorkbenchSlotPickerOverlay::~WorkbenchSlotPickerOverlay() {
         overlay_ = nullptr;
     }
     backdrop_.reset();
+}
+
+void WorkbenchSlotPickerOverlay::CancelP1SwapTimer() {
+    if (p1SwapTimer_ != nullptr) {
+        if (lv_is_initialized()) {
+            lv_timer_delete(p1SwapTimer_);
+        }
+        p1SwapTimer_ = nullptr;
+    }
+    p1SwapDir_ = 0;
+    if (previewHost_ != nullptr && lv_is_initialized()) {
+        motion::CancelTranslate(previewHost_);
+    }
+}
+
+void WorkbenchSlotPickerOverlay::P1SwapTimerCb(lv_timer_t* timer) {
+    auto* self = static_cast<WorkbenchSlotPickerOverlay*>(lv_timer_get_user_data(timer));
+    if (self == nullptr) {
+        return;
+    }
+    self->p1SwapTimer_ = nullptr;
+    const int dir = self->p1SwapDir_;
+    self->p1SwapDir_ = 0;
+    if (self->previewHost_ == nullptr) {
+        return;
+    }
+    self->RebuildP1Preview(self->selectedIndex_);
+    if (dir != 0) {
+        motion::SlideInX(self->previewHost_, dir * 18, 165U);
+    } else {
+        motion::CancelTranslate(self->previewHost_);
+    }
 }
 
 void WorkbenchSlotPickerOverlay::CancelDebounceTimer() {
@@ -285,32 +319,6 @@ void WorkbenchSlotPickerOverlay::BuildHeader(lv_obj_t* parent, bool isQvga) {
         lv_obj_set_flex_grow(hdrMetaLbl_, 1);
         lv_obj_set_style_text_align(hdrMetaLbl_, LV_TEXT_ALIGN_RIGHT, LV_PART_MAIN);
     }
-
-    // Touch/pointer-only cancel pill (encoder desktop cancels via Esc / HandleBack()).
-    lv_obj_t* backBtn = lv_button_create(hdr);
-    lv_obj_set_size(backBtn, LV_SIZE_CONTENT, isQvga ? 20 : 24);
-    lv_obj_set_style_radius(backBtn, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_pad_hor(backBtn, isQvga ? 8 : 10, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(backBtn, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(backBtn, lv_color_hex(theme_.IsLightMode() ? 0xFFFFFFU : 0x1E293BU),
-                              LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(backBtn, 190U, LV_PART_MAIN);
-    lv_obj_set_style_border_width(backBtn, 1, LV_PART_MAIN);
-    lv_obj_set_style_border_color(backBtn, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
-    lv_obj_set_style_border_opa(backBtn, 48U, LV_PART_MAIN);
-    lv_obj_set_style_shadow_width(backBtn, 0, LV_PART_MAIN);
-    theme_.ApplyZeroTransition(backBtn);
-    lv_obj_t* bl = lv_label_create(backBtn);
-    lv_label_set_text(bl, "Back");
-    lv_obj_set_style_text_color(bl, lv_color_hex(theme_.IsLightMode() ? 0x0F172AU : 0xF8FAFCU),
-                                LV_PART_MAIN);
-    lv_obj_set_style_text_font(bl, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
-    lv_obj_center(bl);
-    WireClick(backBtn, [this]() {
-        if (opts_.onCancel) {
-            opts_.onCancel();
-        }
-    });
 }
 
 void WorkbenchSlotPickerOverlay::BuildP1Layout(bool isQvga) {
@@ -559,10 +567,8 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
     lv_obj_set_height(row, 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(row, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(row, isWide ? 18 : 10, LV_PART_MAIN);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
+    lv_obj_set_style_clip_corner(row, true, LV_PART_MAIN);
     lv_obj_set_scrollable(row, false);
 
     SentinelRing::Callbacks cbs;
@@ -571,12 +577,12 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
     cbs.onActivate = [this](std::size_t) { ConfirmSelected(); };
     ring_.Attach(row, group_, SentinelBoundaryMode::Wrap, std::move(cbs));
 
-    for (int slot = 0; slot < 3; ++slot) {
-        const bool center = (slot == 1);
-        P3Card& pc = p3Cards_[slot];
+    for (int i = 0; i < 4; ++i) {
+        p3AnimOrder_[i] = i;
+        P3Card& pc = p3Cards_[i];
+        pc.role = i;
         pc.card = lv_button_create(row);
-        lv_obj_set_size(pc.card, isWide ? (center ? 248 : 210) : (center ? 148 : 132),
-                        isWide ? (center ? 300 : 262) : (center ? 190 : 168));
+        lv_obj_set_ignore_layout(pc.card, true);
         lv_obj_set_style_radius(pc.card, 16, LV_PART_MAIN);
         lv_obj_set_style_pad_all(pc.card, isWide ? 14 : 9, LV_PART_MAIN);
         lv_obj_set_style_pad_row(pc.card, isWide ? 8 : 5, LV_PART_MAIN);
@@ -588,7 +594,7 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
         lv_obj_set_scrollable(pc.card, false);
 
         pc.wireBox = lv_obj_create(pc.card);
-        lv_obj_set_size(pc.wireBox, LV_PCT(100), isWide ? (center ? 156 : 132) : (center ? 92 : 76));
+        lv_obj_set_size(pc.wireBox, LV_PCT(100), isWide ? 132 : 76);
         lv_obj_set_style_radius(pc.wireBox, 10, LV_PART_MAIN);
         lv_obj_set_style_pad_all(pc.wireBox, isWide ? 12 : 8, LV_PART_MAIN);
         lv_obj_set_style_border_width(pc.wireBox, 1, LV_PART_MAIN);
@@ -639,11 +645,13 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
         pc.tagLbl = lv_label_create(meta);
         SetOneLine(pc.tagLbl, metaFont);
 
-        WireClick(pc.card, [this, slot]() {
-            if (slot == 1) {
+        lv_obj_set_hidden(pc.card, true);
+        WireClick(pc.card, [this, i]() {
+            const int role = p3Cards_[i].role;
+            if (role == 1) {
                 ConfirmSelected();
-            } else if (!candidates_.empty()) {
-                const int delta = (slot == 0) ? -1 : +1;
+            } else if ((role == 0 || role == 2) && !candidates_.empty()) {
+                const int delta = (role == 0) ? -1 : +1;
                 const std::size_t n = candidates_.size();
                 ring_.FocusRow((selectedIndex_ + n + static_cast<std::size_t>(delta)) % n);
             }
@@ -677,7 +685,7 @@ void WorkbenchSlotPickerOverlay::BuildP3Layout() {
     lv_obj_set_hidden(pageCountLbl_, true);
 
     lv_obj_t* hint = lv_label_create(footer);
-    lv_label_set_text(hint, "Rotate to browse  \xE2\x80\xA2  Enter to choose");
+    lv_label_set_text(hint, "Rotate to browse  \xE2\x80\xA2  Enter to choose  \xE2\x80\xA2  Esc to cancel");
     lv_obj_set_style_text_color(
         hint, lv_color_hex(theme_.IsLightMode() ? 0x475569U : 0x94A3B8U), LV_PART_MAIN);
     lv_obj_set_style_text_font(hint, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
@@ -766,56 +774,111 @@ void WorkbenchSlotPickerOverlay::BuildWireframe(lv_obj_t* box, SlotWireframeKind
     }
 }
 
-void WorkbenchSlotPickerOverlay::BindP3Carousel() {
-    const std::size_t n = candidates_.size();
-    const bool showLeft = (n >= 3U);
-    const bool showRight = (n >= 2U);
+void WorkbenchSlotPickerOverlay::GetP3SlotRect(int pos, int32_t& outX, int32_t& outY,
+                                                 int32_t& outW, int32_t& outH,
+                                                 int32_t& outWireH) const {
+    const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
+    const int32_t heroW = isWide ? 248 : 148;
+    const int32_t sideW = isWide ? 210 : 132;
+    const int32_t heroH = isWide ? 300 : 190;
+    const int32_t sideH = isWide ? 262 : 168;
+    const int32_t heroWireH = isWide ? 156 : 92;
+    const int32_t sideWireH = isWide ? 132 : 76;
+    const int32_t gap = isWide ? 18 : 10;
 
-    // Avoid offscreen layer allocation on ESP32: dim neighbors via muted colors/bg_opa only.
-    const uint32_t fgFocus = theme_.IsLightMode() ? 0x0F172AU : 0xF8FAFCU;
-    const uint32_t fgDim = theme_.IsLightMode() ? 0x64748BU : 0x94A3B8U;
-
-    for (int slot = 0; slot < 3; ++slot) {
-        P3Card& pc = p3Cards_[slot];
-        const bool visible = (slot == 1) || (slot == 0 && showLeft) || (slot == 2 && showRight);
-        lv_obj_set_hidden(pc.card, !visible);
-        if (!visible || n == 0U) {
-            continue;
-        }
-        const int delta = slot - 1;
-        const std::size_t idx = (selectedIndex_ + n + static_cast<std::size_t>(delta)) % n;
-        const Candidate& c = candidates_[idx];
-        const bool focused = (slot == 1);
-
-        lv_obj_set_style_bg_color(
-            pc.card, lv_color_hex(theme_.IsLightMode() ? 0xF8FAFCU : 0x111827U), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(pc.card, focused ? 225U : 140U, LV_PART_MAIN);
-        lv_obj_set_style_border_width(pc.card, focused ? 2 : 1, LV_PART_MAIN);
-        lv_obj_set_style_border_color(
-            pc.card, lv_color_hex(focused ? theme_.AccentHex() : theme_.BorderHex()), LV_PART_MAIN);
-        lv_obj_set_style_border_opa(pc.card, focused ? LV_OPA_COVER : 44U, LV_PART_MAIN);
-
-        lv_obj_set_style_bg_color(
-            pc.wireBox, lv_color_hex(theme_.IsLightMode() ? 0xE2E8F0U : 0x0B1220U), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(pc.wireBox, focused ? 200U : 120U, LV_PART_MAIN);
-        lv_obj_set_style_border_color(pc.wireBox, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
-        lv_obj_set_style_border_opa(pc.wireBox, focused ? 44U : 24U, LV_PART_MAIN);
-        BuildWireframe(pc.wireBox, c.wireframe, c.ownerColorHex, focused);
-
-        lv_label_set_text(pc.titleLbl, c.title.c_str());
-        lv_obj_set_style_text_color(pc.titleLbl, lv_color_hex(focused ? fgFocus : fgDim),
-                                    LV_PART_MAIN);
-        lv_obj_set_style_bg_color(pc.ownerDot, lv_color_hex(c.ownerColorHex), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(pc.ownerDot, focused ? LV_OPA_COVER : 135U, LV_PART_MAIN);
-        lv_label_set_text(pc.ownerLbl, c.ownerName.c_str());
-        lv_obj_set_style_text_color(pc.ownerLbl, lv_color_hex(fgDim), LV_PART_MAIN);
-        const char* tag =
-            (c.provider == nullptr) ? "Empty" : (c.isInteractive ? "Interactive" : "Info");
-        lv_label_set_text(pc.tagLbl, tag);
-        lv_obj_set_style_text_color(
-            pc.tagLbl, lv_color_hex(focused ? theme_.AccentTextHex() : fgDim), LV_PART_MAIN);
+    int32_t rowW = (p3Row_ != nullptr) ? lv_obj_get_content_width(p3Row_) : 0;
+    int32_t rowH = (p3Row_ != nullptr) ? lv_obj_get_content_height(p3Row_) : 0;
+    if (rowW <= 0) {
+        rowW = static_cast<int32_t>(profile_.width) - (isWide ? 48 : 28);
+    }
+    if (rowH <= 0) {
+        rowH = isWide ? 330 : 206;
     }
 
+    const int32_t centerX = (rowW - heroW) / 2;
+    const int32_t centerY = (rowH - heroH) / 2;
+    const int32_t sideY = (rowH - sideH) / 2;
+
+    if (pos == 0) {
+        outX = centerX;
+        outY = centerY;
+        outW = heroW;
+        outH = heroH;
+        outWireH = heroWireH;
+    } else if (pos == -1) {
+        outX = centerX - gap - sideW;
+        outY = sideY;
+        outW = sideW;
+        outH = sideH;
+        outWireH = sideWireH;
+    } else if (pos == 1) {
+        outX = centerX + heroW + gap;
+        outY = sideY;
+        outW = sideW;
+        outH = sideH;
+        outWireH = sideWireH;
+    } else if (pos <= -2) {
+        outX = centerX - gap - sideW - gap - sideW;
+        outY = sideY;
+        outW = sideW;
+        outH = sideH;
+        outWireH = sideWireH;
+    } else {
+        outX = centerX + heroW + gap + sideW + gap;
+        outY = sideY;
+        outW = sideW;
+        outH = sideH;
+        outWireH = sideWireH;
+    }
+}
+
+void WorkbenchSlotPickerOverlay::PlaceP3CardAtRect(P3Card& pc, int32_t x, int32_t y, int32_t w,
+                                                   int32_t h, int32_t wireH) {
+    lv_obj_set_pos(pc.card, x, y);
+    lv_obj_set_size(pc.card, w, h);
+    if (pc.wireBox != nullptr) {
+        lv_obj_set_height(pc.wireBox, wireH);
+    }
+}
+
+void WorkbenchSlotPickerOverlay::BindP3CardContent(P3Card& pc, std::size_t idx, bool focused) {
+    if (candidates_.empty()) {
+        return;
+    }
+    const uint32_t fgFocus = theme_.IsLightMode() ? 0x0F172AU : 0xF8FAFCU;
+    const uint32_t fgDim = theme_.IsLightMode() ? 0x64748BU : 0x94A3B8U;
+    const Candidate& c = candidates_[idx % candidates_.size()];
+
+    lv_obj_set_style_bg_color(
+        pc.card, lv_color_hex(theme_.IsLightMode() ? 0xF8FAFCU : 0x111827U), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(pc.card, focused ? 225U : 140U, LV_PART_MAIN);
+    lv_obj_set_style_border_width(pc.card, focused ? 2 : 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(
+        pc.card, lv_color_hex(focused ? theme_.AccentHex() : theme_.BorderHex()), LV_PART_MAIN);
+    lv_obj_set_style_border_opa(pc.card, focused ? LV_OPA_COVER : 44U, LV_PART_MAIN);
+
+    lv_obj_set_style_bg_color(
+        pc.wireBox, lv_color_hex(theme_.IsLightMode() ? 0xE2E8F0U : 0x0B1220U), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(pc.wireBox, focused ? 200U : 120U, LV_PART_MAIN);
+    lv_obj_set_style_border_color(pc.wireBox, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
+    lv_obj_set_style_border_opa(pc.wireBox, focused ? 44U : 24U, LV_PART_MAIN);
+    BuildWireframe(pc.wireBox, c.wireframe, c.ownerColorHex, focused);
+
+    lv_label_set_text(pc.titleLbl, c.title.c_str());
+    lv_obj_set_style_text_color(pc.titleLbl, lv_color_hex(focused ? fgFocus : fgDim), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(pc.ownerDot, lv_color_hex(c.ownerColorHex), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(pc.ownerDot, focused ? LV_OPA_COVER : 135U, LV_PART_MAIN);
+    lv_label_set_text(pc.ownerLbl, c.ownerName.c_str());
+    lv_obj_set_style_text_color(pc.ownerLbl, lv_color_hex(fgDim), LV_PART_MAIN);
+    const char* tag =
+        (c.provider == nullptr) ? "Empty" : (c.isInteractive ? "Interactive" : "Info");
+    lv_label_set_text(pc.tagLbl, tag);
+    lv_obj_set_style_text_color(
+        pc.tagLbl, lv_color_hex(focused ? theme_.AccentTextHex() : fgDim), LV_PART_MAIN);
+}
+
+void WorkbenchSlotPickerOverlay::UpdateP3Dots() {
+    const std::size_t n = candidates_.size();
     if (dotsRow_ != nullptr && pageCountLbl_ != nullptr) {
         if (n <= 9U) {
             lv_obj_set_hidden(dotsRow_, false);
@@ -837,12 +900,178 @@ void WorkbenchSlotPickerOverlay::BindP3Carousel() {
     }
 }
 
+void WorkbenchSlotPickerOverlay::CancelP3Transition() {
+    if (lv_is_initialized() && p3Row_ != nullptr) {
+        lv_anim_delete(p3Row_, &P3AnimExecCb);
+    }
+    if (!p3AnimActive_) {
+        return;
+    }
+    p3AnimActive_ = false;
+    const int dir = p3AnimDir_;
+    p3AnimDir_ = 0;
+    const int oldLeft = p3AnimOrder_[0];
+    const int oldCenter = p3AnimOrder_[1];
+    const int oldRight = p3AnimOrder_[2];
+    const int oldSpare = p3AnimOrder_[3];
+    if (dir > 0) {
+        // Shifted left: center->left, right->center, spare->right, left->spare.
+        p3AnimOrder_[0] = oldCenter;
+        p3AnimOrder_[1] = oldRight;
+        p3AnimOrder_[2] = oldSpare;
+        p3AnimOrder_[3] = oldLeft;
+    } else if (dir < 0) {
+        // Shifted right: spare->left, left->center, center->right, right->spare.
+        p3AnimOrder_[0] = oldSpare;
+        p3AnimOrder_[1] = oldLeft;
+        p3AnimOrder_[2] = oldCenter;
+        p3AnimOrder_[3] = oldRight;
+    }
+    for (int role = 0; role < 4; ++role) {
+        P3Card& pc = p3Cards_[p3AnimOrder_[role]];
+        pc.role = role;
+        if (role == 3) {
+            lv_obj_set_hidden(pc.card, true);
+        } else {
+            int32_t x = 0, y = 0, w = 0, h = 0, wh = 0;
+            GetP3SlotRect(role - 1, x, y, w, h, wh);
+            PlaceP3CardAtRect(pc, x, y, w, h, wh);
+        }
+    }
+}
+
+void WorkbenchSlotPickerOverlay::P3AnimExecCb(void* var, int32_t p) {
+    auto* self = static_cast<WorkbenchSlotPickerOverlay*>(lv_obj_get_user_data(static_cast<lv_obj_t*>(var)));
+    if (self == nullptr) {
+        return;
+    }
+    auto lerp = [p](int32_t a, int32_t b) {
+        return a + static_cast<int32_t>((static_cast<int64_t>(b - a) * p) / 1024LL);
+    };
+    for (int role = 0; role < 4; ++role) {
+        const P3Rect& f = self->p3From_[role];
+        const P3Rect& t = self->p3To_[role];
+        self->PlaceP3CardAtRect(self->p3Cards_[self->p3AnimOrder_[role]], lerp(f.x, t.x),
+                                lerp(f.y, t.y), lerp(f.w, t.w), lerp(f.h, t.h),
+                                lerp(f.wireH, t.wireH));
+    }
+}
+
+void WorkbenchSlotPickerOverlay::P3AnimDoneCb(lv_anim_t* anim) {
+    auto* self = static_cast<WorkbenchSlotPickerOverlay*>(lv_anim_get_user_data(anim));
+    if (self != nullptr) {
+        self->CancelP3Transition();
+    }
+}
+
+void WorkbenchSlotPickerOverlay::BindP3Carousel() {
+    if (p3Row_ != nullptr && overlay_ != nullptr) {
+        lv_obj_update_layout(overlay_);
+    }
+    const std::size_t n = candidates_.size();
+    const bool showLeft = (n >= 3U);
+    const bool showRight = (n >= 2U);
+
+    for (int role = 0; role < 4; ++role) {
+        P3Card& pc = p3Cards_[p3AnimOrder_[role]];
+        pc.role = role;
+        const bool visible = (role == 1) || (role == 0 && showLeft) || (role == 2 && showRight);
+        lv_obj_set_hidden(pc.card, !visible);
+        if (!visible || n == 0U) {
+            continue;
+        }
+        const int delta = role - 1;
+        const std::size_t idx = (selectedIndex_ + n + static_cast<std::size_t>(delta)) % n;
+        BindP3CardContent(pc, idx, role == 1);
+        int32_t x = 0, y = 0, w = 0, h = 0, wh = 0;
+        GetP3SlotRect(delta, x, y, w, h, wh);
+        PlaceP3CardAtRect(pc, x, y, w, h, wh);
+    }
+    if (!lv_obj_is_hidden(p3Cards_[p3AnimOrder_[1]].card)) {
+        lv_obj_move_foreground(p3Cards_[p3AnimOrder_[1]].card);
+    }
+    UpdateP3Dots();
+}
+
+void WorkbenchSlotPickerOverlay::StartP3Transition(std::size_t, std::size_t nextIdx, int dir) {
+    const std::size_t n = candidates_.size();
+    if (p3Row_ == nullptr || n < 3U || !motion::IsEnabled() || dir == 0) {
+        CancelP3Transition();
+        BindP3Carousel();
+        return;
+    }
+    if (overlay_ != nullptr) {
+        lv_obj_update_layout(overlay_);
+    }
+    // Snap any prior transition cleanly before queuing the next 1-card CoverFlow step.
+    if (p3AnimActive_) {
+        CancelP3Transition();
+        // Ensure card contents match the latest pre-step selection when spinning very quickly.
+        const std::size_t prevSel = (nextIdx + n - static_cast<std::size_t>((dir > 0) ? 1 : -1) + n) % n;
+        for (int role = 0; role < 3; ++role) {
+            const std::size_t idx = (prevSel + n + static_cast<std::size_t>(role - 1)) % n;
+            BindP3CardContent(p3Cards_[p3AnimOrder_[role]], idx, role == 1);
+        }
+    }
+
+    auto fillRect = [this](int pos, P3Rect& r) {
+        GetP3SlotRect(pos, r.x, r.y, r.w, r.h, r.wireH);
+    };
+
+    P3Card& cLeft = p3Cards_[p3AnimOrder_[0]];
+    P3Card& cCenter = p3Cards_[p3AnimOrder_[1]];
+    P3Card& cRight = p3Cards_[p3AnimOrder_[2]];
+    P3Card& cSpare = p3Cards_[p3AnimOrder_[3]];
+    lv_obj_set_hidden(cSpare.card, false);
+
+    if (dir > 0) {
+        // Browse right: existing cards glide smoothly left; new right card glides in from +2.
+        const std::size_t newRightIdx = (nextIdx + 1U) % n;
+        BindP3CardContent(cSpare, newRightIdx, false);
+        BindP3CardContent(cCenter, (nextIdx + n - 1U) % n, false);
+        BindP3CardContent(cRight, nextIdx, true);
+        fillRect(-1, p3From_[0]); fillRect(-2, p3To_[0]);
+        fillRect(0,  p3From_[1]); fillRect(-1, p3To_[1]);
+        fillRect(1,  p3From_[2]); fillRect(0,  p3To_[2]);
+        fillRect(2,  p3From_[3]); fillRect(1,  p3To_[3]);
+        lv_obj_move_foreground(cRight.card);
+    } else {
+        // Browse left: existing cards glide smoothly right; new left card glides in from -2.
+        const std::size_t newLeftIdx = (nextIdx + n - 1U) % n;
+        BindP3CardContent(cSpare, newLeftIdx, false);
+        BindP3CardContent(cCenter, (nextIdx + 1U) % n, false);
+        BindP3CardContent(cLeft, nextIdx, true);
+        fillRect(-1, p3From_[0]); fillRect(0,  p3To_[0]);
+        fillRect(0,  p3From_[1]); fillRect(1,  p3To_[1]);
+        fillRect(1,  p3From_[2]); fillRect(2,  p3To_[2]);
+        fillRect(-2, p3From_[3]); fillRect(-1, p3To_[3]);
+        lv_obj_move_foreground(cLeft.card);
+    }
+
+    p3AnimDir_ = dir;
+    p3AnimActive_ = true;
+    lv_obj_set_user_data(p3Row_, this);
+    P3AnimExecCb(p3Row_, 0);
+    UpdateP3Dots();
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, p3Row_);
+    lv_anim_set_exec_cb(&a, &P3AnimExecCb);
+    lv_anim_set_values(&a, 0, 1024);
+    lv_anim_set_duration(&a, 220U);
+    lv_anim_set_path_cb(&a, &motion::EaseOutCubic);
+    lv_anim_set_user_data(&a, this);
+    lv_anim_set_completed_cb(&a, &P3AnimDoneCb);
+    lv_anim_start(&a);
+}
+
 std::size_t WorkbenchSlotPickerOverlay::VisibleWireframeCardCount() const {
     if (p1Mode_) {
         return 0U;
     }
     std::size_t count = 0U;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         if (p3Cards_[i].card != nullptr && !lv_obj_is_hidden(p3Cards_[i].card)) {
             ++count;
         }
@@ -874,50 +1103,28 @@ void WorkbenchSlotPickerOverlay::SelectIndex(std::size_t index) {
         }
         p1TopRow_ = std::clamp<int32_t>(p1TopRow_, 0, maxTop);
         BindP1List();
-        RebuildP1Preview(selectedIndex_);
-        if (dir != 0 && previewHost_ != nullptr) {
-            motion::SlideInX(previewHost_, dir * 16, 160U);
+        if (dir == 0 || !motion::IsEnabled() || previewHost_ == nullptr) {
+            CancelP1SwapTimer();
+            RebuildP1Preview(selectedIndex_);
+            return;
         }
+        if (p1SwapTimer_ != nullptr) {
+            // Rapid scroll mid-exit: skip straight to latest preview with zero stale card.
+            CancelP1SwapTimer();
+            RebuildP1Preview(selectedIndex_);
+            return;
+        }
+        p1SwapDir_ = dir;
+        motion::SlideOutX(previewHost_, -dir * 18, 75U);
+        p1SwapTimer_ = lv_timer_create(&P1SwapTimerCb, 75U, this);
+        lv_timer_set_repeat_count(p1SwapTimer_, 1);
         return;
     }
-    BindP3Carousel();
-    if (dir != 0 && p3Row_ != nullptr) {
-        const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
-        const int32_t heroW = isWide ? 248 : 148;
-        const int32_t sideW = isWide ? 210 : 132;
-        const int32_t heroH = isWide ? 300 : 190;
-        const int32_t sideH = isWide ? 262 : 168;
-        const int32_t heroWireH = isWide ? 156 : 92;
-        const int32_t sideWireH = isWide ? 132 : 76;
-        const int32_t glidePx = isWide ? 84 : 52;
-        const uint32_t durMs = 210U;
-
-        // Keep row anchored; glide all visible cards from the previous slot direction while
-        // morphing the incoming center card from side->hero and outgoing side from hero->side.
-        motion::CancelTranslate(p3Row_);
-        const int outgoingSlot = (dir > 0) ? 0 : 2;
-        for (int slot = 0; slot < 3; ++slot) {
-            P3Card& pc = p3Cards_[slot];
-            if (pc.card == nullptr || lv_obj_is_hidden(pc.card)) {
-                continue;
-            }
-            const bool isCenter = (slot == 1);
-            const bool isOutgoing = (slot == outgoingSlot);
-            motion::SlideInX(pc.card, dir * glidePx, durMs);
-            if (isCenter) {
-                motion::AnimateWidthFromTo(pc.card, sideW, heroW, durMs);
-                motion::AnimateHeightFromTo(pc.card, sideH, heroH, durMs);
-                motion::AnimateHeightFromTo(pc.wireBox, sideWireH, heroWireH, durMs);
-            } else if (isOutgoing) {
-                motion::AnimateWidthFromTo(pc.card, heroW, sideW, durMs);
-                motion::AnimateHeightFromTo(pc.card, heroH, sideH, durMs);
-                motion::AnimateHeightFromTo(pc.wireBox, heroWireH, sideWireH, durMs);
-            } else {
-                motion::AnimateWidthFromTo(pc.card, sideW, sideW, 0U);
-                motion::AnimateHeightFromTo(pc.card, sideH, sideH, 0U);
-                motion::AnimateHeightFromTo(pc.wireBox, sideWireH, sideWireH, 0U);
-            }
-        }
+    if (dir != 0 && motion::IsEnabled() && candidates_.size() >= 3U) {
+        StartP3Transition(prevIdx, nextIdx, dir);
+    } else {
+        CancelP3Transition();
+        BindP3Carousel();
     }
 }
 
