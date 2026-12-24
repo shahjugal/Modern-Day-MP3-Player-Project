@@ -44,6 +44,7 @@
 #include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchHomeScreen.hpp"
 #include "workbench/WorkbenchLoadingOverlay.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchStatusBar.hpp"
 #include "workbench/WorkbenchTheme.hpp"
 #include "workbench/WorkbenchToast.hpp"
@@ -303,6 +304,7 @@ void BuildRootShell(Theme& theme, lv_obj_t*& outRoot, lv_obj_t*& outContentHost)
     lv_obj_set_width(outContentHost, LV_PCT(100));
     lv_obj_set_flex_grow(outContentHost, 1);
     lv_obj_add_style(outContentHost, theme.ScreenRoot(), LV_PART_MAIN);
+    lv_obj_set_style_clip_corner(outContentHost, true, LV_PART_MAIN);
     lv_obj_set_scrollable(outContentHost, false);
 }
 
@@ -473,6 +475,9 @@ std::unique_ptr<IScreen> MakeHomeRootScreen(
     cbs.onSelectApp = [&navigator, &uiCtx, &appRegistry](const char* appId) {
         LogInfo("Shell.Select", std::string("Selected: ") + (appId != nullptr ? appId : ""));
         QueueAppById(appId, appRegistry, navigator, uiCtx);
+    };
+    cbs.onCaptureLaunchOrigin = [&navigator](const LaunchRect& rect) {
+        navigator.SetNextLaunchOrigin(rect);
     };
     cbs.onGetSlotProviderId = [&settingsManager](HomeSlotKey key) {
         return GetConfiguredSlotId(settingsManager.Get(), key);
@@ -1083,6 +1088,10 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
             activeBar->SetBatteryPercent(simDevice.batteryPercent);
             activeBar->SetRestTimerText(workoutService.RestTimerBarText(),
                                         workoutService.IsRestPaused());
+            const bool motionOn = (uiCtx.style == player::core::UiStyle::Modern &&
+                                   !settingsManager.Get().reduce_motion);
+            motion::SetEnabled(motionOn);
+            navigator.SetAnimationsEnabled(motionOn);
             navigator.ResetToRoot(MakeHomeRootScreen(navigator, uiCtx, appRegistry, settingsManager,
                                                      logCapture, simDevice, telemetryCache));
             LogInfo("UI.SwitchStyle",
@@ -1229,15 +1238,21 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                                         classicTheme, states.music, states.settings);
     settingsPresenter.SetSystemStats(&sysStats);
 
+    Navigator* navPtr = nullptr;
     auto prevClickSound = std::make_shared<player::core::KeyClickSound>(
         settingsManager.Get().key_click_sound);
     auto applyPolicySettings = [&settingsManager, &input, &wbTheme, &classicTheme, &playback,
-                                &fileSink, &states, &audioOutput, &workoutService,
+                                &fileSink, &states, &audioOutput, &workoutService, &navPtr,
                                 prevClickSound]() {
         const auto& cfg = settingsManager.Get();
         input.SetLongPressThresholdMs(cfg.long_press_ms);
         wbTheme.SetLargeText(cfg.large_text);
         classicTheme.SetLargeText(cfg.large_text);
+        const bool motionOn = (cfg.ui_style == player::core::UiStyle::Modern && !cfg.reduce_motion);
+        motion::SetEnabled(motionOn);
+        if (navPtr != nullptr) {
+            navPtr->SetAnimationsEnabled(motionOn);
+        }
         lv_display_t* disp = lv_display_get_default();
         if (disp != nullptr) {
             lv_display_set_rotation(disp, cfg.screen_rotated ? LV_DISPLAY_ROTATION_180
@@ -1427,7 +1442,6 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
 
     // Declare router, registry, modules, and system providers BEFORE Navigator so reverse stack
     // destruction always destroys active WorkbenchHomeScreen views before any module/provider.
-    Navigator* navPtr = nullptr;
     HomeTelemetryCache telemetryCache{};
     MediaSessionRouter mediaRouter;
     AppRegistry appRegistry;
@@ -1491,6 +1505,12 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                                                        : static_cast<IStatusBar&>(classicBar);
     Navigator navigator(app, input, classicTheme, initialBar, contentHost);
     navPtr = &navigator;
+    {
+        const bool motionOn = (uiCtx.style == player::core::UiStyle::Modern &&
+                               !settingsManager.Get().reduce_motion);
+        motion::SetEnabled(motionOn);
+        navigator.SetAnimationsEnabled(motionOn);
+    }
     navigator.SetInputInterceptCallback([&power, &app, &loadingOverlay, &settingsManager,
                                          &workoutTransfer,
                                          &pending](player::platform::InputEvent ev) {

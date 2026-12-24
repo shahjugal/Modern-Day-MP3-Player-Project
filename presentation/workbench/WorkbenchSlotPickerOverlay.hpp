@@ -124,6 +124,7 @@ private:
     lv_timer_t* debounceTimer_ = nullptr;
 
     P3Card p3Cards_[3]{};
+    lv_obj_t* p3Row_ = nullptr;
     lv_obj_t* dotsRow_ = nullptr;
     lv_obj_t* pageCountLbl_ = nullptr;
     SentinelRing ring_;

@@ -46,6 +46,7 @@ void SettingsPresenter::ApplyLoadedSettings() {
     viewState_.clockTimezone = s.clock_timezone;
     viewState_.clockManualOffsetMin = s.clock_manual_offset_min;
     viewState_.largeText = s.large_text;
+    viewState_.reduceMotion = s.reduce_motion;
     viewState_.screenRotated = s.screen_rotated;
     viewState_.showStatusBatteryPct = s.show_status_battery_pct;
     viewState_.showStatusSd = s.show_status_sd;
@@ -304,6 +305,17 @@ void SettingsPresenter::OnToggleLargeText() {
     viewState_.ToggleLargeText();
     core::UserSettings next = manager_.Get();
     next.large_text = viewState_.largeText;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
+    }
+}
+
+void SettingsPresenter::OnToggleReduceMotion() {
+    viewState_.ToggleReduceMotion();
+    core::UserSettings next = manager_.Get();
+    next.reduce_motion = viewState_.reduceMotion;
     manager_.Update(next);
     PersistAndRecordToast();
     if (observer_ != nullptr) {

@@ -1,4 +1,5 @@
 #include "workbench/WorkbenchToast.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 
 #include <lvgl.h>
 
@@ -30,6 +31,7 @@ WorkbenchToast::~WorkbenchToast() {
     timer_ = nullptr;
     if (pill_ != nullptr && lv_is_initialized()) {
         lv_anim_delete(pill_, &WorkbenchToast::FadeExecCb);
+        motion::CancelTranslate(pill_);
         lv_obj_delete(pill_);
     }
     pill_ = nullptr;
@@ -72,6 +74,7 @@ void WorkbenchToast::Show(const std::string& message, ToastKind kind, uint32_t d
     lv_label_set_text(label_, message.c_str());
     lv_obj_set_hidden(pill_, false);
     lv_obj_move_foreground(pill_);
+    motion::SlideInY(pill_, 12, motion::kToastSlideMs);
 
     if (timer_ != nullptr) {
         lv_timer_delete(timer_);
@@ -87,6 +90,7 @@ void WorkbenchToast::Hide() {
     timer_ = nullptr;
     if (pill_ != nullptr && lv_is_initialized()) {
         lv_anim_delete(pill_, &WorkbenchToast::FadeExecCb);
+        motion::CancelTranslate(pill_);
         lv_obj_set_hidden(pill_, true);
     }
 }
@@ -104,6 +108,7 @@ void WorkbenchToast::StartFadeOut() {
     lv_anim_set_user_data(&a, this);
     lv_anim_set_completed_cb(&a, &WorkbenchToast::FadeDoneCb);
     lv_anim_start(&a);
+    motion::SlideOutY(pill_, 8, 220U, nullptr, nullptr);
 }
 
 void WorkbenchToast::HideTimerCb(lv_timer_t* timer) {
@@ -121,6 +126,7 @@ void WorkbenchToast::FadeExecCb(void* obj, int32_t value) {
 void WorkbenchToast::FadeDoneCb(lv_anim_t* anim) {
     auto* self = static_cast<WorkbenchToast*>(lv_anim_get_user_data(anim));
     if (self != nullptr && self->pill_ != nullptr) {
+        motion::CancelTranslate(self->pill_);
         lv_obj_set_hidden(self->pill_, true);
         lv_obj_set_style_opa(self->pill_, LV_OPA_COVER, LV_PART_MAIN);
     }

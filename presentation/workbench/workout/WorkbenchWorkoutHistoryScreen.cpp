@@ -7,6 +7,7 @@
 #include "common/components/SentinelRing.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
 namespace player::presentation {
@@ -77,6 +78,7 @@ public:
             showingDetail_ = false;
             confirmDelete_ = false;
             detailBanner_.clear();
+            slideDir_ = -1;
             pendingRebuild_ = true;
             return true;
         }
@@ -161,6 +163,7 @@ private:
     }
 
     void Populate() {
+        motion::CancelTranslate(root_);
         ring_.Detach(/*deleteWidgets=*/false);
         rows_.clear();
         detailFocusables_.clear();
@@ -282,6 +285,12 @@ private:
                             pendingRebuild_ = true;
                         }, detailFocusables_, isQvga);
             ReplaceGroup(group_, detailFocusables_);
+            if (slideDir_ != 0) {
+                motion::SlideInX(
+                    root_, slideDir_ * std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
+                    motion::kPageSlideMs);
+                slideDir_ = 0;
+            }
             return;
         }
 
@@ -363,12 +372,19 @@ private:
             const auto& hist = service_.History();
             if (idx < hist.size() && service_.LoadSessionDetail(hist[idx], detail_)) {
                 showingDetail_ = true;
+                slideDir_ = 1;
                 pendingRebuild_ = true;
             }
         };
         ring_.Attach(root_, group_, SentinelBoundaryMode::Clamp, std::move(cbs));
         ring_.FocusRow(std::min(selectedRow_, service_.History().size() - 1U));
         UpdateWindow();
+        if (slideDir_ != 0) {
+            motion::SlideInX(
+                root_, slideDir_ * std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
+                motion::kPageSlideMs);
+            slideDir_ = 0;
+        }
     }
 
     WorkbenchTheme& theme_;
@@ -388,6 +404,7 @@ private:
     bool showingDetail_ = false;
     bool confirmDelete_ = false;
     bool pendingRebuild_ = false;
+    int8_t slideDir_ = 0;
     std::string detailBanner_;
     uint32_t detailBannerHex_ = 0x22C55EU;
     core::WorkoutSession detail_{};

@@ -10,6 +10,7 @@
 #include "application/workout/WorkoutService.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchTheme.hpp"
 #include "workbench/workout/WorkbenchBodyPartIcons.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
@@ -30,6 +31,8 @@ struct BodyPartPickerState {
     core::BodyPart selectedPart = core::BodyPart::Chest;
     std::size_t savedGridFocus = 0U;
     bool suppressPageFlip = false;
+    int8_t pageAnimDir = 0;     // -1 = prev page, +1 = next page, 0 = none
+    bool sheetOpenAnim = false; // True when popup opens from bottom (modal sheet feel).
 };
 
 struct PageFlipBinding {
@@ -48,6 +51,7 @@ inline void PageFlipFocusCb(lv_event_t* e) {
         return;
     }
     b->state->suppressPageFlip = true;
+    b->state->pageAnimDir = (b->targetPage > b->state->page) ? 1 : -1;
     b->state->page = b->targetPage;
     b->state->savedGridFocus = b->targetFocus;
     if (b->onNeedRebuild) {
@@ -131,6 +135,7 @@ inline void PopulateBodyPartPicker(
             if (enabled) {
                 BindClick(btn, [&st, targetPage, onNeedRebuild]() {
                     st.suppressPageFlip = true;
+                    st.pageAnimDir = (targetPage > st.page) ? 1 : -1;
                     st.page = targetPage;
                     st.savedGridFocus = 0U;
                     if (onNeedRebuild) onNeedRebuild();
@@ -208,6 +213,7 @@ inline void PopulateBodyPartPicker(
                     st.selectedAll = spec.isAll;
                     st.selectedPart = spec.part;
                     st.showingList = true;
+                    st.pageAnimDir = 1;
                     if (onNeedRebuild) onNeedRebuild();
                 });
                 outFocusables.push_back(tile);
@@ -253,6 +259,17 @@ inline void PopulateBodyPartPicker(
             }
             st.suppressPageFlip = false;
         }
+        if (st.sheetOpenAnim) {
+            st.sheetOpenAnim = false;
+            st.pageAnimDir = 0;
+            motion::SlideInY(host, profile.height > 0U ? static_cast<int32_t>(profile.height) : 240,
+                             motion::kSheetInMs);
+        } else if (st.pageAnimDir != 0) {
+            const int32_t dir = st.pageAnimDir;
+            st.pageAnimDir = 0;
+            motion::SlideInX(host, dir * std::max<int32_t>(48, static_cast<int32_t>(profile.width) / 2),
+                             motion::kPageSlideMs);
+        }
         (void)onCancel;
         return;
     }
@@ -264,6 +281,7 @@ inline void PopulateBodyPartPicker(
     MakeIconPillBtn(hdr, theme, MediaIcon::ChevronLeft, "Groups", false, false,
                     [&st, onNeedRebuild]() {
                         st.showingList = false;
+                        st.pageAnimDir = -1;
                         if (onNeedRebuild) onNeedRebuild();
                     },
                     outFocusables, isQvga);
@@ -315,6 +333,12 @@ inline void PopulateBodyPartPicker(
         if (!outFocusables.empty()) {
             lv_group_focus_obj(outFocusables.front());
         }
+    }
+    if (st.pageAnimDir != 0) {
+        const int32_t dir = st.pageAnimDir;
+        st.pageAnimDir = 0;
+        motion::SlideInX(host, dir * std::max<int32_t>(48, static_cast<int32_t>(profile.width) / 2),
+                         motion::kPageSlideMs);
     }
 }
 

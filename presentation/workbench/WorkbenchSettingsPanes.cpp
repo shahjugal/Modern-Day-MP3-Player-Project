@@ -188,6 +188,7 @@ void WorkbenchSettingsScreen::BuildDisplayPane() {
     AddKvActionRow("Timezone", settings_.ClockTimezoneText(), kActCycleTimezone);
     AddKvActionRow("Clock Offset", settings_.ClockManualOffsetText(), kActStepClockOffset);
     AddKvActionRow("Text Size", settings_.largeText ? "Large" : "Normal", kActToggleLargeText);
+    AddKvActionRow("Reduce Motion", settings_.reduceMotion ? "ON" : "OFF", kActToggleReduceMotion);
     AddKvActionRow("Screen Rotation", settings_.screenRotated ? "180\xC2\xB0" : "0\xC2\xB0",
                    kActToggleRotation);
     AddKvActionRow("Status: Battery %", settings_.showStatusBatteryPct ? "ON" : "OFF",

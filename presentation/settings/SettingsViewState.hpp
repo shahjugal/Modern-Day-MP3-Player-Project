@@ -40,6 +40,7 @@ struct SettingsViewState {
     int16_t clockManualOffsetMin = 0;
 
     bool largeText = false;
+    bool reduceMotion = false;
     bool screenRotated = false;
     bool showStatusBatteryPct = true;
     bool showStatusSd = true;
@@ -134,6 +135,7 @@ struct SettingsViewState {
     std::string ClockManualOffsetText() const;
 
     void ToggleLargeText();
+    void ToggleReduceMotion();
     void ToggleScreenRotated();
     void ToggleShowStatusBatteryPct();
     void ToggleShowStatusSd();

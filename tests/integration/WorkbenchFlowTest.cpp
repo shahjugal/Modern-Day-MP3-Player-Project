@@ -2,6 +2,7 @@
 #include <lvgl.h>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -46,6 +47,7 @@
 #include "workbench/WorkbenchSlotPickerOverlay.hpp"
 #include "workbench/WorkbenchLoadingOverlay.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchMusicListScreens.hpp"
 #include "workbench/WorkbenchNowPlayingScreen.hpp"
 #include "workbench/WorkbenchSettingsScreen.hpp"
@@ -2359,6 +2361,191 @@ TEST(WorkbenchFlowTest, StatusBarRestPillHidesVolumeOnNarrowPresetsOnly) {
     bar.SetRestTimerText("", false);
     EXPECT_TRUE(lv_obj_is_hidden(restPill));
     EXPECT_FALSE(lv_obj_is_hidden(volLabel));
+}
+
+TEST(WorkbenchFlowTest, NavigatorAnimationsLaunchZoomCancelSafetyAndReduceMotion) {
+    struct MotionGuard {
+        bool prev = motion::IsEnabled();
+        ~MotionGuard() { motion::SetEnabled(prev); }
+    } motionGuard;
+
+    class DummyAnimScreen final : public IScreen {
+    public:
+        DummyAnimScreen(std::string title, int* destroyCount)
+            : title_(std::move(title)), destroyCount_(destroyCount) {}
+        ~DummyAnimScreen() override { DestroyView(); }
+
+        std::string Title() const override { return title_; }
+        void BuildView(lv_obj_t* root, const core::DisplayProfile&) override {
+            group_ = lv_group_create();
+            btns_.clear();
+            for (int i = 0; i < 4; ++i) {
+                lv_obj_t* b = lv_button_create(root);
+                lv_obj_set_size(b, 80, 24);
+                lv_group_add_obj(group_, b);
+                btns_.push_back(b);
+            }
+            if (!btns_.empty()) {
+                lv_group_focus_obj(btns_[std::min(focus_, btns_.size() - 1U)]);
+            }
+        }
+        void DestroyView() override {
+            if (group_ != nullptr && lv_is_initialized()) {
+                lv_group_delete(group_);
+                if (destroyCount_ != nullptr) {
+                    ++(*destroyCount_);
+                }
+            }
+            group_ = nullptr;
+            btns_.clear();
+        }
+        lv_group_t* Group() const override { return group_; }
+        std::size_t FocusIndex() const override {
+            if (group_ == nullptr) {
+                return focus_;
+            }
+            lv_obj_t* cur = lv_group_get_focused(group_);
+            for (std::size_t i = 0; i < btns_.size(); ++i) {
+                if (btns_[i] == cur) {
+                    return i;
+                }
+            }
+            return focus_;
+        }
+        void SetFocusIndex(std::size_t index) override {
+            if (btns_.empty()) {
+                focus_ = 0U;
+                return;
+            }
+            focus_ = std::min(index, btns_.size() - 1U);
+            if (group_ != nullptr) {
+                lv_group_focus_obj(btns_[focus_]);
+            }
+        }
+        void OnResize(const core::DisplayProfile&) override {}
+
+    private:
+        std::string title_;
+        int* destroyCount_ = nullptr;
+        lv_group_t* group_ = nullptr;
+        std::vector<lv_obj_t*> btns_;
+        std::size_t focus_ = 0U;
+    };
+
+    auto pumpUntilSettled = [](Navigator& nav, int maxSteps = 45) {
+        for (int i = 0; i < maxSteps && nav.IsAnimating(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            lv_timer_handler();
+        }
+        lv_timer_handler();
+    };
+
+    HeadlessHarness h(480, 320);
+    ASSERT_TRUE(h.display.IsInitialized());
+    WorkbenchStatusBar bar(h.root, h.wbTheme, h.app.State().displayProfile);
+    Navigator nav(h.app, h.input, h.classicTheme, bar, h.host);
+
+    motion::SetEnabled(true);
+    nav.SetAnimationsEnabled(true);
+
+    int rootDestroys = 0;
+    int childDestroys = 0;
+    nav.ResetToRoot(std::make_unique<DummyAnimScreen>("Home", &rootDestroys));
+    EXPECT_FALSE(nav.IsAnimating());
+    nav.Current()->SetFocusIndex(2U);
+
+    // 1. Push parallax settles cleanly and tears down outgoing view.
+    nav.Push(std::make_unique<DummyAnimScreen>("Albums", &childDestroys));
+    EXPECT_TRUE(nav.IsAnimating());
+    EXPECT_EQ(nav.Depth(), 2U);
+    pumpUntilSettled(nav);
+    EXPECT_FALSE(nav.IsAnimating());
+    EXPECT_EQ(rootDestroys, 1);
+
+    // 2. Pop parallax settles cleanly and restores prior focus.
+    ASSERT_TRUE(nav.Pop());
+    EXPECT_TRUE(nav.IsAnimating());
+    EXPECT_EQ(nav.Depth(), 1U);
+    pumpUntilSettled(nav);
+    EXPECT_FALSE(nav.IsAnimating());
+    EXPECT_EQ(childDestroys, 1);
+    EXPECT_EQ(nav.Current()->FocusIndex(), 2U);
+
+    // 3. Launch zoom expands on open and shrinks back on close.
+    LaunchRect origin{};
+    origin.x = 12;
+    origin.y = 14;
+    origin.w = 88;
+    origin.h = 88;
+    origin.tintHex = 0x1E293BU;
+    origin.valid = true;
+    nav.SetNextLaunchOrigin(origin);
+    nav.Push(std::make_unique<DummyAnimScreen>("Workout", &childDestroys));
+    EXPECT_TRUE(nav.IsAnimating());
+    pumpUntilSettled(nav);
+    EXPECT_FALSE(nav.IsAnimating());
+    ASSERT_TRUE(nav.Pop());
+    EXPECT_TRUE(nav.IsAnimating());
+    pumpUntilSettled(nav);
+    EXPECT_FALSE(nav.IsAnimating());
+
+    // 4. Rapid mid-flight cancel safety: Push-in-Push, Pop-in-Pop, ResizeActive, ResetToRoot.
+    nav.Push(std::make_unique<DummyAnimScreen>("A", &childDestroys));
+    EXPECT_TRUE(nav.IsAnimating());
+    nav.Push(std::make_unique<DummyAnimScreen>("B", &childDestroys));
+    EXPECT_EQ(nav.Depth(), 3U);
+    EXPECT_TRUE(nav.IsAnimating());
+    ASSERT_TRUE(nav.Pop());
+    EXPECT_EQ(nav.Depth(), 2U);
+    EXPECT_TRUE(nav.IsAnimating());
+    h.app.ApplyDisplayPreset(320, 240);
+    nav.ResizeActive(h.app.State().displayProfile);
+    EXPECT_FALSE(nav.IsAnimating());
+    EXPECT_EQ(nav.Depth(), 2U);
+    nav.Push(std::make_unique<DummyAnimScreen>("C", &childDestroys));
+    EXPECT_TRUE(nav.IsAnimating());
+    nav.ResetToRoot(std::make_unique<DummyAnimScreen>("Home2", &rootDestroys));
+    EXPECT_FALSE(nav.IsAnimating());
+    EXPECT_EQ(nav.Depth(), 1U);
+
+    // 5. Reduce Motion disables all transition animations immediately.
+    motion::SetEnabled(false);
+    nav.SetAnimationsEnabled(false);
+    nav.SetNextLaunchOrigin(origin);
+    nav.Push(std::make_unique<DummyAnimScreen>("Instant", &childDestroys));
+    EXPECT_FALSE(nav.IsAnimating());
+    EXPECT_EQ(nav.Depth(), 2U);
+    ASSERT_TRUE(nav.Pop());
+    EXPECT_FALSE(nav.IsAnimating());
+    EXPECT_EQ(nav.Depth(), 1U);
+
+    // 6. Slot picker overlay animates safely in both P1 (QVGA) and P3 (Standard) modes.
+    motion::SetEnabled(true);
+    AppRegistry reg;
+    DummyInfoProvider p1("test.p1");
+    reg.RegisterSystemSlotProvider(&p1);
+    lv_group_t* grp = lv_group_create();
+    {
+        SlotPickerOptions opts{};
+        opts.slotSize = HomeSlotSize::WidgetLarge;
+        WorkbenchSlotPickerOverlay qvgaPicker(h.host, grp, h.wbTheme, reg,
+                                              core::DisplayProfile::FromDimensions(320, 240),
+                                              opts);
+        qvgaPicker.SelectIndex(1U);
+        qvgaPicker.SelectIndex(0U);
+        lv_timer_handler();
+    }
+    {
+        SlotPickerOptions opts{};
+        opts.slotSize = HomeSlotSize::WidgetLarge;
+        WorkbenchSlotPickerOverlay stdPicker(h.host, grp, h.wbTheme, reg,
+                                             core::DisplayProfile::FromDimensions(480, 320),
+                                             opts);
+        stdPicker.SelectIndex(1U);
+        stdPicker.SelectIndex(0U);
+        lv_timer_handler();
+    }
+    lv_group_delete(grp);
 }
 
 }  // namespace

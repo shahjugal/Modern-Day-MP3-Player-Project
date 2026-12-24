@@ -239,6 +239,7 @@ bool ApplySettingField(const std::string& key, const std::string& value, UserSet
         return true;
     }
     if (key == "large_text") return ParseBoolSetting(value, out.large_text, ctx);
+    if (key == "reduce_motion") return ParseBoolSetting(value, out.reduce_motion, ctx);
     if (key == "screen_rotated") return ParseBoolSetting(value, out.screen_rotated, ctx);
     if (key == "show_status_battery_pct") return ParseBoolSetting(value, out.show_status_battery_pct, ctx);
     if (key == "show_status_sd") return ParseBoolSetting(value, out.show_status_sd, ctx);
@@ -511,6 +512,7 @@ std::vector<uint8_t> SerializeSettings(const UserSettings& s) {
         << "clock_timezone=" << ToString(s.clock_timezone) << "\n"
         << "clock_manual_offset_min=" << static_cast<int>(s.clock_manual_offset_min) << "\n"
         << "large_text=" << (s.large_text ? "true" : "false") << "\n"
+        << "reduce_motion=" << (s.reduce_motion ? "true" : "false") << "\n"
         << "screen_rotated=" << (s.screen_rotated ? "true" : "false") << "\n"
         << "show_status_battery_pct=" << (s.show_status_battery_pct ? "true" : "false") << "\n"
         << "show_status_sd=" << (s.show_status_sd ? "true" : "false") << "\n"

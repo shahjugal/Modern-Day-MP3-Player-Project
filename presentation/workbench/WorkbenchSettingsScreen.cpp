@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchScrollHelper.hpp"
 
 namespace player::presentation {
@@ -257,6 +258,7 @@ void WorkbenchSettingsScreen::SyncFromState() {
             // Do NOT touch group_ while browsing categories — prevents LVGL from
             // auto-focusing index 0 ("Display") on group rebuild.
             RebuildDetailPane(/*refreshGroup=*/false);
+            motion::SlideInX(detailHost_, 18, 140U);
         }
         return;
     }
@@ -713,6 +715,8 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
         presenter_.OnStepClockManualOffset();
     } else if (actionId == kActToggleLargeText) {
         presenter_.OnToggleLargeText();
+    } else if (actionId == kActToggleReduceMotion) {
+        presenter_.OnToggleReduceMotion();
     } else if (actionId == kActToggleRotation) {
         presenter_.OnToggleScreenRotated();
     } else if (actionId == kActToggleStatusBatPct) {

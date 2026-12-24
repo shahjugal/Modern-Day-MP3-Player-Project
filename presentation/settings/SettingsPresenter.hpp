@@ -49,6 +49,7 @@ public:
     void OnCycleClockTimezone();
     void OnStepClockManualOffset();
     void OnToggleLargeText();
+    void OnToggleReduceMotion();
     void OnToggleScreenRotated();
     void OnToggleShowStatusBatteryPct();
     void OnToggleShowStatusSd();

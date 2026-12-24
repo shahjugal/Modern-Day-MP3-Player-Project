@@ -90,6 +90,9 @@ TEST(SettingsViewStateTest, CyclesWallpaperSurfaceLogLevelAndPerAppControls) {
     state.CycleClockTimezone();
     EXPECT_EQ(state.clockTimezone, core::ClockTimezone::Ist);
 
+    EXPECT_FALSE(state.reduceMotion);
+    state.ToggleReduceMotion();
+    EXPECT_TRUE(state.reduceMotion);
     state.CycleMaxVolumeCap();
     EXPECT_EQ(state.maxVolumeCap, 70u);
     state.volumePercent = 90;

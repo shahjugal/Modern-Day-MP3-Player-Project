@@ -67,6 +67,7 @@ enum SettingsActionId {
     kActWorkoutExportJson = 55,
     kActWorkoutExportCsv = 56,
     kActWorkoutOpenImport = 57,
+    kActToggleReduceMotion = 58,
 };
 
 struct SettingsBinding {

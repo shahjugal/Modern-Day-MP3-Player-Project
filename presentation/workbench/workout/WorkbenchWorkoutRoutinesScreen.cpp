@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
 namespace player::presentation {
@@ -74,6 +75,7 @@ public:
         if (!selectedId_.empty()) {
             confirmDelete_ = false;
             selectedId_.clear();
+            slideDir_ = -1;
             pendingRebuild_ = true;
             return true;
         }
@@ -111,6 +113,7 @@ public:
 
 private:
     void Populate() {
+        motion::CancelTranslate(root_);
         focusables_.clear();
         lv_obj_clean(root_);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
@@ -207,6 +210,12 @@ private:
             }
 
             ReplaceGroup(group_, focusables_);
+            if (slideDir_ != 0) {
+                motion::SlideInX(
+                    root_, slideDir_ * std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
+                    motion::kPageSlideMs);
+                slideDir_ = 0;
+            }
             return;
         }
 
@@ -232,6 +241,7 @@ private:
                                                 [this, id]() {
                                                     selectedId_ = id;
                                                     confirmDelete_ = false;
+                                                    slideDir_ = 1;
                                                     pendingRebuild_ = true;
                                                 },
                                                 focusables_, false, MediaIcon::Count, true);
@@ -248,6 +258,7 @@ private:
                               [this, id]() {
                                   selectedId_ = id;
                                   confirmDelete_ = false;
+                                  slideDir_ = 1;
                                   pendingRebuild_ = true;
                               },
                               focusables_, isQvga, MediaIcon::Count, true);
@@ -255,6 +266,12 @@ private:
         }
 
         ReplaceGroup(group_, focusables_);
+        if (slideDir_ != 0) {
+            motion::SlideInX(
+                root_, slideDir_ * std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
+                motion::kPageSlideMs);
+            slideDir_ = 0;
+        }
     }
 
     WorkbenchTheme& theme_;
@@ -268,6 +285,7 @@ private:
     std::string selectedId_;
     bool confirmDelete_ = false;
     bool pendingRebuild_ = false;
+    int8_t slideDir_ = 0;
     bool pendingNav_ = false;
     WorkoutRoute pendingRoute_ = WorkoutRoute::Active;
     bool pendingEdit_ = false;

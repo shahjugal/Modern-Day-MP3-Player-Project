@@ -273,6 +273,7 @@ std::string SettingsViewState::ClockManualOffsetText() const {
 }
 
 void SettingsViewState::ToggleLargeText() { largeText = !largeText; }
+void SettingsViewState::ToggleReduceMotion() { reduceMotion = !reduceMotion; }
 void SettingsViewState::ToggleScreenRotated() { screenRotated = !screenRotated; }
 void SettingsViewState::ToggleShowStatusBatteryPct() {
     showStatusBatteryPct = !showStatusBatteryPct;

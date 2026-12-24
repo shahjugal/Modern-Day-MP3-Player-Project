@@ -8,6 +8,7 @@
 
 #include "domain/workout/WorkoutUnits.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/workout/WorkbenchBodyPartPicker.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
@@ -464,7 +465,14 @@ private:
             const uint32_t rem = active ? std::min(service_.RestRemainingMs(), dur) : 0U;
             const int32_t val =
                 static_cast<int32_t>((static_cast<uint64_t>(rem) * 1000ULL) / dur);
-            lv_arc_set_value(restArc_, val);
+            motion::AnimateArcValue(restArc_, val, motion::kArcSmoothMs);
+            const uint32_t remSec = active ? ((rem + 999U) / 1000U) : 0U;
+            if (active && remSec >= 1U && remSec <= 3U && remSec != lastPulseSec_) {
+                lastPulseSec_ = remSec;
+                motion::PulseArcWidth(restArc_, lastArcWidth_, 2);
+            } else if (!active || remSec > 3U) {
+                lastPulseSec_ = 0U;
+            }
         }
         if (editTarget_ != EditTarget::None && editAnchor_ != nullptr) {
             const auto& cp = service_.Active();
@@ -553,6 +561,7 @@ private:
                     }, focusables_, isQvga);
         ReplaceGroup(group_, focusables_);
         SetFocusIndex(0U);
+        motion::SlideInY(root_, static_cast<int32_t>(profile_.height / 2U), motion::kSheetInMs);
     }
 
     void PopulateEmptyFinish(bool isQvga) {
@@ -570,6 +579,7 @@ private:
         }, focusables_, isQvga);
         ReplaceGroup(group_, focusables_);
         SetFocusIndex(0U);
+        motion::SlideInY(root_, static_cast<int32_t>(profile_.height / 2U), motion::kSheetInMs);
     }
 
     void PopulateSummary(bool isQvga) {
@@ -597,6 +607,7 @@ private:
                     focusables_, isQvga);
         ReplaceGroup(group_, focusables_);
         SetFocusIndex(0U);
+        motion::SlideInY(root_, static_cast<int32_t>(profile_.height / 2U), motion::kSheetInMs);
     }
 
     lv_obj_t* MakeCellButton(lv_obj_t* parent, const char* text, int32_t widthPx, bool grow,
@@ -641,6 +652,7 @@ private:
     }
 
     void Populate() {
+        motion::CancelTranslate(root_);
         ClearWidgetPtrs();
         lv_obj_clean(root_);
 
@@ -756,6 +768,7 @@ private:
         makeNavBtn(MediaIcon::ChevronLeft, hasPrev, false, [this]() {
             trashRowIdx_ = -1;
             cellMode_ = false;
+            exAnimDir_ = -1;
             if (templateMode_) {
                 if (draftExIdx_ > 0U) --draftExIdx_;
             } else {
@@ -778,12 +791,14 @@ private:
         makeNavBtn(MediaIcon::Plus, true, true, [this]() {
             showPicker_ = true;
             picker_.showingList = false;
+            picker_.sheetOpenAnim = true;
             RequestRebuild(FocusToken::Picker, 0, 0);
         }, true);
 
         makeNavBtn(MediaIcon::ChevronRight, hasNext, false, [this]() {
             trashRowIdx_ = -1;
             cellMode_ = false;
+            exAnimDir_ = 1;
             if (templateMode_) {
                 if (draftExIdx_ + 1U < draft_.exercises.size()) ++draftExIdx_;
             } else {
@@ -1070,6 +1085,7 @@ private:
                     if (focusToken_ == FocusToken::Trash) {
                         rowFocusObj_ = tr;
                     }
+                    motion::SlideInX(tr, 18, motion::kTrashSlideMs);
                     focusables_.push_back(tr);
                 }
             }
@@ -1121,6 +1137,11 @@ private:
         } else {
             MakeBannerCard(list, theme_, "Tap + above to pick your first exercise.",
                            theme_.MutedHex());
+        }
+        if (exAnimDir_ != 0) {
+            motion::SlideInX(list, exAnimDir_ * 38, motion::kPageSlideMs);
+            motion::SlideInX(titleLbl, exAnimDir_ * 24, motion::kPageSlideMs);
+            exAnimDir_ = 0;
         }
 
         // ---- Right Pane (28%) ----
@@ -1244,6 +1265,7 @@ private:
             // Active Mode Right Pane: circular grey-accent rest ring, -step | Skip | +step, Pause, Finish, HH:MM:SS
             const int32_t ringSz = isQvga ? 70 : (isWide ? 132 : (isNarrow ? 74 : 96));
             const int32_t arcW = isQvga ? 5 : (isWide ? 8 : (isNarrow ? 5 : 6));
+            lastArcWidth_ = arcW;
             lv_obj_t* ringWrap = lv_obj_create(rightPane);
             lv_obj_set_size(ringWrap, ringSz, ringSz);
             lv_obj_set_style_bg_opa(ringWrap, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -1462,6 +1484,9 @@ private:
     std::size_t lastExCount_ = 0U;
     std::size_t lastExIdx_ = 0U;
     std::size_t lastSetCount_ = 0U;
+    int8_t exAnimDir_ = 0;
+    int32_t lastArcWidth_ = 5;
+    uint32_t lastPulseSec_ = 0U;
 
     core::WorkoutSession summary_{};
     std::vector<std::string> summaryPrs_;

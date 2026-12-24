@@ -10,6 +10,7 @@
 #include "workbench/WorkbenchGaussianBlur.hpp"
 #include "workbench/WorkbenchImageBuffer.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 
 namespace player::presentation {
 
@@ -173,6 +174,7 @@ WorkbenchSlotPickerOverlay::WorkbenchSlotPickerOverlay(lv_obj_t* root, lv_group_
         BuildP3Layout();
     }
     ring_.FocusRow(selectedIndex_);
+    motion::SlideInY(overlay_, static_cast<int32_t>(ovH), motion::kSheetInMs);
 }
 
 WorkbenchSlotPickerOverlay::~WorkbenchSlotPickerOverlay() {
@@ -551,6 +553,7 @@ void WorkbenchSlotPickerOverlay::RebuildP1Preview(std::size_t index) {
 void WorkbenchSlotPickerOverlay::BuildP3Layout() {
     const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
     lv_obj_t* row = lv_obj_create(overlay_);
+    p3Row_ = row;
     lv_obj_set_width(row, LV_PCT(100));
     lv_obj_set_flex_grow(row, 1);
     lv_obj_set_height(row, 0);
@@ -851,7 +854,15 @@ void WorkbenchSlotPickerOverlay::SelectIndex(std::size_t index) {
     if (candidates_.empty()) {
         return;
     }
-    selectedIndex_ = std::min(index, candidates_.size() - 1U);
+    const std::size_t prevIdx = selectedIndex_;
+    const std::size_t nextIdx = std::min(index, candidates_.size() - 1U);
+    int dir = 0;
+    if (nextIdx != prevIdx) {
+        const bool wrapFwd = (prevIdx + 1U == candidates_.size() && nextIdx == 0U);
+        const bool wrapBack = (prevIdx == 0U && nextIdx + 1U == candidates_.size());
+        dir = (wrapFwd || (!wrapBack && nextIdx > prevIdx)) ? 1 : -1;
+    }
+    selectedIndex_ = nextIdx;
     if (p1Mode_) {
         const int32_t poolSz = static_cast<int32_t>(std::max<std::size_t>(1U, p1Pool_.size()));
         const int32_t maxTop =
@@ -864,9 +875,15 @@ void WorkbenchSlotPickerOverlay::SelectIndex(std::size_t index) {
         p1TopRow_ = std::clamp<int32_t>(p1TopRow_, 0, maxTop);
         BindP1List();
         RebuildP1Preview(selectedIndex_);
+        if (dir != 0 && previewHost_ != nullptr) {
+            motion::SlideInX(previewHost_, dir * 28, motion::kCarouselSlideMs);
+        }
         return;
     }
     BindP3Carousel();
+    if (dir != 0 && p3Row_ != nullptr) {
+        motion::SlideInX(p3Row_, dir * 36, motion::kCarouselSlideMs);
+    }
 }
 
 void WorkbenchSlotPickerOverlay::ConfirmSelected() {

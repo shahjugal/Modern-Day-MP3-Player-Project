@@ -7,6 +7,7 @@
 
 #include "domain/workout/WorkoutUnits.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
 namespace player::presentation {
@@ -389,6 +390,7 @@ private:
                 BindClick(btn, [this, isPrev]() {
                     monthsBack_ = std::clamp(monthsBack_ + (isPrev ? 1 : -1), 0, kMaxMonthsBack);
                     pendingCalFocus_ = isPrev ? CalFocus::Prev : CalFocus::Next;
+                    calAnimDir_ = isPrev ? -1 : 1;
                     pendingRebuild_ = true;
                 });
                 focusables_.push_back(btn);
@@ -409,10 +411,16 @@ private:
         const std::string gymTxt = std::to_string(gymCount) + (gymCount == 1U ? " day" : " days");
         MakeLabel(calHdr, gymTxt.c_str(), theme_.LabelMuted(), &lv_font_montserrat_10);
 
+        // Date grid host slides subtly horizontally on < / > month switch while header stays pinned.
+        lv_obj_t* calGridHost = MakeCol(calCard, isQvga ? 1 : 3, LV_FLEX_ALIGN_SPACE_BETWEEN,
+                                        LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_size(calGridHost, LV_PCT(100), 0);
+        lv_obj_set_flex_grow(calGridHost, 1);
+
         // Weekday labels M..S (exact same width as day circles so columns align pixel-perfect)
         const int32_t dotSz = isQvga ? 15 : (isWide ? 26 : 19);
         static constexpr const char* kWd[7] = {"M", "T", "W", "T", "F", "S", "S"};
-        lv_obj_t* wdRow = MakeRow(calCard, 0, LV_FLEX_ALIGN_SPACE_BETWEEN);
+        lv_obj_t* wdRow = MakeRow(calGridHost, 0, LV_FLEX_ALIGN_SPACE_BETWEEN);
         for (int i = 0; i < 7; ++i) {
             lv_obj_t* w = lv_label_create(wdRow);
             lv_label_set_text(w, kWd[i]);
@@ -426,7 +434,7 @@ private:
         const int totalCells = static_cast<int>(firstWd) + static_cast<int>(daysInMo);
         const int numRows = (totalCells + 6) / 7;
         for (int r = 0; r < numRows; ++r) {
-            lv_obj_t* wkRow = MakeRow(calCard, 0, LV_FLEX_ALIGN_SPACE_BETWEEN);
+            lv_obj_t* wkRow = MakeRow(calGridHost, 0, LV_FLEX_ALIGN_SPACE_BETWEEN);
             for (int c = 0; c < 7; ++c) {
                 const int dayNum = r * 7 + c - static_cast<int>(firstWd) + 1;
                 lv_obj_t* cell = lv_obj_create(wkRow);
@@ -470,6 +478,10 @@ private:
                 lv_obj_set_style_text_font(dl, &lv_font_montserrat_10, LV_PART_MAIN);
                 lv_obj_center(dl);
             }
+        }
+        if (calAnimDir_ != 0) {
+            motion::SlideInX(calGridHost, calAnimDir_ * 26, motion::kCalendarSlideMs);
+            calAnimDir_ = 0;
         }
 
         // Streak Row (middle ~10%)
@@ -544,6 +556,7 @@ private:
     std::vector<lv_obj_t*> focusables_;
     std::size_t savedFocus_ = 0U;
     int monthsBack_ = 0;
+    int8_t calAnimDir_ = 0;
     CalFocus pendingCalFocus_ = CalFocus::None;
     bool pendingRebuild_ = false;
     bool pendingNav_ = false;

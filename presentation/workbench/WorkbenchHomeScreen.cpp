@@ -527,6 +527,23 @@ void WorkbenchHomeScreen::TriggerAppTile(std::size_t moduleIndex) {
     if (mod == nullptr) {
         return;
     }
+    if (callbacks_.onCaptureLaunchOrigin && group_ != nullptr && root_ != nullptr) {
+        lv_obj_t* focused = lv_group_get_focused(group_);
+        if (focused != nullptr) {
+            lv_area_t rootA{};
+            lv_area_t tileA{};
+            lv_obj_get_coords(root_, &rootA);
+            lv_obj_get_coords(focused, &tileA);
+            LaunchRect r{};
+            r.x = tileA.x1 - rootA.x1;
+            r.y = tileA.y1 - rootA.y1;
+            r.w = std::max<int32_t>(16, lv_area_get_width(&tileA));
+            r.h = std::max<int32_t>(16, lv_area_get_height(&tileA));
+            r.tintHex = theme_.SurfaceHex();
+            r.valid = true;
+            callbacks_.onCaptureLaunchOrigin(r);
+        }
+    }
     if (callbacks_.onSelectApp) {
         callbacks_.onSelectApp(mod->Describe().id.c_str());
     }
@@ -552,6 +569,23 @@ void WorkbenchHomeScreen::TriggerAction(int actionId) {
     if (actionId >= kActionAppTileBase) {
         TriggerAppTile(static_cast<std::size_t>(actionId - kActionAppTileBase));
         return;
+    }
+    if (callbacks_.onCaptureLaunchOrigin && group_ != nullptr && root_ != nullptr) {
+        lv_obj_t* focused = lv_group_get_focused(group_);
+        if (focused != nullptr) {
+            lv_area_t rootA{};
+            lv_area_t tileA{};
+            lv_obj_get_coords(root_, &rootA);
+            lv_obj_get_coords(focused, &tileA);
+            LaunchRect r{};
+            r.x = tileA.x1 - rootA.x1;
+            r.y = tileA.y1 - rootA.y1;
+            r.w = std::max<int32_t>(16, lv_area_get_width(&tileA));
+            r.h = std::max<int32_t>(16, lv_area_get_height(&tileA));
+            r.tintHex = theme_.SurfaceHex();
+            r.valid = true;
+            callbacks_.onCaptureLaunchOrigin(r);
+        }
     }
     if (actionId == kActionMusic && callbacks_.onSelectEntry) {
         callbacks_.onSelectEntry(core::ShellEntry::Music);

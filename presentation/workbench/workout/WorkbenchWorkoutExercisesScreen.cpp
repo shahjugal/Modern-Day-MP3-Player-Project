@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "domain/workout/WorkoutUnits.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/workout/WorkbenchBodyPartPicker.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
@@ -85,6 +86,7 @@ public:
     bool HandleBack() override {
         if (!detailId_.empty()) {
             detailId_.clear();
+            picker_.pageAnimDir = -1;
             restoreFocus_ = 0U;
             pendingRebuild_ = true;
             return true;
@@ -121,6 +123,7 @@ public:
 
 private:
     void Populate() {
+        motion::CancelTranslate(root_);
         focusables_.clear();
         lv_obj_clean(root_);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
@@ -131,6 +134,8 @@ private:
             MakeScrollBody(root_, theme_, isQvga ? 6 : (isWide ? 14 : 10), isQvga ? 5 : 7);
             PopulateDetail(isQvga, isWide);
             ReplaceGroup(group_, focusables_);
+            motion::SlideInX(root_, std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
+                             motion::kPageSlideMs);
             return;
         }
 

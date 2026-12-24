@@ -620,6 +620,7 @@ struct UserSettings {
 
     // Display & Usability
     bool large_text = false;
+    bool reduce_motion = false;
     bool screen_rotated = false;
     bool show_status_battery_pct = true;
     bool show_status_sd = true;
@@ -784,6 +785,7 @@ struct UserSettings {
                clock_timezone == other.clock_timezone &&
                clock_manual_offset_min == other.clock_manual_offset_min &&
                large_text == other.large_text &&
+               reduce_motion == other.reduce_motion &&
                screen_rotated == other.screen_rotated &&
                show_status_battery_pct == other.show_status_battery_pct &&
                show_status_sd == other.show_status_sd &&

@@ -10,6 +10,7 @@
 #include "music/CoverArtDecoder.hpp"
 #include "workbench/WorkbenchImageBuffer.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchMiniEq.hpp"
 #include "workbench/WorkbenchScrollHelper.hpp"
 
@@ -170,8 +171,10 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
 
     if (pickingPlaylist_) {
         BuildPlaylistPickerOverlay(fg);
+        motion::SlideInY(fg, static_cast<int32_t>(profile_.height / 3U), motion::kSheetInMs);
     } else if (flipped_) {
         BuildFlipOverlay(fg);
+        motion::SlideInY(fg, 32, motion::kPageSlideMs);
     } else {
         switch (builtLayout_) {
             case core::NowPlayingLayout::FloatingCapsule:
@@ -400,11 +403,24 @@ void WorkbenchNowPlayingScreen::SyncFromState() {
         UpdatePlaybackPausing();
     }
     const uint32_t curId = state_.HasAnyTracks() ? state_.CurrentTrack().id : 0U;
+    const uint32_t prevId = lastTrackId_;
     const bool needArtRefresh = (curId != lastTrackId_) || !artAttempted_ ||
                                 (state_.animatedArtworkEnabled != lastAnimEnabled_);
     if (needArtRefresh) {
         lastAnimEnabled_ = state_.animatedArtworkEnabled;
         ApplyArtworkAndBackdrop();
+        if (prevId != 0U && curId != 0U && curId != prevId && !flipped_ && !pickingPlaylist_) {
+            const int32_t dir = (curId > prevId) ? 1 : -1;
+            if (artBox_ != nullptr) {
+                motion::SlideInX(artBox_, dir * 24, motion::kTrackNudgeMs);
+            }
+            if (titleLbl_ != nullptr) {
+                motion::SlideInX(titleLbl_, dir * 18, motion::kTrackNudgeMs);
+            }
+            if (artistLbl_ != nullptr) {
+                motion::SlideInX(artistLbl_, dir * 14, motion::kTrackNudgeMs);
+            }
+        }
     }
     UpdateDynamicTextAndStates();
 }

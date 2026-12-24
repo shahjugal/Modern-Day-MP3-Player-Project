@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "common/navigation/IScreen.hpp"
+#include "common/navigation/Navigator.hpp"
 #include "core/App.hpp"
 #include "music/MusicPresenter.hpp"
 #include "music/MusicViewState.hpp"
@@ -33,6 +34,7 @@ struct WorkbenchHomeCallbacks {
     std::function<std::string(HomeSlotKey)> onGetSlotProviderId{};
     std::function<void(HomeSlotKey, const std::string&)> onSaveSlotProviderId{};
     std::function<HomeTelemetrySnapshot()> onReadTelemetry{};
+    std::function<void(const LaunchRect&)> onCaptureLaunchOrigin{};
 };
 
 // Modern Workbench UI Home screen across all 4 presets (QVGA, Compact, Standard, Wide).
