@@ -142,7 +142,7 @@ inline void PopulateBodyPartPicker(
                 });
             } else {
                 lv_obj_set_clickable(btn, false);
-                lv_obj_set_style_opa(btn, 110U, LV_PART_MAIN);
+                lv_obj_set_style_opa(btn, 145U, LV_PART_MAIN);
             }
         };
         if (pageCount > 1U) {

@@ -96,6 +96,8 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
     profile_ = profile;
     builtLayout_ = ActiveLayout();
     builtSurfaceStyle_ = theme_.GetSurfaceStyle();
+    builtStatusBarStyle_ = theme_.GetStatusBarStyle();
+    builtAccentHex_ = theme_.AccentHex();
     builtLightMode_ = theme_.IsLightMode();
     builtLargeText_ = theme_.IsLargeText();
     builtSdAvailable_ = state_.sdAvailable;
@@ -125,9 +127,12 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
 
     const bool isQvga = (profile.layoutClass == core::LayoutClass::Qvga);
     const bool isWide = (profile.layoutClass == core::LayoutClass::Wide);
+    const bool floatBar = (builtStatusBarStyle_ == core::StatusBarStyle::Transparent ||
+                           builtStatusBarStyle_ == core::StatusBarStyle::Glass);
     const int32_t bgW = profile.width;
     const int32_t bgH =
-        std::max<int32_t>(1, static_cast<int32_t>(profile.height) - (isQvga ? 20 : 26));
+        floatBar ? static_cast<int32_t>(profile.height)
+                 : std::max<int32_t>(1, static_cast<int32_t>(profile.height) - (isQvga ? 20 : 26));
     bgHeightPx_ = bgH;
 
     bgHost_ = lv_obj_create(root);
@@ -163,7 +168,7 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
     lv_obj_t* fg = MakeTransparentBox(root, LV_FLEX_FLOW_COLUMN, isQvga ? 6 : (isWide ? 10 : 8));
     lv_obj_set_size(fg, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_pad_all(fg, pad, LV_PART_MAIN);
-    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+    if (floatBar) {
         lv_obj_set_style_pad_top(fg, pad + (isQvga ? 20 : 26), LV_PART_MAIN);
     }
 
@@ -383,6 +388,8 @@ void WorkbenchNowPlayingScreen::SyncFromState() {
         return;
     }
     const bool styleChanged = (theme_.GetSurfaceStyle() != builtSurfaceStyle_) ||
+                              (theme_.GetStatusBarStyle() != builtStatusBarStyle_) ||
+                              (theme_.AccentHex() != builtAccentHex_) ||
                               (theme_.IsLightMode() != builtLightMode_) ||
                               (theme_.IsLargeText() != builtLargeText_);
     const bool queueChangedExt =
@@ -592,8 +599,8 @@ void WorkbenchNowPlayingScreen::BuildSdRemovedCard(lv_obj_t* root) {
 
     lv_obj_t* title = lv_label_create(root);
     lv_label_set_text(title, "microSD Card Not Inserted");
-    lv_obj_set_style_text_color(title, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_style_text_color(title, lv_color_hex(theme_.DangerTextHex()), LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, theme_.ScaleFont(&lv_font_montserrat_14), LV_PART_MAIN);
 
     lv_obj_t* body = lv_label_create(root);
     lv_label_set_text(body, "Insert a microSD card to play music.");
@@ -1175,7 +1182,7 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildArtBox(lv_obj_t* parent, uint16_t size
     lv_obj_set_scrollable(artBox_, false);
     lv_obj_set_clickable(artBox_, false);
 
-    artPlaceholder_ = theme_.CreateVinylPlaceholder(artBox_, sizePx);
+    artPlaceholder_ = theme_.CreateVinylPlaceholder(artBox_, sizePx, /*forceDark=*/true);
     theme_.CreateCoverCornerBadge(artBox_, artBadge_, artBadgeLbl_);
     return artBox_;
 }

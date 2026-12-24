@@ -57,7 +57,7 @@ WorkbenchLoadingOverlay::WorkbenchLoadingOverlay(lv_obj_t* screenRoot, Workbench
 
     detBar_ = lv_bar_create(track_);
     lv_obj_set_size(detBar_, LV_PCT(100), LV_PCT(100));
-    lv_obj_add_style(detBar_, theme_.ProgressTrack(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(detBar_, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_add_style(detBar_, theme_.ProgressFill(), LV_PART_INDICATOR);
     lv_bar_set_range(detBar_, 0, 100);
     lv_obj_set_clickable(detBar_, false);

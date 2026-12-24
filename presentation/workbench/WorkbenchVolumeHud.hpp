@@ -3,6 +3,7 @@
 #include <lvgl.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "core/DisplayProfile.hpp"
@@ -26,9 +27,9 @@ public:
     WorkbenchVolumeHud& operator=(const WorkbenchVolumeHud&) = delete;
 
     void Show(uint8_t volumePercent, const core::DisplayProfile& profile,
-              uint32_t holdMs = 700U);
+              uint32_t holdMs = 850U);
     void ShowVolume(uint8_t volumePercent, bool headphonesConnected, bool atLimit,
-                    const core::DisplayProfile& profile, uint32_t holdMs = 700U);
+                    const core::DisplayProfile& profile, uint32_t holdMs = 850U);
     void ShowCharging(uint8_t batteryPercent, const core::DisplayProfile& profile,
                       uint32_t holdMs = 2000U);
     void ShowCharging(uint8_t batteryPercent, bool batterySaverOn,
@@ -65,6 +66,7 @@ private:
     static void ArcValExecCb(void* obj, int32_t value);
 
     WorkbenchTheme& theme_;
+    lv_obj_t* screenRoot_ = nullptr;
 
     // Left-edge vertical volume capsule (1A)
     lv_obj_t* volCapsule_ = nullptr;
@@ -81,7 +83,10 @@ private:
 
     // Top-center hardware banner (2A QVGA / 2B Compact, Standard, Wide)
     lv_obj_t* hwBanner_ = nullptr;
+    lv_obj_t* bannerBlurImg_ = nullptr;
     lv_timer_t* bannerHoldTimer_ = nullptr;
+    struct BlurStorage;
+    std::unique_ptr<BlurStorage> bannerBlurBuf_;
 };
 
 }  // namespace player::presentation

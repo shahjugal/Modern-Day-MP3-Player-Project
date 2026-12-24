@@ -119,6 +119,8 @@ private:
     core::DisplayProfile profile_ = core::DisplayProfile::FromDimensions(480, 320);
     core::NowPlayingLayout builtLayout_ = core::NowPlayingLayout::BottomDock;
     core::SurfaceStyle builtSurfaceStyle_ = core::SurfaceStyle::Solid;
+    core::StatusBarStyle builtStatusBarStyle_ = core::StatusBarStyle::Solid;
+    uint32_t builtAccentHex_ = 0U;
     bool builtLightMode_ = false;
     bool builtLargeText_ = false;
     lv_obj_t* root_ = nullptr;

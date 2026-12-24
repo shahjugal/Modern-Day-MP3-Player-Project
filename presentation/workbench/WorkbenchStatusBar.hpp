@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "common/components/IStatusBar.hpp"
@@ -35,6 +36,9 @@ public:
     void SetStatusVisibility(bool showBatteryPct, bool showSd, bool showVolume);
     void SetAppearance(core::StatusBarStyle style, core::StatusBarTint tint);
     void SetScreenBackdropContext(bool transparentEligible, bool darkStage);
+    void ApplyFloatingState(bool floating);
+    void CaptureGlassBackdrop(lv_obj_t* contentHost, uint32_t contentSig);
+    void ClearGlassBlur();
     void SetVisible(bool visible);
     void RefreshThemeColors();
     void SetEqClickCallback(std::function<void()> cb) { onEqClick_ = std::move(cb); }
@@ -43,11 +47,18 @@ public:
     bool IsFloatingTransparent() const {
         return style_ == core::StatusBarStyle::Transparent && transparentEligible_;
     }
+    bool IsFloatingOverlay() const {
+        return (style_ == core::StatusBarStyle::Transparent ||
+                style_ == core::StatusBarStyle::Glass) &&
+               transparentEligible_;
+    }
+    bool HasGlassBlur() const { return hasGlassBlur_; }
 
 private:
     struct Palette {
         uint32_t bgHex = 0x070A11U;
         lv_opa_t bgOpa = LV_OPA_COVER;
+        lv_opa_t bgGradOpa = LV_OPA_COVER;
         bool useGradScrim = false;
         uint32_t borderHex = 0xFFFFFFU;
         lv_opa_t borderOpa = 24U;
@@ -65,6 +76,8 @@ private:
         uint32_t restPausedFg = 0x94A3B8U;
     };
 
+    struct GlassBlurStorage;
+
     Palette ResolvePalette() const;
     void BuildWidgets();
     void RefreshTitleLayout();
@@ -72,6 +85,7 @@ private:
     void RefreshVolumeVisual();
     void RefreshVolVisibility();
     void RefreshRestPillStyle();
+    void RefreshSdVisual();
     static void EqTimerCb(lv_timer_t* timer);
     static void EqClickCb(lv_event_t* e);
 
@@ -80,12 +94,19 @@ private:
     core::StatusBarTint tint_ = core::StatusBarTint::Blue;
     bool transparentEligible_ = false;
     bool darkStage_ = false;
+    bool isFloating_ = false;
+    bool hasGlassBlur_ = false;
+    bool glassBackdropDark_ = true;
+    uint32_t lastGlassSig_ = 0;
+    uint32_t lastBarAccentHex_ = 0;
     bool isQvga_ = false;
     bool isCenteredTitle_ = false;
     uint16_t profileWidth_ = 480U;
     Palette pal_{};
 
     lv_obj_t* root_ = nullptr;
+    lv_obj_t* glassBlurImg_ = nullptr;
+    std::unique_ptr<GlassBlurStorage> glassBlurBuf_;
     lv_obj_t* clockLabel_ = nullptr;
     lv_obj_t* titleLabel_ = nullptr;
     lv_obj_t* rightCluster_ = nullptr;
@@ -94,7 +115,9 @@ private:
     lv_obj_t* eqWrap_ = nullptr;
     std::array<lv_obj_t*, 3> eqBars_{};
     lv_obj_t* hpIcon_ = nullptr;
+    lv_obj_t* sdWrap_ = nullptr;
     lv_obj_t* sdIcon_ = nullptr;
+    lv_obj_t* sdWarnLbl_ = nullptr;
     lv_obj_t* volWrap_ = nullptr;
     lv_obj_t* muteIcon_ = nullptr;
     lv_obj_t* volLabel_ = nullptr;

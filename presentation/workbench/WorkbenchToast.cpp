@@ -6,16 +6,15 @@
 
 #include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/WorkbenchMotion.hpp"
+#include "workbench/WorkbenchOverlaySurface.hpp"
 
 namespace player::presentation {
+
+struct WorkbenchToast::BlurStorage : WorkbenchImageBuffer {};
 namespace {
 
 uint32_t HighContrastOnColor(uint32_t hex) {
-    const uint32_t r = (hex >> 16U) & 0xFFU;
-    const uint32_t g = (hex >> 8U) & 0xFFU;
-    const uint32_t b = hex & 0xFFU;
-    const uint32_t luma = (299U * r + 587U * g + 114U * b) / 1000U;
-    return (luma >= 175U) ? 0x0B0F19U : 0xFFFFFFU;
+    return WorkbenchTheme::HighContrastOnColor(hex);
 }
 
 std::string ShortenPathSuffix(const std::string& raw) {
@@ -43,11 +42,13 @@ void SplitLegacyMessage(const std::string& msg, std::string& outTitle, std::stri
 
 }  // namespace
 
-WorkbenchToast::WorkbenchToast(lv_obj_t* screenRoot, WorkbenchTheme& theme) : theme_(theme) {
+WorkbenchToast::WorkbenchToast(lv_obj_t* screenRoot, WorkbenchTheme& theme)
+    : theme_(theme), screenRoot_(screenRoot), blurBuf_(std::make_unique<BlurStorage>()) {
     pill_ = lv_obj_create(screenRoot);
     lv_obj_set_ignore_layout(pill_, true);
     lv_obj_set_clickable(pill_, false);
     lv_obj_set_scrollable(pill_, false);
+    lv_obj_set_style_clip_corner(pill_, true, LV_PART_MAIN);
     lv_obj_set_size(pill_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_max_width(pill_, LV_PCT(92), LV_PART_MAIN);
     lv_obj_set_style_radius(pill_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
@@ -94,11 +95,11 @@ WorkbenchToast::WorkbenchToast(lv_obj_t* screenRoot, WorkbenchTheme& theme) : th
     lv_obj_set_clickable(textCol, false);
 
     titleLbl_ = lv_label_create(textCol);
-    lv_obj_set_style_text_font(titleLbl_, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_font(titleLbl_, theme_.ScaleFont(&lv_font_montserrat_12), LV_PART_MAIN);
     lv_label_set_long_mode(titleLbl_, LV_LABEL_LONG_DOT);
 
     detailLbl_ = lv_label_create(textCol);
-    lv_obj_set_style_text_font(detailLbl_, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_style_text_font(detailLbl_, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
     lv_label_set_long_mode(detailLbl_, LV_LABEL_LONG_DOT);
     lv_obj_set_hidden(detailLbl_, true);
 
@@ -110,6 +111,9 @@ WorkbenchToast::~WorkbenchToast() {
         lv_timer_delete(timer_);
     }
     timer_ = nullptr;
+    if (blurBuf_) {
+        overlay_surface::ClearBlur(blurImg_, *blurBuf_);
+    }
     if (pill_ != nullptr && lv_is_initialized()) {
         lv_anim_delete(pill_, &WorkbenchToast::FadeExecCb);
         motion::CancelTranslate(pill_);
@@ -121,6 +125,7 @@ WorkbenchToast::~WorkbenchToast() {
     badgeIcon_ = nullptr;
     titleLbl_ = nullptr;
     detailLbl_ = nullptr;
+    blurBuf_.reset();
 }
 
 void WorkbenchToast::Show(const std::string& message, ToastKind kind, uint32_t durationMs) {
@@ -139,12 +144,6 @@ void WorkbenchToast::ShowDetail(const std::string& title, const std::string& det
         return;
     }
     const bool light = theme_.IsLightMode();
-    const bool glass = (theme_.GetSurfaceStyle() != core::SurfaceStyle::Solid);
-
-    // Option 3A: neutral matte/glass pill with tinted glowing circular SDF icon badge.
-    const uint32_t bgHex = light ? 0xFFFFFFU : 0x161A24U;
-    const uint32_t borderHex = light ? 0x0F172AU : 0xFFFFFFU;
-    const lv_opa_t borderOpa = light ? 42U : 56U;
 
     uint32_t badgeHex = theme_.AccentHex();
     MediaIcon icon = MediaIcon::InfoCircle;
@@ -160,12 +159,7 @@ void WorkbenchToast::ShowDetail(const std::string& title, const std::string& det
     }
 
     lv_anim_delete(pill_, &WorkbenchToast::FadeExecCb);
-    lv_obj_set_style_bg_color(pill_, lv_color_hex(bgHex), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(
-        pill_, glass ? static_cast<lv_opa_t>(light ? 236U : 226U) : LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_opa(pill_, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(pill_, lv_color_hex(borderHex), LV_PART_MAIN);
-    lv_obj_set_style_border_opa(pill_, borderOpa, LV_PART_MAIN);
 
     lv_obj_set_style_bg_color(badgeHalo_, lv_color_hex(badgeHex), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(badgeHalo_, light ? 30U : 44U, LV_PART_MAIN);
@@ -187,6 +181,7 @@ void WorkbenchToast::ShowDetail(const std::string& title, const std::string& det
         lv_obj_set_style_pad_ver(pill_, 7, LV_PART_MAIN);
     }
 
+    overlay_surface::Apply(pill_, screenRoot_, theme_, blurImg_, *blurBuf_, 5U);
     lv_obj_set_hidden(pill_, false);
     lv_obj_move_foreground(pill_);
     motion::SlideInY(pill_, 12, motion::kToastSlideMs);
@@ -207,6 +202,9 @@ void WorkbenchToast::Hide() {
         lv_anim_delete(pill_, &WorkbenchToast::FadeExecCb);
         motion::CancelTranslate(pill_);
         lv_obj_set_hidden(pill_, true);
+    }
+    if (blurBuf_) {
+        overlay_surface::ClearBlur(blurImg_, *blurBuf_);
     }
 }
 
@@ -244,6 +242,9 @@ void WorkbenchToast::FadeDoneCb(lv_anim_t* anim) {
         motion::CancelTranslate(self->pill_);
         lv_obj_set_hidden(self->pill_, true);
         lv_obj_set_style_opa(self->pill_, LV_OPA_COVER, LV_PART_MAIN);
+        if (self->blurBuf_) {
+            overlay_surface::ClearBlur(self->blurImg_, *self->blurBuf_);
+        }
     }
 }
 

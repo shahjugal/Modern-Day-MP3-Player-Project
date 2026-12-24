@@ -1228,27 +1228,57 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
                 navigator.Current() != nullptr ? navigator.Current()->Title() : "";
             const bool isHome = (navigator.Depth() == 1U || curTitle == "Home");
             const bool isNp = (curTitle == "Now Playing");
-            wbBar.SetScreenBackdropContext(isHome || isNp, isNp);
-            static bool s_lastFloating = false;
-            const bool wantFloating = wbBar.IsFloatingTransparent();
-            if (wantFloating != s_lastFloating) {
-                s_lastFloating = wantFloating;
-                if (wantFloating) {
-                    lv_obj_set_ignore_layout(wbBar.Root(), true);
-                    lv_obj_align(wbBar.Root(), LV_ALIGN_TOP_MID, 0, 0);
-                    lv_obj_move_foreground(wbBar.Root());
-                } else {
-                    lv_obj_set_ignore_layout(wbBar.Root(), false);
-                    lv_obj_move_to_index(wbBar.Root(), 1);
-                }
-            } else if (wantFloating) {
-                lv_obj_move_foreground(wbBar.Root());
-            }
+            const bool homeHasDarkWallpaper =
+                isHome && settingsManager.Get().home_wallpaper != player::core::HomeWallpaper::None &&
+                settingsManager.Get().home_wallpaper != player::core::HomeWallpaper::CustomSd;
+            const bool darkStage = (isNp && states.music.sdAvailable) || homeHasDarkWallpaper;
+            wbBar.SetScreenBackdropContext(isHome || isNp, darkStage);
+            wbBar.ApplyFloatingState(wbBar.IsFloatingOverlay());
+        } else {
+            wbBar.ApplyFloatingState(false);
         }
         activeBar->SetVolumePercent(app.State().volumePercent);
         activeBar->SetRestTimerText(workoutService.RestTimerBarText(),
                                     workoutService.IsRestPaused());
         navigator.SyncActive();
+
+        // Capture Glass backdrop strip AFTER SyncActive() so wallpaper/artwork is already loaded.
+        if (uiCtx.style == player::core::UiStyle::Modern && wbBar.IsFloatingOverlay() &&
+            settingsManager.Get().status_bar_style == player::core::StatusBarStyle::Glass &&
+            wbBar.Root() != nullptr) {
+            const std::string curTitle =
+                navigator.Current() != nullptr ? navigator.Current()->Title() : "";
+            const bool isHome = (navigator.Depth() == 1U || curTitle == "Home");
+            uint32_t sig = 2166136261U;
+            auto mix = [&sig](uint32_t v) { sig = (sig ^ v) * 16777619U; };
+            mix(static_cast<uint32_t>(isHome ? 1U : 2U));
+            mix(static_cast<uint32_t>(settingsManager.Get().home_wallpaper));
+            mix(static_cast<uint32_t>(settingsManager.Get().color_mode));
+            mix(static_cast<uint32_t>(settingsManager.Get().surface_style));
+            mix(static_cast<uint32_t>(settingsManager.Get().accent));
+            mix(static_cast<uint32_t>(states.music.sdAvailable ? 1U : 0U));
+            mix(static_cast<uint32_t>(app.State().displayProfile.width));
+            mix(static_cast<uint32_t>(app.State().displayProfile.height));
+            mix(static_cast<uint32_t>(settingsManager.Get().now_playing_layout));
+            if (!isHome && states.music.HasAnyTracks()) {
+                mix(states.music.CurrentTrack().id);
+            }
+            lv_obj_t* shellRoot = lv_obj_get_parent(wbBar.Root());
+            lv_obj_t* contentHost = nullptr;
+            if (shellRoot != nullptr) {
+                const uint32_t n = lv_obj_get_child_count(shellRoot);
+                for (uint32_t i = 0; i < n; ++i) {
+                    lv_obj_t* ch = lv_obj_get_child(shellRoot, static_cast<int32_t>(i));
+                    if (ch != wbBar.Root() && lv_obj_get_style_flex_grow(ch, LV_PART_MAIN) > 0) {
+                        contentHost = ch;
+                        break;
+                    }
+                }
+            }
+            if (contentHost != nullptr) {
+                wbBar.CaptureGlassBackdrop(contentHost, sig);
+            }
+        }
 
         const std::string title =
             FormatHudTitle(app, power, sdStorage, simDevice, uiCtx.musicPresenter, uiCtx.style);
@@ -1405,6 +1435,9 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
             wbBar.RefreshThemeColors();
             LogInfo("Settings.ColorMode",
                     std::string("Mode -> ") + player::core::ToString(mode));
+        }
+        void OnAccentChanged(player::core::AccentColor) override {
+            wbBar.RefreshThemeColors();
         }
         void OnClockSettingsChanged() override {
             const std::string text = FormatWallClockText(

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "workbench/WorkbenchTheme.hpp"
@@ -41,13 +42,17 @@ private:
     static void FadeDoneCb(lv_anim_t* anim);
 
     WorkbenchTheme& theme_;
+    lv_obj_t* screenRoot_ = nullptr;
     lv_obj_t* pill_ = nullptr;
+    lv_obj_t* blurImg_ = nullptr;
     lv_obj_t* badgeHalo_ = nullptr;
     lv_obj_t* badgeCore_ = nullptr;
     lv_obj_t* badgeIcon_ = nullptr;
     lv_obj_t* titleLbl_ = nullptr;
     lv_obj_t* detailLbl_ = nullptr;
     lv_timer_t* timer_ = nullptr;
+    struct BlurStorage;
+    std::unique_ptr<BlurStorage> blurBuf_;
 };
 
 }  // namespace player::presentation

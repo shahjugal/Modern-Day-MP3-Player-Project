@@ -6,20 +6,20 @@
 #include <cstdio>
 
 #include "workbench/WorkbenchMotion.hpp"
+#include "workbench/WorkbenchOverlaySurface.hpp"
 
 namespace player::presentation {
+
+struct WorkbenchVolumeHud::BlurStorage : WorkbenchImageBuffer {};
+
 namespace {
 
 constexpr int32_t kSlimWidthPx = 8;
-constexpr uint32_t kSlimHoldMs = 550U;
-constexpr uint32_t kFadeOutMs = 210U;
+constexpr uint32_t kSlimHoldMs = 580U;
+constexpr uint32_t kFadeOutMs = 240U;
 
 uint32_t HighContrastOnColor(uint32_t hex) {
-    const uint32_t r = (hex >> 16U) & 0xFFU;
-    const uint32_t g = (hex >> 8U) & 0xFFU;
-    const uint32_t b = hex & 0xFFU;
-    const uint32_t luma = (299U * r + 587U * g + 114U * b) / 1000U;
-    return (luma >= 175U) ? 0x0B0F19U : 0xFFFFFFU;
+    return WorkbenchTheme::HighContrastOnColor(hex);
 }
 
 lv_obj_t* CreateGlowBadge(lv_obj_t* parent, MediaIcon icon, uint32_t colorHex, int32_t haloPx,
@@ -55,7 +55,7 @@ lv_obj_t* CreateGlowBadge(lv_obj_t* parent, MediaIcon icon, uint32_t colorHex, i
 }  // namespace
 
 WorkbenchVolumeHud::WorkbenchVolumeHud(lv_obj_t* screenRoot, WorkbenchTheme& theme)
-    : theme_(theme) {
+    : theme_(theme), screenRoot_(screenRoot), bannerBlurBuf_(std::make_unique<BlurStorage>()) {
     BuildVolumeCapsule(screenRoot);
     BuildHardwareBanner(screenRoot);
 }
@@ -63,6 +63,9 @@ WorkbenchVolumeHud::WorkbenchVolumeHud(lv_obj_t* screenRoot, WorkbenchTheme& the
 WorkbenchVolumeHud::~WorkbenchVolumeHud() {
     StopVolumeTimersAndAnims();
     StopBannerTimersAndAnims();
+    if (bannerBlurBuf_) {
+        overlay_surface::ClearBlur(bannerBlurImg_, *bannerBlurBuf_);
+    }
     if (lv_is_initialized()) {
         if (volCapsule_ != nullptr) {
             lv_obj_delete(volCapsule_);
@@ -76,6 +79,7 @@ WorkbenchVolumeHud::~WorkbenchVolumeHud() {
     volPctLbl_ = nullptr;
     volIcon_ = nullptr;
     hwBanner_ = nullptr;
+    bannerBlurBuf_.reset();
 }
 
 void WorkbenchVolumeHud::BuildVolumeCapsule(lv_obj_t* screenRoot) {
@@ -184,18 +188,21 @@ void WorkbenchVolumeHud::ShowVolume(uint8_t volumePercent, bool headphonesConnec
 
     StopVolumeTimersAndAnims();
 
-    const uint32_t trackBg = light ? 0xE2E8F0U : 0x1E2330U;
-    const uint32_t borderHex = muted ? WorkbenchColors::kDanger
-                                     : (light ? 0x0F172AU : 0xFFFFFFU);
-    const lv_opa_t borderOpa = muted ? LV_OPA_80 : (light ? 44U : 72U);
-    const uint32_t fillHex = muted ? WorkbenchColors::kDanger
-                                   : (light ? 0x0F172AU : 0xF4F7FCU);
+    const uint32_t trackBg = light ? 0xE8EEF6U : 0x1D2539U;
+    const uint32_t trackGrad = light ? 0xD8E2F0U : 0x0E131FU;
+    const uint32_t borderHex = light ? 0x0F172AU : 0xFFFFFFU;
+    const lv_opa_t borderOpa = glass ? (light ? 56U : 88U) : (light ? 40U : 48U);
+    // Clean iOS style: never turn border or fill red at 0%; swap only to the crisp Mute icon.
+    const uint32_t fillHex = light ? 0x0F172AU : 0xF4F7FCU;
     const int32_t targetH =
         muted ? 0 : std::max<int32_t>(4, (volHeight_ * static_cast<int32_t>(pct) + 50) / 100);
 
     lv_obj_set_style_bg_color(volCapsule_, lv_color_hex(trackBg), LV_PART_MAIN);
+    lv_obj_set_style_bg_grad_color(volCapsule_, lv_color_hex(trackGrad), LV_PART_MAIN);
+    lv_obj_set_style_bg_grad_dir(volCapsule_, glass ? LV_GRAD_DIR_VER : LV_GRAD_DIR_NONE,
+                                 LV_PART_MAIN);
     lv_obj_set_style_bg_opa(
-        volCapsule_, glass ? static_cast<lv_opa_t>(light ? 218U : 204U) : 240U, LV_PART_MAIN);
+        volCapsule_, glass ? static_cast<lv_opa_t>(light ? 198U : 178U) : 248U, LV_PART_MAIN);
     lv_obj_set_style_border_color(volCapsule_, lv_color_hex(borderHex), LV_PART_MAIN);
     lv_obj_set_style_border_opa(volCapsule_, borderOpa, LV_PART_MAIN);
     lv_obj_set_style_opa(volCapsule_, LV_OPA_COVER, LV_PART_MAIN);
@@ -205,7 +212,7 @@ void WorkbenchVolumeHud::ShowVolume(uint8_t volumePercent, bool headphonesConnec
 
     if (wasHidden || !volExpandedVisible_) {
         motion::AnimateWidthFromTo(volCapsule_, wasHidden ? kSlimWidthPx : lv_obj_get_width(volCapsule_),
-                                   volExpandedW_, 150U);
+                                   volExpandedW_, 200U);
         if (wasHidden && motion::IsEnabled()) {
             const int32_t startX = -volExpandedW_ - 4;
             lv_obj_set_x(volCapsule_, startX);
@@ -214,7 +221,7 @@ void WorkbenchVolumeHud::ShowVolume(uint8_t volumePercent, bool headphonesConnec
             lv_anim_set_var(&ax, volCapsule_);
             lv_anim_set_exec_cb(&ax, &PosXExecCb);
             lv_anim_set_values(&ax, startX, volMarginX_);
-            lv_anim_set_duration(&ax, 170U);
+            lv_anim_set_duration(&ax, 210U);
             lv_anim_set_path_cb(&ax, &motion::EaseOutCubic);
             lv_anim_start(&ax);
         } else {
@@ -234,7 +241,7 @@ void WorkbenchVolumeHud::ShowVolume(uint8_t volumePercent, bool headphonesConnec
         lv_anim_set_var(&ah, volFill_);
         lv_anim_set_exec_cb(&ah, &BarHeightExecCb);
         lv_anim_set_values(&ah, curH, targetH);
-        lv_anim_set_duration(&ah, 110U);
+        lv_anim_set_duration(&ah, 145U);
         lv_anim_set_path_cb(&ah, &motion::EaseOutCubic);
         lv_anim_start(&ah);
     } else {
@@ -244,8 +251,9 @@ void WorkbenchVolumeHud::ShowVolume(uint8_t volumePercent, bool headphonesConnec
     char buf[8]{};
     std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(pct));
     lv_label_set_text(volPctLbl_, muted ? "0" : buf);
-    const uint32_t topTextHex = (pct >= 84U) ? HighContrastOnColor(fillHex)
-                                             : (muted ? theme_.DangerTextHex() : theme_.TextHex());
+    const uint32_t topTextHex = (pct >= (isQvga ? 78U : 84U))
+                                    ? HighContrastOnColor(fillHex)
+                                    : (muted ? theme_.MutedHex() : theme_.TextHex());
     lv_obj_set_style_text_color(volPctLbl_, lv_color_hex(topTextHex), LV_PART_MAIN);
     lv_obj_set_style_text_opa(volPctLbl_, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_align(volPctLbl_, LV_ALIGN_TOP_MID, 0, isQvga ? 7 : 10);
@@ -253,7 +261,7 @@ void WorkbenchVolumeHud::ShowVolume(uint8_t volumePercent, bool headphonesConnec
     const MediaIcon ico = muted ? MediaIcon::SpeakerMute
                                 : (headphonesConnected ? MediaIcon::Headphones
                                                        : MediaIcon::Speaker);
-    const uint32_t icoHex = muted ? (pct >= 18U ? 0xFFFFFFU : theme_.DangerTextHex())
+    const uint32_t icoHex = muted ? theme_.MutedHex()
                                   : ((pct >= 18U) ? HighContrastOnColor(fillHex) : theme_.TextHex());
     SetMediaIcon(volIcon_, ico, icoHex);
     const int32_t iconPx = isQvga ? 13 : (isWide ? 18 : 15);
@@ -263,7 +271,7 @@ void WorkbenchVolumeHud::ShowVolume(uint8_t volumePercent, bool headphonesConnec
     lv_obj_align(volIcon_, LV_ALIGN_BOTTOM_MID, 0, isQvga ? -7 : -10);
 
     if (atLimit) {
-        motion::BounceY(volCapsule_, muted ? 3 : -3, 120U);
+        motion::BounceY(volCapsule_, muted ? 2 : -2, 140U);
     }
 
     lastVolPct_ = pct;
@@ -284,9 +292,9 @@ void WorkbenchVolumeHud::StartVolumeCollapse() {
         StartVolumeExit();
         return;
     }
-    motion::FadeTextOpa(volPctLbl_, LV_OPA_COVER, LV_OPA_TRANSP, 110U, true);
-    motion::FadeImageOpa(volIcon_, LV_OPA_COVER, LV_OPA_TRANSP, 110U, true);
-    motion::AnimateWidthFromTo(volCapsule_, lv_obj_get_width(volCapsule_), kSlimWidthPx, 170U);
+    motion::FadeTextOpa(volPctLbl_, LV_OPA_COVER, LV_OPA_TRANSP, 120U, true);
+    motion::FadeImageOpa(volIcon_, LV_OPA_COVER, LV_OPA_TRANSP, 120U, true);
+    motion::AnimateWidthFromTo(volCapsule_, lv_obj_get_width(volCapsule_), kSlimWidthPx, 200U);
     volSlimTimer_ = lv_timer_create(&VolSlimTimerCb, kSlimHoldMs, this);
     lv_timer_set_repeat_count(volSlimTimer_, 1);
 }
@@ -329,20 +337,14 @@ void WorkbenchVolumeHud::PresentBanner(const core::DisplayProfile& profile, Medi
         return;
     }
     StopBannerTimersAndAnims();
+    if (bannerBlurBuf_) {
+        overlay_surface::ClearBlur(bannerBlurImg_, *bannerBlurBuf_);
+    }
     lv_obj_clean(hwBanner_);
 
     const bool isQvga = (profile.layoutClass == core::LayoutClass::Qvga);
     const bool isWide = (profile.layoutClass == core::LayoutClass::Wide);
     const bool light = theme_.IsLightMode();
-    const bool glass = (theme_.GetSurfaceStyle() != core::SurfaceStyle::Solid);
-
-    const uint32_t bgHex = light ? 0xFFFFFFU : 0x131722U;
-    const uint32_t borderHex = light ? 0x0F172AU : 0xFFFFFFU;
-    lv_obj_set_style_bg_color(hwBanner_, lv_color_hex(bgHex), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(
-        hwBanner_, glass ? static_cast<lv_opa_t>(light ? 236U : 226U) : LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(hwBanner_, lv_color_hex(borderHex), LV_PART_MAIN);
-    lv_obj_set_style_border_opa(hwBanner_, light ? 44U : 56U, LV_PART_MAIN);
     lv_obj_set_style_opa(hwBanner_, LV_OPA_COVER, LV_PART_MAIN);
 
     if (isQvga) {
@@ -376,10 +378,24 @@ void WorkbenchVolumeHud::PresentBanner(const core::DisplayProfile& profile, Medi
             lv_obj_set_clickable(dot, false);
         }
         if (!rightTag.empty()) {
+            uint32_t tagHex = accentHex;
+            if (light) {
+                if (accentHex == theme_.AccentHex()) {
+                    tagHex = theme_.AccentTextHex();
+                } else if (accentHex == WorkbenchColors::kSuccess) {
+                    tagHex = theme_.SuccessTextHex();
+                } else if (accentHex == WorkbenchColors::kWarning) {
+                    tagHex = theme_.WarningTextHex();
+                } else if (accentHex == WorkbenchColors::kDanger) {
+                    tagHex = theme_.DangerTextHex();
+                } else {
+                    tagHex = theme_.MutedHex();
+                }
+            }
             lv_obj_t* rt = lv_label_create(hwBanner_);
             lv_label_set_text(rt, rightTag.c_str());
-            lv_obj_set_style_text_color(rt, lv_color_hex(accentHex), LV_PART_MAIN);
-            lv_obj_set_style_text_font(rt, &lv_font_montserrat_10, LV_PART_MAIN);
+            lv_obj_set_style_text_color(rt, lv_color_hex(tagHex), LV_PART_MAIN);
+            lv_obj_set_style_text_font(rt, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
         }
         if (useBatteryRing) {
             lv_obj_t* strip = lv_obj_create(hwBanner_);
@@ -495,6 +511,7 @@ void WorkbenchVolumeHud::PresentBanner(const core::DisplayProfile& profile, Medi
         lv_obj_align(hwBanner_, LV_ALIGN_TOP_MID, 0, 34);
     }
 
+    overlay_surface::Apply(hwBanner_, screenRoot_, theme_, bannerBlurImg_, *bannerBlurBuf_, 6U);
     lv_obj_set_hidden(hwBanner_, false);
     lv_obj_move_foreground(hwBanner_);
     motion::SlideInY(hwBanner_, -14, 200U);
@@ -587,6 +604,9 @@ void WorkbenchVolumeHud::Hide() {
             lv_obj_set_style_opa(hwBanner_, LV_OPA_COVER, LV_PART_MAIN);
         }
     }
+    if (bannerBlurBuf_) {
+        overlay_surface::ClearBlur(bannerBlurImg_, *bannerBlurBuf_);
+    }
 }
 
 void WorkbenchVolumeHud::VolHoldTimerCb(lv_timer_t* timer) {
@@ -627,6 +647,9 @@ void WorkbenchVolumeHud::BannerHideDoneCb(lv_anim_t* anim) {
         motion::CancelTranslate(self->hwBanner_);
         lv_obj_set_hidden(self->hwBanner_, true);
         lv_obj_set_style_opa(self->hwBanner_, LV_OPA_COVER, LV_PART_MAIN);
+        if (self->bannerBlurBuf_) {
+            overlay_surface::ClearBlur(self->bannerBlurImg_, *self->bannerBlurBuf_);
+        }
     }
 }
 

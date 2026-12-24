@@ -145,15 +145,17 @@ private:
 
             const bool sel = (idx == selectedRow_);
             lv_obj_set_style_border_color(
-                rows_[i].card, lv_color_hex(sel ? theme_.AccentHex() : theme_.BorderHex()),
+                rows_[i].card,
+                lv_color_hex(sel ? (theme_.IsLightMode() ? theme_.AccentTextHex()
+                                                         : theme_.AccentHex())
+                                 : theme_.BorderHex()),
                 LV_PART_MAIN);
             lv_obj_set_style_border_width(rows_[i].card, sel ? 2 : 1, LV_PART_MAIN);
             lv_obj_set_style_border_opa(rows_[i].card, sel ? LV_OPA_COVER : theme_.BorderOpa(),
                                         LV_PART_MAIN);
             lv_obj_set_style_bg_color(
                 rows_[i].card,
-                lv_color_hex(sel ? theme_.AccentSoftHex()
-                                 : (theme_.IsLightMode() ? 0xFFFFFFU : WorkbenchColors::kSurface)),
+                lv_color_hex(sel ? theme_.AccentSoftHex() : theme_.ContentCardHex()),
                 LV_PART_MAIN);
         }
         SentinelRing::UpdateScrollbarThumb(scrollTrack_, scrollThumb_,
@@ -349,14 +351,16 @@ private:
 
         scrollTrack_ = lv_obj_create(root_);
         lv_obj_set_size(scrollTrack_, 4, LV_PCT(100));
-        lv_obj_set_style_bg_color(
-            scrollTrack_, lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : 0x334155U), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(scrollTrack_, lv_color_hex(theme_.TrackHex()), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(scrollTrack_, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(scrollTrack_, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(scrollTrack_, 0, LV_PART_MAIN);
         lv_obj_set_style_radius(scrollTrack_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
         scrollThumb_ = lv_obj_create(scrollTrack_);
-        lv_obj_set_style_bg_color(scrollThumb_, lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(
+            scrollThumb_,
+            lv_color_hex(theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex()),
+            LV_PART_MAIN);
         lv_obj_set_style_bg_opa(scrollThumb_, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(scrollThumb_, 0, LV_PART_MAIN);
         lv_obj_set_style_radius(scrollThumb_, LV_RADIUS_CIRCLE, LV_PART_MAIN);

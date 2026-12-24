@@ -151,7 +151,7 @@ uint32_t WorkbenchTheme::AccentTextHex() const {
     }
     switch (accent_) {
         case AccentColor::Orange:
-            return 0xC2410CU;
+            return 0x9A3412U;
         case AccentColor::Cyan:
             return 0x0E7490U;
         case AccentColor::Mint:
@@ -161,7 +161,7 @@ uint32_t WorkbenchTheme::AccentTextHex() const {
         case AccentColor::Violet:
             return 0x6D28D9U;
     }
-    return 0xC2410CU;
+    return 0x9A3412U;
 }
 
 uint32_t WorkbenchTheme::SuccessTextHex() const {
@@ -169,26 +169,41 @@ uint32_t WorkbenchTheme::SuccessTextHex() const {
 }
 
 uint32_t WorkbenchTheme::WarningTextHex() const {
-    return IsLightMode() ? 0xB45309U : WorkbenchColors::kWarning;
+    return IsLightMode() ? 0x92400EU : WorkbenchColors::kWarning;
 }
 
 uint32_t WorkbenchTheme::DangerTextHex() const {
     return IsLightMode() ? 0xB91C1CU : WorkbenchColors::kDanger;
 }
 
-uint32_t WorkbenchTheme::OnAccentTextHex() const {
-    const uint32_t p = AccentHex();
-    const uint32_t r = (p >> 16U) & 0xFFU;
-    const uint32_t g = (p >> 8U) & 0xFFU;
-    const uint32_t b = p & 0xFFU;
+uint32_t WorkbenchTheme::HighContrastOnColor(uint32_t bgHex) {
+    const uint32_t r = (bgHex >> 16U) & 0xFFU;
+    const uint32_t g = (bgHex >> 8U) & 0xFFU;
+    const uint32_t b = bgHex & 0xFFU;
     const uint32_t luma = (299U * r + 587U * g + 114U * b) / 1000U;
-    // All 5 Workbench accents have sRGB luma 143-161; dark ink yields 6.6:1-10.3:1 contrast
-    // vs 1.9:1-2.9:1 for white ink.
+    // Threshold 128 picks dark ink on all 5 Workbench accents (luma 143-161) and bright
+    // green/warning fills, giving 5.1:1-11.5:1 contrast instead of 1.8:1-2.8:1.
     return (luma >= 128U) ? 0x0B0F19U : 0xFFFFFFU;
+}
+
+uint32_t WorkbenchTheme::OnAccentTextHex() const {
+    return HighContrastOnColor(AccentHex());
 }
 
 uint32_t WorkbenchTheme::SurfaceHex() const {
     return IsLightMode() ? 0xFFFFFFU : WorkbenchColors::kSurface;
+}
+
+uint32_t WorkbenchTheme::ContentCardHex() const {
+    return IsLightMode() ? 0xFFFFFFU : 0x141822U;
+}
+
+uint32_t WorkbenchTheme::TrackHex() const {
+    return IsLightMode() ? 0x94A3B8U : 0x64748BU;
+}
+
+uint32_t WorkbenchTheme::DangerBtnBgHex() const {
+    return 0xDC2626U;
 }
 
 uint32_t WorkbenchTheme::TextHex() const {
@@ -240,18 +255,18 @@ void WorkbenchTheme::RefreshStyles() {
     lv_style_set_pad_all(&impl_->screenRoot, 0);
 
     lv_style_set_bg_color(&impl_->statusBar, lv_color_hex(statusHex));
-    lv_style_set_bg_opa(&impl_->statusBar, anyGlass ? static_cast<lv_opa_t>(205U) : LV_OPA_COVER);
+    lv_style_set_bg_opa(&impl_->statusBar, LV_OPA_COVER);
     lv_style_set_border_color(&impl_->statusBar, lv_color_hex(borderHex));
-    lv_style_set_border_opa(&impl_->statusBar, static_cast<lv_opa_t>(anyGlass ? 32U : BorderOpa()));
+    lv_style_set_border_opa(&impl_->statusBar, static_cast<lv_opa_t>(BorderOpa()));
     lv_style_set_border_width(&impl_->statusBar, 1);
     lv_style_set_border_side(&impl_->statusBar, LV_BORDER_SIDE_BOTTOM);
     lv_style_set_radius(&impl_->statusBar, 0);
 
     const uint32_t surfHex = anyGlass ? (light ? 0xFFFFFFU : 0x1D2539U) : solidSurf;
-    const uint32_t surfGradHex = anyGlass ? (light ? 0xE4ECF8U : 0x101626U) : solidSurf;
+    const uint32_t surfGradHex = anyGlass ? (light ? 0xE8EFFAU : 0x101626U) : solidSurf;
     const lv_grad_dir_t surfGradDir = anyGlass ? LV_GRAD_DIR_VER : LV_GRAD_DIR_NONE;
-    const lv_opa_t surfOpa = gaussian ? static_cast<lv_opa_t>(light ? 168U : 52U)
-                             : glass  ? static_cast<lv_opa_t>(light ? 202U : 148U)
+    const lv_opa_t surfOpa = gaussian ? static_cast<lv_opa_t>(light ? 210U : 56U)
+                             : glass  ? static_cast<lv_opa_t>(light ? 232U : 156U)
                                       : LV_OPA_COVER;
     const lv_opa_t borderOpa =
         static_cast<lv_opa_t>(anyGlass ? (light ? 92U : 88U) : BorderOpa());
@@ -305,16 +320,18 @@ void WorkbenchTheme::RefreshStyles() {
     lv_style_set_radius(&impl_->contentRow, 10);
     lv_style_set_shadow_width(&impl_->contentRow, 0);
 
-    // Zero-twitch focus ring: constant border_width + inset outline.
+    // Zero-twitch focus ring: constant border_width + inset outline using contrast-safe accent.
+    const uint32_t focusRingHex = light ? AccentTextHex() : acc.primary;
     lv_style_set_bg_color(&impl_->focused, lv_color_hex(AccentSoftHex()));
     lv_style_set_bg_grad_dir(&impl_->focused, LV_GRAD_DIR_NONE);
-    lv_style_set_bg_opa(&impl_->focused, anyGlass ? static_cast<lv_opa_t>(192U) : LV_OPA_COVER);
-    lv_style_set_border_color(&impl_->focused, lv_color_hex(acc.primary));
+    lv_style_set_bg_opa(&impl_->focused, anyGlass ? static_cast<lv_opa_t>(light ? 228U : 198U)
+                                                  : LV_OPA_COVER);
+    lv_style_set_border_color(&impl_->focused, lv_color_hex(focusRingHex));
     lv_style_set_border_opa(&impl_->focused, LV_OPA_COVER);
     lv_style_set_border_width(&impl_->focused, 1);
     lv_style_set_outline_width(&impl_->focused, 2);
     lv_style_set_outline_pad(&impl_->focused, -2);
-    lv_style_set_outline_color(&impl_->focused, lv_color_hex(acc.primary));
+    lv_style_set_outline_color(&impl_->focused, lv_color_hex(focusRingHex));
     lv_style_set_outline_opa(&impl_->focused, LV_OPA_COVER);
     lv_style_set_shadow_width(&impl_->focused, 0);
     lv_style_set_transition(&impl_->focused, &impl_->zeroTransition);
@@ -354,11 +371,11 @@ void WorkbenchTheme::RefreshStyles() {
     lv_style_set_text_color(&impl_->labelAccent, lv_color_hex(AccentTextHex()));
 
     lv_style_set_bg_color(&impl_->progressTrack, lv_color_hex(light ? 0x0F172AU : 0xFFFFFFU));
-    lv_style_set_bg_opa(&impl_->progressTrack, static_cast<lv_opa_t>(light ? 28 : 36));
+    lv_style_set_bg_opa(&impl_->progressTrack, static_cast<lv_opa_t>(light ? 44 : 44));
     lv_style_set_radius(&impl_->progressTrack, LV_RADIUS_CIRCLE);
     lv_style_set_border_width(&impl_->progressTrack, 0);
 
-    lv_style_set_bg_color(&impl_->progressFill, lv_color_hex(acc.primary));
+    lv_style_set_bg_color(&impl_->progressFill, lv_color_hex(light ? AccentTextHex() : acc.primary));
     lv_style_set_bg_opa(&impl_->progressFill, LV_OPA_COVER);
     lv_style_set_radius(&impl_->progressFill, LV_RADIUS_CIRCLE);
 
@@ -433,7 +450,8 @@ void WorkbenchTheme::ApplyPrimaryFocusable(lv_obj_t* obj) const {
         return;
     }
     lv_obj_add_style(obj, &impl_->primaryBtn, LV_PART_MAIN);
-    ApplyInsetFocusRing(obj, IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+    // Dark ink ring contrasts strongly against all 5 bright Workbench accents (6.7:1-10.6:1).
+    ApplyInsetFocusRing(obj, OnAccentTextHex());
 }
 
 void WorkbenchTheme::ApplyRowButton(lv_obj_t* obj, bool compact) const {
@@ -458,8 +476,9 @@ void WorkbenchTheme::ApplyContentRowButton(lv_obj_t* obj, bool compact) const {
     ApplyFocusable(obj);
 }
 
-lv_obj_t* WorkbenchTheme::CreateVinylPlaceholder(lv_obj_t* artBox, uint16_t sizePx) const {
-    const bool light = IsLightMode();
+lv_obj_t* WorkbenchTheme::CreateVinylPlaceholder(lv_obj_t* artBox, uint16_t sizePx,
+                                                 bool forceDark) const {
+    const bool light = IsLightMode() && !forceDark;
     lv_obj_t* disc = lv_obj_create(artBox);
     lv_obj_set_size(disc, sizePx, sizePx);
     lv_obj_set_style_bg_color(disc, lv_color_hex(light ? 0xCBD5E1U : 0x0F121AU), LV_PART_MAIN);

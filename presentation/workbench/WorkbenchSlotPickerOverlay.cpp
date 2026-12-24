@@ -142,8 +142,12 @@ WorkbenchSlotPickerOverlay::WorkbenchSlotPickerOverlay(lv_obj_t* root, lv_group_
         return;
     }
     const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
+    const bool floatBar = (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent ||
+                           theme_.GetStatusBarStyle() == core::StatusBarStyle::Glass);
     const uint16_t barH = isQvga ? 20U : 26U;
-    const uint16_t ovH = (profile_.height > barH) ? (profile_.height - barH) : profile_.height;
+    const uint16_t ovH =
+        floatBar ? profile_.height
+                 : ((profile_.height > barH) ? (profile_.height - barH) : profile_.height);
 
     overlay_ = lv_obj_create(root_);
     lv_obj_set_ignore_layout(overlay_, true);
@@ -151,15 +155,19 @@ WorkbenchSlotPickerOverlay::WorkbenchSlotPickerOverlay(lv_obj_t* root, lv_group_
     lv_obj_set_size(overlay_, profile_.width, ovH);
     lv_obj_set_style_radius(overlay_, 0, LV_PART_MAIN);
     lv_obj_set_style_border_width(overlay_, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(overlay_, isQvga ? 6 : (p1Mode_ ? 12 : 16), LV_PART_MAIN);
+    const int32_t ovPad = isQvga ? 6 : (p1Mode_ ? 12 : 16);
+    lv_obj_set_style_pad_all(overlay_, ovPad, LV_PART_MAIN);
+    if (floatBar) {
+        lv_obj_set_style_pad_top(overlay_, ovPad + static_cast<int32_t>(barH), LV_PART_MAIN);
+    }
     lv_obj_set_style_pad_row(overlay_, isQvga ? 4 : (p1Mode_ ? 8 : 10), LV_PART_MAIN);
     lv_obj_set_flex_flow(overlay_, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(overlay_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
     lv_obj_set_scrollable(overlay_, false);
     lv_obj_set_style_bg_color(
-        overlay_, lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : 0x0B1020U), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(overlay_, theme_.IsLightMode() ? 225U : 220U, LV_PART_MAIN);
+        overlay_, lv_color_hex(theme_.IsLightMode() ? 0xEEF2F9U : 0x0B1020U), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(overlay_, theme_.IsLightMode() ? 242U : 228U, LV_PART_MAIN);
     lv_obj_move_foreground(overlay_);
 
     BuildBackdrop();
@@ -258,8 +266,8 @@ void WorkbenchSlotPickerOverlay::BuildBackdrop() {
     std::vector<uint8_t> small;
     DownscaleRgb565(opts_.wallpaperPixels, opts_.wallpaperW, opts_.wallpaperH, dw, dh, small);
 
-    const uint32_t tintHex = theme_.IsLightMode() ? 0xE2E8F0U : 0x0A0F1CU;
-    const uint8_t tintOpa = theme_.IsLightMode() ? 135U : 130U;
+    const uint32_t tintHex = theme_.IsLightMode() ? 0xF1F5F9U : 0x0A0F1CU;
+    const uint8_t tintOpa = theme_.IsLightMode() ? 212U : 138U;
     DecodedCover patch;
     if (!BlurRgb565RegionGaussian(small.data(), dw, dh, 0, 0, dw, dh, /*radius=*/10, tintHex,
                                   tintOpa, patch)) {
@@ -449,7 +457,7 @@ void WorkbenchSlotPickerOverlay::BindP1List() {
                                        static_cast<uint32_t>(p1Pool_.size()),
                                        static_cast<uint32_t>(std::max<int32_t>(0, p1TopRow_)));
     const uint32_t fgHex = theme_.IsLightMode() ? 0x0F172AU : 0xF8FAFCU;
-    const uint32_t mutedHex = theme_.IsLightMode() ? 0x64748BU : 0x94A3B8U;
+    const uint32_t mutedHex = theme_.MutedHex();
 
     for (std::size_t s = 0; s < p1Pool_.size(); ++s) {
         P1Row& r = p1Pool_[s];
@@ -465,11 +473,18 @@ void WorkbenchSlotPickerOverlay::BindP1List() {
             r.btn, lv_color_hex(focused ? theme_.AccentSoftHex()
                                         : (theme_.IsLightMode() ? 0xFFFFFFU : 0x1E293BU)),
             LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(r.btn, focused ? 215U : 110U, LV_PART_MAIN);
-        lv_obj_set_style_border_color(r.btn,
-                                      lv_color_hex(focused ? theme_.AccentHex() : theme_.BorderHex()),
-                                      LV_PART_MAIN);
-        lv_obj_set_style_border_opa(r.btn, focused ? LV_OPA_COVER : 34U, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(r.btn, focused ? 230U : (theme_.IsLightMode() ? 215U : 120U),
+                                LV_PART_MAIN);
+        const uint32_t focusRingHex = theme_.IsLightMode() ? theme_.AccentTextHex()
+                                                           : theme_.AccentHex();
+        lv_obj_set_style_border_color(
+            r.btn, lv_color_hex(focused ? focusRingHex : theme_.BorderHex()), LV_PART_MAIN);
+        lv_obj_set_style_border_opa(r.btn, focused ? LV_OPA_COVER : 44U, LV_PART_MAIN);
+        lv_obj_set_style_outline_width(r.btn, focused ? 2 : 0, LV_PART_MAIN);
+        lv_obj_set_style_outline_pad(r.btn, -2, LV_PART_MAIN);
+        lv_obj_set_style_outline_color(r.btn, lv_color_hex(focusRingHex), LV_PART_MAIN);
+        lv_obj_set_style_outline_opa(
+            r.btn, static_cast<lv_opa_t>(focused ? LV_OPA_COVER : LV_OPA_TRANSP), LV_PART_MAIN);
         lv_obj_set_style_bg_color(r.dot, lv_color_hex(c.ownerColorHex), LV_PART_MAIN);
         lv_label_set_text(r.titleLbl, c.title.c_str());
         lv_obj_set_style_text_color(r.titleLbl, lv_color_hex(fgHex), LV_PART_MAIN);
@@ -534,8 +549,8 @@ void WorkbenchSlotPickerOverlay::RebuildP1Preview(std::size_t index) {
     if (c.requiresSd && !opts_.sdAvailable) {
         lv_obj_t* lbl = lv_label_create(card);
         lv_label_set_text(lbl, "microSD Removed");
-        lv_obj_set_style_text_color(lbl, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_obj_set_style_text_color(lbl, lv_color_hex(theme_.DangerTextHex()), LV_PART_MAIN);
+        lv_obj_set_style_text_font(lbl, theme_.ScaleFont(&lv_font_montserrat_12), LV_PART_MAIN);
         lv_obj_center(lbl);
         return;
     }
@@ -846,15 +861,17 @@ void WorkbenchSlotPickerOverlay::BindP3CardContent(P3Card& pc, std::size_t idx, 
         return;
     }
     const uint32_t fgFocus = theme_.IsLightMode() ? 0x0F172AU : 0xF8FAFCU;
-    const uint32_t fgDim = theme_.IsLightMode() ? 0x64748BU : 0x94A3B8U;
+    const uint32_t fgDim = theme_.MutedHex();
     const Candidate& c = candidates_[idx % candidates_.size()];
+    const uint32_t focusHex = theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex();
 
     lv_obj_set_style_bg_color(
-        pc.card, lv_color_hex(theme_.IsLightMode() ? 0xF8FAFCU : 0x111827U), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(pc.card, focused ? 225U : 140U, LV_PART_MAIN);
+        pc.card, lv_color_hex(theme_.IsLightMode() ? 0xFFFFFFU : 0x111827U), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(pc.card, focused ? 240U : (theme_.IsLightMode() ? 205U : 150U),
+                            LV_PART_MAIN);
     lv_obj_set_style_border_width(pc.card, focused ? 2 : 1, LV_PART_MAIN);
-    lv_obj_set_style_border_color(
-        pc.card, lv_color_hex(focused ? theme_.AccentHex() : theme_.BorderHex()), LV_PART_MAIN);
+    lv_obj_set_style_border_color(pc.card, lv_color_hex(focused ? focusHex : theme_.BorderHex()),
+                                  LV_PART_MAIN);
     lv_obj_set_style_border_opa(pc.card, focused ? LV_OPA_COVER : 44U, LV_PART_MAIN);
 
     lv_obj_set_style_bg_color(
@@ -887,8 +904,10 @@ void WorkbenchSlotPickerOverlay::UpdateP3Dots() {
             for (std::size_t i = 0; i < n; ++i) {
                 const bool active = (i == selectedIndex_);
                 MakeSkeletonBar(dotsRow_, active ? 8 : 5, false, active ? 8 : 5,
-                                active ? theme_.AccentHex() : 0x94A3B8U,
-                                active ? LV_OPA_COVER : 120U);
+                                active ? (theme_.IsLightMode() ? theme_.AccentTextHex()
+                                                               : theme_.AccentHex())
+                                       : (theme_.IsLightMode() ? 0x475569U : 0x94A3B8U),
+                                active ? LV_OPA_COVER : 175U);
             }
         } else {
             lv_obj_set_hidden(dotsRow_, true);

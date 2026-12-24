@@ -130,8 +130,8 @@ void BuildSdCardRemovedPane(lv_obj_t* root, const WorkbenchTheme& theme, lv_grou
 
     lv_obj_t* title = lv_label_create(root);
     lv_label_set_text(title, "microSD Card Not Inserted");
-    lv_obj_set_style_text_color(title, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_style_text_color(title, lv_color_hex(theme.DangerTextHex()), LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, theme.ScaleFont(&lv_font_montserrat_14), LV_PART_MAIN);
 
     lv_obj_t* body = lv_label_create(root);
     lv_label_set_text(
@@ -253,6 +253,7 @@ void WorkbenchMusicMenuScreen::BuildView(lv_obj_t* root, const core::DisplayProf
     lastCurrentTrackTitle_ = state_.HasAnyTracks() ? state_.CurrentTrack().title : std::string();
     lastLightMode_ = theme_.IsLightMode();
     lastLargeText_ = theme_.IsLargeText();
+    lastAccentHex_ = theme_.AccentHex();
     focusables_.clear();
     rowActions_.clear();
 
@@ -322,7 +323,8 @@ void WorkbenchMusicMenuScreen::SyncFromState() {
                          (curId != lastCurrentTrackId_) ||
                          (curTitle != lastCurrentTrackTitle_) ||
                          (theme_.IsLightMode() != lastLightMode_) ||
-                         (theme_.IsLargeText() != lastLargeText_);
+                         (theme_.IsLargeText() != lastLargeText_) ||
+                         (theme_.AccentHex() != lastAccentHex_);
     if (!changed) {
         return;
     }
@@ -416,7 +418,7 @@ void WorkbenchMusicMenuScreen::BuildMenuRows(lv_obj_t* scroll, bool isQvga) {
         lv_obj_set_style_pad_all(badge, 0, LV_PART_MAIN);
         lv_obj_set_scrollable(badge, false);
         lv_obj_set_clickable(badge, false);
-        const uint32_t iconFg = e.accent ? theme_.OnAccentTextHex() : 0xFFFFFFU;
+        const uint32_t iconFg = WorkbenchTheme::HighContrastOnColor(e.badgeHex);
         if (e.useVector) {
             lv_obj_t* ic = CreateMediaIcon(badge, e.vectorIcon, iconFg, isQvga ? 12 : 16);
             lv_obj_center(ic);
@@ -762,7 +764,8 @@ void WorkbenchMusicLibraryScreen::SyncFromState() {
                          (state_.animatedArtworkEnabled != lastAnimEnabled_) ||
                          (state_.experimentalListThumbnails != lastListThumbsEnabled_) ||
                          (theme_.IsLightMode() != lastLightMode_) ||
-                         (theme_.IsLargeText() != lastLargeText_);
+                         (theme_.IsLargeText() != lastLargeText_) ||
+                         (theme_.AccentHex() != lastAccentHex_);
     if (!changed) {
         if (isTrackListMode_ && pendingThumbDecode_) {
             BindVirtualWindow(/*decodeBudget=*/2);
@@ -1505,6 +1508,7 @@ void WorkbenchPlaylistPickerScreen::BuildView(lv_obj_t* root, const core::Displa
     profile_ = profile;
     builtSdAvailable_ = state_.sdAvailable;
     lastLightMode_ = theme_.IsLightMode();
+    lastLargeText_ = theme_.IsLargeText();
     selectedIds_.clear();
     metaWindow_.clear();
     pickerPool_.clear();
@@ -1608,7 +1612,8 @@ void WorkbenchPlaylistPickerScreen::SyncFromState() {
     if (root_ == nullptr) {
         return;
     }
-    if (state_.sdAvailable != builtSdAvailable_ || theme_.IsLightMode() != lastLightMode_) {
+    if (state_.sdAvailable != builtSdAvailable_ || theme_.IsLightMode() != lastLightMode_ ||
+        theme_.IsLargeText() != lastLargeText_) {
         lv_obj_t* host = root_;
         DestroyView();
         lv_obj_clean(host);

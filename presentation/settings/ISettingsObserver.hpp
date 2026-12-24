@@ -20,6 +20,7 @@ public:
     virtual void OnHomeWallpaperChanged(core::HomeWallpaper wallpaper) { (void)wallpaper; }
     virtual void OnSurfaceStyleChanged(core::SurfaceStyle style) { (void)style; }
     virtual void OnColorModeChanged(core::ColorMode mode) { (void)mode; }
+    virtual void OnAccentChanged(core::AccentColor accent) { (void)accent; }
     virtual void OnClockSettingsChanged() {}
     virtual void OnStatusOptionsChanged() {}
     virtual void OnPolicySettingsChanged() {}

@@ -110,7 +110,10 @@ public:
             lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_row(root_, 10, LV_PART_MAIN);
-            CreateMediaIcon(root_, MediaIcon::Dumbbell, AppBadgeColors::kWorkout, 36);
+            CreateMediaIcon(root_, MediaIcon::Dumbbell,
+                            theme_.IsLightMode() ? theme_.SuccessTextHex()
+                                                 : AppBadgeColors::kWorkout,
+                            36);
             titleLbl_ = lv_label_create(root_);
             lv_label_set_text(titleLbl_, kind_ == Kind::LastSession ? "Last Session" : "Workout");
             lv_obj_add_style(titleLbl_, theme_.LabelPrimary(), LV_PART_MAIN);
@@ -129,7 +132,10 @@ public:
             lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_column(root_, 8, LV_PART_MAIN);
-            CreateMediaIcon(root_, MediaIcon::Dumbbell, AppBadgeColors::kWorkout, 18);
+            CreateMediaIcon(root_, MediaIcon::Dumbbell,
+                            theme_.IsLightMode() ? theme_.SuccessTextHex()
+                                                 : AppBadgeColors::kWorkout,
+                            18);
 
             lv_obj_t* col = lv_obj_create(root_);
             lv_obj_set_height(col, LV_SIZE_CONTENT);
@@ -234,7 +240,7 @@ private:
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
         lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
-        theme_.ApplyInsetFocusRing(btn, theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+        theme_.ApplyInsetFocusRing(btn, 0x0B0F19U);
 
         lv_obj_t* l = lv_label_create(btn);
         lv_label_set_text(l, label);
@@ -428,12 +434,11 @@ public:
             lv_obj_set_clickable(restArc_, false);
             lv_obj_set_style_arc_width(restArc_, 9, LV_PART_MAIN);
             lv_obj_set_style_arc_width(restArc_, 9, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(restArc_, lv_color_hex(theme_.TrackHex()), LV_PART_MAIN);
             lv_obj_set_style_arc_color(
                 restArc_,
-                lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : 0x334155U),
-                LV_PART_MAIN);
-            lv_obj_set_style_arc_color(restArc_, lv_color_hex(theme_.AccentHex()),
-                                       LV_PART_INDICATOR);
+                lv_color_hex(theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex()),
+                LV_PART_INDICATOR);
             lv_obj_set_style_arc_rounded(restArc_, true, LV_PART_INDICATOR);
 
             lv_obj_t* centerCol = lv_obj_create(ringWrap);
@@ -638,7 +643,10 @@ public:
             lv_obj_set_flex_align(activeRow_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_style_pad_column(activeRow_, 8, LV_PART_MAIN);
-            CreateMediaIcon(activeRow_, MediaIcon::Dumbbell, AppBadgeColors::kWorkout, 16);
+            CreateMediaIcon(activeRow_, MediaIcon::Dumbbell,
+                            theme_.IsLightMode() ? theme_.SuccessTextHex()
+                                                 : AppBadgeColors::kWorkout,
+                            16);
 
             lv_obj_t* col = lv_obj_create(activeRow_);
             lv_obj_set_height(col, LV_SIZE_CONTENT);
@@ -706,7 +714,7 @@ public:
             heroStreakLbl_ = lv_label_create(badge);
             lv_obj_set_style_text_color(
                 heroStreakLbl_,
-                lv_color_hex(theme_.IsLightMode() ? 0xC2410CU : 0xFF944DU), LV_PART_MAIN);
+                lv_color_hex(theme_.IsLightMode() ? 0x9A3412U : 0xFF944DU), LV_PART_MAIN);
             lv_obj_set_style_text_font(heroStreakLbl_, &lv_font_montserrat_10, LV_PART_MAIN);
 
             heroCalHost_ = lv_obj_create(idleRow_);
@@ -830,7 +838,7 @@ public:
 
         if (mode_ == Mode::Rest) {
             std::string t = svc_->RestCountdownText();
-            if (svc_->IsRestPaused()) t += " P";
+            if (svc_->IsRestPaused()) t += " (P)";
             SetIfChanged(restTimeLbl_, t);
             lv_obj_set_style_text_color(
                 restTimeLbl_,
@@ -856,6 +864,12 @@ public:
             const bool paused = svc_->Active().paused;
             const std::string el = (paused ? "Paused  |  " : "") + svc_->ElapsedClockHhMmSs();
             SetIfChanged(activeElapsedLbl_, el);
+            if (activeElapsedLbl_ != nullptr) {
+                lv_obj_set_style_text_color(
+                    activeElapsedLbl_,
+                    lv_color_hex(paused ? theme_.MutedHex() : theme_.SuccessTextHex()),
+                    LV_PART_MAIN);
+            }
             SetIfChanged(activeExLbl_, ActiveExerciseTag(*svc_));
             const MediaIcon pIcon = paused ? MediaIcon::Play : MediaIcon::Pause;
             if (pillPauseImg_ != nullptr && paused != lastPaused_) {
@@ -886,7 +900,9 @@ public:
                     SetIfChanged(heroPrLbl_, "First logged session");
                 }
                 const std::size_t sig =
-                    ex.sets.size() * 1000U + done * 10U + cp.activeExerciseIdx;
+                    ex.sets.size() * 1000U + done * 10U + cp.activeExerciseIdx +
+                    (theme_.IsLightMode() ? 500000U : 0U) +
+                    ((theme_.AccentHex() & 0xFFU) * 1000000U);
                 if (sig != lastChipsSig_) {
                     lastChipsSig_ = sig;
                     lv_obj_clean(heroSetChipsHost_);
@@ -906,12 +922,17 @@ public:
                                              : (theme_.IsLightMode() ? 0xE2E8F0U
                                                                      : WorkbenchColors::kSurfaceAlt)),
                             LV_PART_MAIN);
-                        lv_obj_set_style_bg_opa(chip, s.completed ? 46U : LV_OPA_COVER,
-                                                LV_PART_MAIN);
+                        lv_obj_set_style_bg_opa(
+                            chip,
+                            s.completed ? static_cast<lv_opa_t>(theme_.IsLightMode() ? 26U : 46U)
+                                        : LV_OPA_COVER,
+                            LV_PART_MAIN);
                         lv_obj_set_style_border_color(
                             chip,
-                            lv_color_hex(s.completed ? WorkbenchColors::kSuccess
-                                                     : theme_.BorderHex()),
+                            lv_color_hex(s.completed
+                                             ? (theme_.IsLightMode() ? theme_.SuccessTextHex()
+                                                                     : WorkbenchColors::kSuccess)
+                                             : theme_.BorderHex()),
                             LV_PART_MAIN);
                         lv_obj_set_scrollable(chip, false);
                         lv_obj_t* cl = lv_label_create(chip);
@@ -958,7 +979,8 @@ public:
                 }
                 const uint32_t mask = svc_->CompletedDaysInMonth(y, m, tzOff);
                 const uint32_t sig = (static_cast<uint32_t>(y) << 16U) ^
-                                     (static_cast<uint32_t>(m) << 8U) ^ mask;
+                                     (static_cast<uint32_t>(m) << 8U) ^ mask ^
+                                     (theme_.IsLightMode() ? 0x80000000U : 0U);
                 if (sig != lastCalSig_) {
                     lastCalSig_ = sig;
                     lv_obj_clean(heroCalHost_);
@@ -1021,10 +1043,7 @@ public:
                                 continue;
                             }
                             const bool gym = (mask & (1U << static_cast<unsigned>(day - 1))) != 0U;
-                            lv_obj_set_style_bg_color(
-                                dot,
-                                lv_color_hex(theme_.IsLightMode() ? 0x0066CCU : 0x0A84FFU),
-                                LV_PART_MAIN);
+                            lv_obj_set_style_bg_color(dot, lv_color_hex(0x0066CCU), LV_PART_MAIN);
                             lv_obj_set_style_bg_opa(
                                 dot, static_cast<lv_opa_t>(gym ? LV_OPA_COVER : LV_OPA_TRANSP),
                                 LV_PART_MAIN);

@@ -632,7 +632,8 @@ private:
             lv_obj_set_style_bg_opa(cell, LV_OPA_TRANSP, LV_PART_MAIN);
         }
         if (interactive && !locked) {
-            theme_.ApplyInsetFocusRing(cell, theme_.AccentHex());
+            theme_.ApplyInsetFocusRing(
+                cell, theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex());
             lv_obj_set_clickable(cell, true);
             BindClick(cell, std::move(onClick));
             if (outFocus != nullptr) *outFocus = true;
@@ -893,17 +894,22 @@ private:
                 if (isDone) {
                     lv_obj_set_style_bg_color(rowBtn, lv_color_hex(WorkbenchColors::kSuccess),
                                               LV_PART_MAIN);
-                    lv_obj_set_style_bg_opa(rowBtn, 46U, LV_PART_MAIN);
-                    lv_obj_set_style_border_color(rowBtn, lv_color_hex(WorkbenchColors::kSuccess),
-                                                  LV_PART_MAIN);
+                    lv_obj_set_style_bg_opa(rowBtn, theme_.IsLightMode() ? 28U : 46U, LV_PART_MAIN);
+                    lv_obj_set_style_border_color(
+                        rowBtn,
+                        lv_color_hex(theme_.IsLightMode() ? theme_.SuccessTextHex()
+                                                          : WorkbenchColors::kSuccess),
+                        LV_PART_MAIN);
                     lv_obj_set_style_border_width(rowBtn, 1, LV_PART_MAIN);
-                    lv_obj_set_style_border_opa(rowBtn, 120U, LV_PART_MAIN);
+                    lv_obj_set_style_border_opa(rowBtn, LV_OPA_COVER, LV_PART_MAIN);
                 } else {
                     lv_obj_add_style(rowBtn, theme_.ContentCard(), LV_PART_MAIN);
                 }
 
                 if (!thisCellMode && !thisTrash) {
-                    theme_.ApplyInsetFocusRing(rowBtn, theme_.AccentHex());
+                    theme_.ApplyInsetFocusRing(
+                        rowBtn,
+                        theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex());
                     lv_obj_set_clickable(rowBtn, true);
                     const int rowIdxInt = static_cast<int>(si);
                     BindClick(rowBtn, [this, rowIdxInt, isDone]() {
@@ -969,8 +975,9 @@ private:
                         ? theme_.WarningTextHex()
                         : (stType == core::SetType::Dropset
                                ? (theme_.IsLightMode() ? 0x6D28D9U : 0xC4B5FDU)
-                               : (stType == core::SetType::Failure ? theme_.DangerTextHex()
-                                                                   : theme_.AccentTextHex()));
+                               : (stType == core::SetType::Failure
+                                      ? (theme_.IsLightMode() ? theme_.DangerTextHex() : 0xFCA5A5U)
+                                      : theme_.AccentTextHex()));
                 const char* tStr = isWide ? SetTypeWideLabel(stType) : SetTypeShort(stType);
                 const std::string wtStr = FormatWeightCompact(weightG, metric, exType, isWide);
                 const std::string repStr = std::to_string(reps);
@@ -1044,6 +1051,12 @@ private:
                             trashRowIdx_ = -1;
                             RequestRebuild(FocusToken::Row, static_cast<int>(si), 0);
                         });
+                    if (!isDone) {
+                        lv_obj_set_style_border_width(chkBtn, 1, LV_PART_MAIN);
+                        lv_obj_set_style_border_color(chkBtn, lv_color_hex(theme_.MutedHex()),
+                                                      LV_PART_MAIN);
+                        lv_obj_set_style_border_opa(chkBtn, LV_OPA_COVER, LV_PART_MAIN);
+                    }
                     if (thisCellMode &&
                         ((focusToken_ == FocusToken::Cell && focusCol_ == 3) || isDone)) {
                         rowFocusObj_ = chkBtn;
@@ -1065,12 +1078,11 @@ private:
                     lv_obj_set_style_radius(tr, 5, LV_PART_MAIN);
                     lv_obj_set_style_pad_all(tr, 0, LV_PART_MAIN);
                     lv_obj_set_style_bg_color(
-                        tr, lv_color_hex(theme_.IsLightMode() ? 0xDC2626U : WorkbenchColors::kDanger),
-                        LV_PART_MAIN);
+                        tr, lv_color_hex(theme_.DangerBtnBgHex()), LV_PART_MAIN);
                     lv_obj_set_style_bg_opa(tr, LV_OPA_COVER, LV_PART_MAIN);
                     lv_obj_set_style_border_width(tr, 0, LV_PART_MAIN);
                     lv_obj_set_style_shadow_width(tr, 0, LV_PART_MAIN);
-                    theme_.ApplyInsetFocusRing(tr, theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+                    theme_.ApplyInsetFocusRing(tr, 0x0B0F19U);
                     CreateMediaIcon(tr, MediaIcon::Trash, 0xFFFFFFU, isQvga ? 12 : 14);
                     BindClick(tr, [this, si]() {
                         trashRowIdx_ = -1;
@@ -1104,9 +1116,14 @@ private:
                 lv_obj_set_size(addSet, LV_PCT(100), isQvga ? 24 : 30);
                 lv_obj_set_style_radius(addSet, 6, LV_PART_MAIN);
                 lv_obj_set_style_bg_opa(addSet, LV_OPA_TRANSP, LV_PART_MAIN);
-                lv_obj_set_style_border_color(addSet, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
+                lv_obj_set_style_border_color(
+                    addSet,
+                    lv_color_hex(theme_.IsLightMode() ? theme_.AccentTextHex()
+                                                      : theme_.BorderHex()),
+                    LV_PART_MAIN);
                 lv_obj_set_style_border_width(addSet, 1, LV_PART_MAIN);
-                lv_obj_set_style_border_opa(addSet, 110U, LV_PART_MAIN);
+                lv_obj_set_style_border_opa(addSet, theme_.IsLightMode() ? 190U : 140U,
+                                            LV_PART_MAIN);
                 lv_obj_set_style_shadow_width(addSet, 0, LV_PART_MAIN);
                 lv_obj_set_scroll_on_focus(addSet, true);
                 theme_.ApplyFocusable(addSet);
@@ -1119,7 +1136,8 @@ private:
                 lv_obj_t* al = lv_label_create(addSet);
                 lv_label_set_text(al, "Add New Set");
                 lv_obj_set_style_text_color(al, lv_color_hex(theme_.AccentTextHex()), LV_PART_MAIN);
-                lv_obj_set_style_text_font(al, &lv_font_montserrat_10, LV_PART_MAIN);
+                lv_obj_set_style_text_font(al, theme_.ScaleFont(&lv_font_montserrat_10),
+                                           LV_PART_MAIN);
                 BindClick(addSet, [this]() {
                     trashRowIdx_ = -1;
                     cellMode_ = false;
@@ -1162,14 +1180,18 @@ private:
             lv_obj_set_style_radius(tagBtn, 7, LV_PART_MAIN);
             lv_obj_set_style_bg_color(tagBtn, lv_color_hex(theme_.AccentSoftHex()), LV_PART_MAIN);
             lv_obj_set_style_bg_opa(tagBtn, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_border_color(tagBtn, lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
+            lv_obj_set_style_border_color(
+                tagBtn,
+                lv_color_hex(theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex()),
+                LV_PART_MAIN);
             lv_obj_set_style_border_width(tagBtn, 1, LV_PART_MAIN);
             lv_obj_set_style_pad_all(tagBtn, isQvga ? 4 : 7, LV_PART_MAIN);
             lv_obj_set_style_shadow_width(tagBtn, 0, LV_PART_MAIN);
             lv_obj_set_flex_flow(tagBtn, LV_FLEX_FLOW_COLUMN);
             lv_obj_set_flex_align(tagBtn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
-            theme_.ApplyInsetFocusRing(tagBtn, theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+            theme_.ApplyInsetFocusRing(
+                tagBtn, theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex());
             lv_obj_t* th = lv_label_create(tagBtn);
             lv_label_set_text(th, "NAME");
             lv_obj_add_style(th, theme_.LabelMuted(), LV_PART_MAIN);
@@ -1294,11 +1316,11 @@ private:
             lv_obj_set_clickable(restArc_, false);
             lv_obj_set_style_arc_width(restArc_, arcW, LV_PART_MAIN);
             lv_obj_set_style_arc_width(restArc_, arcW, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(restArc_, lv_color_hex(theme_.TrackHex()), LV_PART_MAIN);
             lv_obj_set_style_arc_color(
-                restArc_, lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : 0x334155U),
-                LV_PART_MAIN);
-            lv_obj_set_style_arc_color(restArc_, lv_color_hex(theme_.AccentHex()),
-                                       LV_PART_INDICATOR);
+                restArc_,
+                lv_color_hex(theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex()),
+                LV_PART_INDICATOR);
             lv_obj_set_style_arc_rounded(restArc_, true, LV_PART_INDICATOR);
             {
                 const uint32_t dur = std::max<uint32_t>(1U, service_.RestDurationMs());
@@ -1396,11 +1418,11 @@ private:
             lv_obj_set_style_bg_opa(finBtn, LV_OPA_COVER, LV_PART_MAIN);
             lv_obj_set_style_border_width(finBtn, 0, LV_PART_MAIN);
             lv_obj_set_style_shadow_width(finBtn, 0, LV_PART_MAIN);
-            theme_.ApplyInsetFocusRing(finBtn, theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+            theme_.ApplyInsetFocusRing(finBtn, 0x052E16U);
             lv_obj_t* fl = lv_label_create(finBtn);
             lv_label_set_text(fl, "Finish");
             lv_obj_set_style_text_color(fl, lv_color_hex(0x052E16U), LV_PART_MAIN);
-            lv_obj_set_style_text_font(fl, &lv_font_montserrat_10, LV_PART_MAIN);
+            lv_obj_set_style_text_font(fl, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
             lv_obj_center(fl);
             BindClick(finBtn, [this]() {
                 trashRowIdx_ = -1;

@@ -157,8 +157,10 @@ lv_obj_t* WorkbenchNowPlayingScreen::BuildWaveformTransport(lv_obj_t* parent, bo
     lv_obj_set_style_bg_opa(playBtn_, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_pad_all(playBtn_, 0, LV_PART_MAIN);
     lv_obj_set_style_shadow_width(playBtn_, 0, LV_PART_MAIN);
-    ApplyDarkStageFocusable(playBtn_, 0xFFFFFFU, 0);
-    playIcon_ = CreateMediaIcon(playBtn_, MediaIcon::Play, 0xFFFFFFU, compact ? 17 : 20);
+    ApplyDarkStageFocusable(playBtn_, theme_.OnAccentTextHex(), 0);
+    playIcon_ = CreateMediaIcon(playBtn_, MediaIcon::Play, theme_.OnAccentTextHex(),
+                                compact ? 17 : 20);
+    useDarkPlayGlyph_ = (theme_.OnAccentTextHex() != 0xFFFFFFU);
     lv_obj_center(playIcon_);
     AttachNpClick(playBtn_, this, kActPlayPause);
     lv_group_add_obj(group_, playBtn_);
@@ -341,18 +343,19 @@ void WorkbenchNowPlayingScreen::BuildBottomDockBody(lv_obj_t* parent) {
     if (!isQvga) {
         lv_obj_t* genrePill = lv_obj_create(meta);
         lv_obj_set_size(genrePill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_style_bg_color(genrePill, lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(genrePill, 72U, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(genrePill, lv_color_hex(0x0E1320U), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(genrePill, 224U, LV_PART_MAIN);
         lv_obj_set_style_border_width(genrePill, 1, LV_PART_MAIN);
         lv_obj_set_style_border_color(genrePill, lv_color_hex(theme_.AccentHex()), LV_PART_MAIN);
-        lv_obj_set_style_border_opa(genrePill, 165U, LV_PART_MAIN);
+        lv_obj_set_style_border_opa(genrePill, 210U, LV_PART_MAIN);
         lv_obj_set_style_radius(genrePill, 4, LV_PART_MAIN);
         lv_obj_set_style_pad_hor(genrePill, 6, LV_PART_MAIN);
         lv_obj_set_style_pad_ver(genrePill, 2, LV_PART_MAIN);
         lv_obj_set_scrollable(genrePill, false);
         genreLbl_ = lv_label_create(genrePill);
         lv_obj_set_style_text_color(genreLbl_, lv_color_hex(kNpText), LV_PART_MAIN);
-        lv_obj_set_style_text_font(genreLbl_, &lv_font_montserrat_10, LV_PART_MAIN);
+        lv_obj_set_style_text_font(genreLbl_, theme_.ScaleFont(&lv_font_montserrat_10),
+                                   LV_PART_MAIN);
     }
     titleLbl_ = lv_label_create(meta);
     lv_obj_set_style_text_color(titleLbl_, lv_color_hex(kNpText), LV_PART_MAIN);

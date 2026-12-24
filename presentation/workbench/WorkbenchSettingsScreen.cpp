@@ -370,14 +370,15 @@ void WorkbenchSettingsScreen::BuildCategories() {
         lv_obj_set_style_pad_all(badge, 0, LV_PART_MAIN);
         lv_obj_set_scrollable(badge, false);
         lv_obj_set_clickable(badge, false);
+        const uint32_t iconFg = WorkbenchTheme::HighContrastOnColor(badgeSpec.bgHex);
         if (badgeSpec.useVector) {
             lv_obj_t* sym =
-                CreateMediaIcon(badge, badgeSpec.vectorIcon, 0xFFFFFFU, isQvga ? 11 : 13);
+                CreateMediaIcon(badge, badgeSpec.vectorIcon, iconFg, isQvga ? 11 : 13);
             lv_obj_center(sym);
         } else {
             lv_obj_t* sym = lv_label_create(badge);
             lv_label_set_text(sym, badgeSpec.symbol);
-            lv_obj_set_style_text_color(sym, lv_color_hex(0xFFFFFFU), LV_PART_MAIN);
+            lv_obj_set_style_text_color(sym, lv_color_hex(iconFg), LV_PART_MAIN);
             lv_obj_set_style_text_font(sym, &lv_font_montserrat_10, LV_PART_MAIN);
             lv_obj_center(sym);
         }
@@ -417,7 +418,10 @@ void WorkbenchSettingsScreen::UpdateCategoryStyles() {
                                 : (theme_.IsLightMode() ? 0xFFFFFFU : 0x141822U)),
             LV_PART_MAIN);
         lv_obj_set_style_border_color(
-            btn, lv_color_hex(active ? theme_.AccentHex() : theme_.BorderHex()),
+            btn,
+            lv_color_hex(active ? (theme_.IsLightMode() ? theme_.AccentTextHex()
+                                                        : theme_.AccentHex())
+                                : theme_.BorderHex()),
             LV_PART_MAIN);
         lv_obj_set_style_border_opa(btn, active ? LV_OPA_COVER : theme_.BorderOpa(),
                                     LV_PART_MAIN);
@@ -427,6 +431,13 @@ void WorkbenchSettingsScreen::UpdateCategoryStyles() {
                 lbl, lv_color_hex(active ? theme_.AccentTextHex() : theme_.TextHex()),
                 LV_PART_MAIN);
         }
+    }
+    const uint32_t sbHex = theme_.IsLightMode() ? 0x64748BU : 0xFFFFFFU;
+    if (catHost_ != nullptr) {
+        lv_obj_set_style_bg_color(catHost_, lv_color_hex(sbHex), LV_PART_SCROLLBAR);
+    }
+    if (detailHost_ != nullptr) {
+        lv_obj_set_style_bg_color(detailHost_, lv_color_hex(sbHex), LV_PART_SCROLLBAR);
     }
 }
 
@@ -583,7 +594,7 @@ void WorkbenchSettingsScreen::RefreshLiveLabelsInPlace() {
                               settings_.sdUsedKb * 10U >= settings_.sdTotalKb * 9U));
         lv_obj_set_style_text_color(
             live_.sdUsage,
-            lv_color_hex(!musicState_.sdAvailable ? WorkbenchColors::kDanger
+            lv_color_hex(!musicState_.sdAvailable ? theme_.DangerTextHex()
                                                   : (sdWarn ? theme_.WarningTextHex()
                                                             : theme_.SuccessTextHex())),
             LV_PART_MAIN);
@@ -651,14 +662,14 @@ void WorkbenchSettingsScreen::AddSaveErrorIfPresent() {
     }
     lv_obj_t* card = lv_obj_create(detailHost_);
     lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
-    lv_obj_set_style_border_color(card, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, lv_color_hex(theme_.DangerTextHex()), LV_PART_MAIN);
     lv_obj_set_style_border_opa(card, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(card, 7, LV_PART_MAIN);
     lv_obj_t* l = lv_label_create(card);
     lv_label_set_text(l, settings_.saveToast.c_str());
-    lv_obj_set_style_text_color(l, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_set_style_text_color(l, lv_color_hex(theme_.DangerTextHex()), LV_PART_MAIN);
+    lv_obj_set_style_text_font(l, theme_.ScaleFont(&lv_font_montserrat_12), LV_PART_MAIN);
     lv_obj_set_width(l, LV_PCT(100));
 }
 
@@ -751,6 +762,13 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
         presenter_.OnStepClockManualOffset();
     } else if (actionId == kActToggleLargeText) {
         presenter_.OnToggleLargeText();
+        theme_.SetLargeText(settings_.largeText);
+        if (catHost_ != nullptr) {
+            lv_obj_clean(catHost_);
+            catBtns_.clear();
+            BuildCategories();
+            UpdateCategoryStyles();
+        }
     } else if (actionId == kActToggleReduceMotion) {
         presenter_.OnToggleReduceMotion();
     } else if (actionId == kActToggleRotation) {

@@ -170,6 +170,9 @@ void SettingsPresenter::OnSetAccent(AccentColor accent) {
     next.accent = accent;
     manager_.Update(next);
     theme_.SetAccent(next.accent);
+    if (observer_ != nullptr) {
+        observer_->OnAccentChanged(next.accent);
+    }
     PersistAndRecordToast();
 }
 

@@ -292,12 +292,14 @@ private:
             lv_obj_set_flex_align(resBtn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START,
                                   LV_FLEX_ALIGN_START);
             lv_obj_set_scroll_on_focus(resBtn, true);
-            theme_.ApplyInsetFocusRing(resBtn, theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+            theme_.ApplyInsetFocusRing(resBtn, 0x052E16U);
 
             lv_obj_t* rTop = MakeRow(resBtn, 4, LV_FLEX_ALIGN_START);
             CreateMediaIcon(rTop, MediaIcon::Play, 0x052E16U, isQvga ? 10 : 12);
             lv_obj_t* rLbl = lv_label_create(rTop);
             lv_label_set_text(rLbl, "Resume Active");
+            lv_label_set_long_mode(rLbl, LV_LABEL_LONG_DOT);
+            lv_obj_set_flex_grow(rLbl, 1);
             lv_obj_set_style_text_color(rLbl, lv_color_hex(0x052E16U), LV_PART_MAIN);
             lv_obj_set_style_text_font(
                 rLbl, theme_.ScaleFont(isWide ? &lv_font_montserrat_12 : &lv_font_montserrat_10),
@@ -453,17 +455,17 @@ private:
                     (gymMask & (1U << static_cast<unsigned>(dayNum - 1))) != 0U;
                 const bool isToday =
                     (visibleToday > 0U && dayNum == static_cast<int>(visibleToday));
-                lv_obj_set_style_bg_color(
-                    cell, lv_color_hex(theme_.IsLightMode() ? 0x0066CCU : 0x0A84FFU),
-                    LV_PART_MAIN);
+                lv_obj_set_style_bg_color(cell, lv_color_hex(0x0066CCU), LV_PART_MAIN);
                 lv_obj_set_style_bg_opa(
                     cell, static_cast<lv_opa_t>(isGym ? LV_OPA_COVER : LV_OPA_TRANSP),
                     LV_PART_MAIN);
                 if (isToday) {
+                    const uint32_t todayRingHex =
+                        isGym ? (theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU)
+                              : (theme_.IsLightMode() ? theme_.AccentTextHex()
+                                                      : theme_.AccentHex());
                     lv_obj_set_style_border_width(cell, isGym ? 2 : 1, LV_PART_MAIN);
-                    lv_obj_set_style_border_color(
-                        cell, lv_color_hex(isGym ? WorkbenchColors::kSuccess : theme_.AccentHex()),
-                        LV_PART_MAIN);
+                    lv_obj_set_style_border_color(cell, lv_color_hex(todayRingHex), LV_PART_MAIN);
                     lv_obj_set_style_border_opa(cell, LV_OPA_COVER, LV_PART_MAIN);
                 } else {
                     lv_obj_set_style_border_width(cell, 0, LV_PART_MAIN);
@@ -501,8 +503,7 @@ private:
         lv_obj_set_width(sLeft, LV_SIZE_CONTENT);
         CreateMediaIcon(sLeft, MediaIcon::Flame,
                         theme_.IsLightMode() ? 0xEA580CU : 0xFF7A1AU, isQvga ? 12 : 16);
-        const std::string streakTxt =
-            std::to_string(streakWks) + (streakWks == 1U ? " wk streak" : " wk streak");
+        const std::string streakTxt = std::to_string(streakWks) + " wk streak";
         MakeLabel(sLeft, streakTxt.c_str(), theme_.LabelPrimary(),
                   isWide ? &lv_font_montserrat_12 : &lv_font_montserrat_10);
         MakeLabel(streakCard, "Mon-Sun", theme_.LabelMuted(), &lv_font_montserrat_10);

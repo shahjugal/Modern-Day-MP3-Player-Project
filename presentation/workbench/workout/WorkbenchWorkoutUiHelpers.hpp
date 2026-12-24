@@ -177,12 +177,10 @@ inline lv_obj_t* MakeIconPillBtn(lv_obj_t* parent, const WorkbenchTheme& theme, 
     lv_obj_set_scroll_on_focus(btn, true);
 
     if (danger) {
-        lv_obj_set_style_bg_color(
-            btn, lv_color_hex(theme.IsLightMode() ? 0xDC2626U : WorkbenchColors::kDanger),
-            LV_PART_MAIN);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(theme.DangerBtnBgHex()), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
-        theme.ApplyInsetFocusRing(btn, theme.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+        theme.ApplyInsetFocusRing(btn, 0x0B0F19U);
     } else if (primary) {
         lv_obj_add_style(btn, theme.PrimaryBtn(), LV_PART_MAIN);
         theme.ApplyPrimaryFocusable(btn);
@@ -220,12 +218,10 @@ inline lv_obj_t* MakePillBtn(lv_obj_t* parent, const WorkbenchTheme& theme, cons
     lv_obj_set_scroll_on_focus(btn, true);
 
     if (danger) {
-        lv_obj_set_style_bg_color(
-            btn, lv_color_hex(theme.IsLightMode() ? 0xDC2626U : WorkbenchColors::kDanger),
-            LV_PART_MAIN);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(theme.DangerBtnBgHex()), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
-        theme.ApplyInsetFocusRing(btn, theme.IsLightMode() ? 0x0F172AU : 0xFFFFFFU);
+        theme.ApplyInsetFocusRing(btn, 0x0B0F19U);
     } else if (primary) {
         lv_obj_add_style(btn, theme.PrimaryBtn(), LV_PART_MAIN);
         theme.ApplyPrimaryFocusable(btn);
@@ -236,8 +232,9 @@ inline lv_obj_t* MakePillBtn(lv_obj_t* parent, const WorkbenchTheme& theme, cons
 
     lv_obj_t* l = lv_label_create(btn);
     lv_label_set_text(l, text);
-    const uint32_t txtHex = (primary || danger) ? theme.OnAccentTextHex() : theme.TextHex();
-    lv_obj_set_style_text_color(l, lv_color_hex(danger ? 0xFFFFFFU : txtHex), LV_PART_MAIN);
+    const uint32_t txtHex = danger ? 0xFFFFFFU
+                                   : (primary ? theme.OnAccentTextHex() : theme.TextHex());
+    lv_obj_set_style_text_color(l, lv_color_hex(txtHex), LV_PART_MAIN);
     lv_obj_set_style_text_font(l, theme.ScaleFont(compact ? &lv_font_montserrat_10
                                                           : &lv_font_montserrat_12),
                                LV_PART_MAIN);

@@ -74,14 +74,15 @@ lv_obj_t* MakeIconBadge(lv_obj_t* parent, const char* symbol, uint32_t bgHex, in
     lv_obj_set_style_pad_all(badge, 0, LV_PART_MAIN);
     lv_obj_set_scrollable(badge, false);
     lv_obj_set_clickable(badge, false);
+    const uint32_t iconFg = WorkbenchTheme::HighContrastOnColor(bgHex);
     if (vectorIcon >= 0 && vectorIcon < static_cast<int>(MediaIcon::Count)) {
-        lv_obj_t* ic = CreateMediaIcon(badge, static_cast<MediaIcon>(vectorIcon), 0xFFFFFFU,
+        lv_obj_t* ic = CreateMediaIcon(badge, static_cast<MediaIcon>(vectorIcon), iconFg,
                                        sizePx >= 36 ? 22 : 16);
         lv_obj_center(ic);
     } else {
         lv_obj_t* ic = lv_label_create(badge);
         lv_label_set_text(ic, symbol != nullptr ? symbol : "");
-        lv_obj_set_style_text_color(ic, lv_color_hex(0xFFFFFFU), LV_PART_MAIN);
+        lv_obj_set_style_text_color(ic, lv_color_hex(iconFg), LV_PART_MAIN);
         lv_obj_set_style_text_font(
             ic, sizePx >= 36 ? &lv_font_montserrat_16 : &lv_font_montserrat_12, LV_PART_MAIN);
         lv_obj_center(ic);
@@ -140,6 +141,7 @@ void WorkbenchHomeScreen::BuildView(lv_obj_t* root, const core::DisplayProfile& 
     root_ = root;
     profile_ = profile;
     builtSdAvailable_ = musicState_.sdAvailable;
+    builtStatusBarStyle_ = theme_.GetStatusBarStyle();
     builtSlotsSignature_ = ComputeSlotsSignature();
     focusMode_ = FocusMode::HomeTop;
     activeControlSlot_ = 0U;
@@ -487,6 +489,7 @@ void WorkbenchHomeScreen::SyncFromState() {
     }
     const std::string sigNow = ComputeSlotsSignature();
     if (musicState_.sdAvailable != builtSdAvailable_ ||
+        theme_.GetStatusBarStyle() != builtStatusBarStyle_ ||
         (registry_ != nullptr && sigNow != builtSlotsSignature_)) {
         if (focusMode_ == FocusMode::HomeTop) {
             savedFocusIndex_ = FocusIndex();
@@ -851,8 +854,9 @@ void WorkbenchHomeScreen::BuildOfflineCard(lv_obj_t* parent, bool wideStyle, boo
     lv_obj_t* msg = lv_label_create(card);
     lv_label_set_text(msg, compactFont ? "No microSD  •  Offline ready"
                                        : "microSD Removed  •  Workout & Settings ready offline");
-    lv_obj_set_style_text_color(msg, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
-    lv_obj_set_style_text_font(msg, compactFont ? &lv_font_montserrat_10 : &lv_font_montserrat_12,
+    lv_obj_set_style_text_color(msg, lv_color_hex(theme_.DangerTextHex()), LV_PART_MAIN);
+    lv_obj_set_style_text_font(msg, theme_.ScaleFont(compactFont ? &lv_font_montserrat_10
+                                                                 : &lv_font_montserrat_12),
                                LV_PART_MAIN);
     gaussianTargets_.push_back(card);
 }
@@ -942,10 +946,10 @@ lv_obj_t* WorkbenchHomeScreen::MountDynamicSlot(lv_obj_t* parent, const HomeSlot
 
     if (isEmpty) {
         // LVGL v9.6.1 has no rounded dashed borders: render faint solid-bordered glass slot.
-        lv_obj_set_style_bg_opa(outer, 65U, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(outer, theme_.IsLightMode() ? 205U : 65U, LV_PART_MAIN);
         lv_obj_set_style_border_width(outer, 1, LV_PART_MAIN);
         lv_obj_set_style_border_color(outer, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
-        lv_obj_set_style_border_opa(outer, 64U, LV_PART_MAIN);
+        lv_obj_set_style_border_opa(outer, theme_.IsLightMode() ? 105U : 64U, LV_PART_MAIN);
         lv_obj_t* lbl = lv_label_create(outer);
         lv_label_set_text(lbl, def.size == HomeSlotSize::PillSmall ? "Empty"
                                                                    : "Empty  \xE2\x80\xA2  Hold Enter");
@@ -959,7 +963,7 @@ lv_obj_t* WorkbenchHomeScreen::MountDynamicSlot(lv_obj_t* parent, const HomeSlot
                                    : (def.size == HomeSlotSize::WidgetLarge
                                           ? "microSD Removed\nHold Enter to swap"
                                           : "microSD Removed  \xE2\x80\xA2  Hold Enter"));
-        lv_obj_set_style_text_color(msg, lv_color_hex(WorkbenchColors::kDanger), LV_PART_MAIN);
+        lv_obj_set_style_text_color(msg, lv_color_hex(theme_.DangerTextHex()), LV_PART_MAIN);
         lv_obj_set_style_text_font(msg, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
         lv_obj_set_style_text_align(msg, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
         lv_obj_center(msg);
@@ -990,7 +994,8 @@ void WorkbenchHomeScreen::BuildQvgaLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 10, LV_PART_MAIN);
-    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent ||
+        theme_.GetStatusBarStyle() == core::StatusBarStyle::Glass) {
         lv_obj_set_style_pad_top(root, 26, LV_PART_MAIN);
     }
     lv_obj_set_style_pad_row(root, 10, LV_PART_MAIN);
@@ -1040,7 +1045,8 @@ void WorkbenchHomeScreen::BuildCompactLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 16, LV_PART_MAIN);
-    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent ||
+        theme_.GetStatusBarStyle() == core::StatusBarStyle::Glass) {
         lv_obj_set_style_pad_top(root, 38, LV_PART_MAIN);
     }
     lv_obj_set_style_pad_row(root, 12, LV_PART_MAIN);
@@ -1088,7 +1094,8 @@ void WorkbenchHomeScreen::BuildStandardLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 18, LV_PART_MAIN);
-    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent ||
+        theme_.GetStatusBarStyle() == core::StatusBarStyle::Glass) {
         lv_obj_set_style_pad_top(root, 40, LV_PART_MAIN);
     }
     lv_obj_set_style_pad_row(root, 14, LV_PART_MAIN);
@@ -1144,7 +1151,8 @@ void WorkbenchHomeScreen::BuildWideLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 24, LV_PART_MAIN);
-    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent ||
+        theme_.GetStatusBarStyle() == core::StatusBarStyle::Glass) {
         lv_obj_set_style_pad_top(root, 46, LV_PART_MAIN);
     }
     lv_obj_set_style_pad_column(root, 22, LV_PART_MAIN);
@@ -1458,7 +1466,10 @@ void WorkbenchHomeScreen::UpdateWallpaper() {
     const core::HomeWallpaper wp = settingsState_.homeWallpaper;
     const core::SurfaceStyle surf = settingsState_.surfaceStyle;
     const bool light = theme_.IsLightMode();
-    const uint16_t barH = (profile_.layoutClass == core::LayoutClass::Qvga) ? 20U : 26U;
+    const bool floatBar = (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent ||
+                           theme_.GetStatusBarStyle() == core::StatusBarStyle::Glass);
+    const uint16_t barH =
+        floatBar ? 0U : ((profile_.layoutClass == core::LayoutClass::Qvga) ? 20U : 26U);
     const uint16_t targetW = profile_.width;
     const uint16_t targetH =
         (profile_.height > barH) ? static_cast<uint16_t>(profile_.height - barH) : profile_.height;
@@ -1512,6 +1523,26 @@ void WorkbenchHomeScreen::UpdateWallpaper() {
     lv_obj_set_clickable(wallpaperImg_, false);
     lv_image_set_src(wallpaperImg_, &wallpaper_->dsc);
     lv_obj_move_background(wallpaperImg_);
+
+    // Subtle top gradient scrim guarantees white header readability on bright custom SD photos.
+    if (wp == core::HomeWallpaper::CustomSd) {
+        lv_obj_t* topScrim = lv_obj_create(root_);
+        lv_obj_set_ignore_layout(topScrim, true);
+        lv_obj_set_pos(topScrim, -pad, -padTop);
+        lv_obj_set_size(topScrim, wallpaper_->decoded.width,
+                        std::min<int32_t>(wallpaper_->decoded.height,
+                                          profile_.layoutClass == core::LayoutClass::Qvga ? 76 : 112));
+        lv_obj_set_style_border_width(topScrim, 0, LV_PART_MAIN);
+        lv_obj_set_style_radius(topScrim, 0, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(topScrim, lv_color_hex(0x05070EU), LV_PART_MAIN);
+        lv_obj_set_style_bg_grad_color(topScrim, lv_color_hex(0x05070EU), LV_PART_MAIN);
+        lv_obj_set_style_bg_grad_dir(topScrim, LV_GRAD_DIR_VER, LV_PART_MAIN);
+        lv_obj_set_style_bg_main_opa(topScrim, 148U, LV_PART_MAIN);
+        lv_obj_set_style_bg_grad_opa(topScrim, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_clickable(topScrim, false);
+        lv_obj_set_scrollable(topScrim, false);
+        lv_obj_move_to_index(topScrim, 1);
+    }
 
     if (surf == core::SurfaceStyle::Gaussian) {
         ApplyGaussianBlurPatches();

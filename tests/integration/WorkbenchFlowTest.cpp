@@ -339,17 +339,27 @@ TEST(WorkbenchFlowTest, LoadingOverlayStatusBarAndHudPopupsTransitionCleanly) {
     h.display.ForceRefresh();
     hud.Hide();
 
-    // Exercise 3A neutral toast pills (Info, Success w/ path split, Warning, Error).
+    // Exercise 3A neutral toast pills across Solid, Glass, and Gaussian (one-shot snapshot blur).
     WorkbenchToast toast(lv_screen_active(), h.wbTheme);
-    toast.Show("Exported: C:\\Users\\test\\sdcard\\Workouts\\Exports\\history.csv",
-               ToastKind::Success, 600);
-    h.display.ForceRefresh();
+    for (core::SurfaceStyle surf : {core::SurfaceStyle::Solid, core::SurfaceStyle::Glass,
+                                    core::SurfaceStyle::Gaussian}) {
+        h.wbTheme.SetSurfaceStyle(surf);
+        hud.ShowHeadphones(true, "Audio output switched", stdProf, 500);
+        toast.Show("Exported: C:\\Users\\test\\sdcard\\Workouts\\Exports\\history.csv",
+                   ToastKind::Success, 600);
+        h.display.ForceRefresh();
+    }
+    h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Solid);
     toast.ShowDetail("microSD Full", "Free up space to export", ToastKind::Warning, 600);
     toast.Show("Export failed", ToastKind::Error, 600);
     h.wbTheme.SetColorMode(core::ColorMode::Light);
+    h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Gaussian);
+    hud.ShowCharging(84, false, stdProf, 500);
     toast.ShowDetail("Logs Exported", "2 file(s) copied", ToastKind::Info, 600);
     h.display.ForceRefresh();
+    h.wbTheme.SetSurfaceStyle(core::SurfaceStyle::Solid);
     h.wbTheme.SetColorMode(core::ColorMode::Dark);
+    hud.Hide();
     toast.Hide();
 
     WorkbenchLoadingOverlay overlay(lv_screen_active(), h.wbTheme);
@@ -2317,7 +2327,8 @@ TEST(WorkbenchFlowTest, SlotControlsFocusKeyAccentSyncAndOwnedPickerTelemetry) {
     EXPECT_TRUE(home.HandleBack());
     home.SyncFromState();
 
-    // 4. Workout Open button under LV_STATE_FOCUS_KEY uses white inset ring (never #2196F3).
+    // 4. Workout Open button under LV_STATE_FOCUS_KEY uses high-contrast dark inset ring on
+    // bright green kWorkout (9.47:1 vs 2.02:1 white, never LVGL default #2196F3).
     slotCfg.home_slot_pill_wide_0 = "workout.summary";
     home.SyncFromState();
     home.SetFocusIndex(3U);
@@ -2329,7 +2340,7 @@ TEST(WorkbenchFlowTest, SlotControlsFocusKeyAccentSyncAndOwnedPickerTelemetry) {
     EXPECT_EQ(lv_obj_get_style_outline_width(openBtn, LV_PART_MAIN), 2);
     EXPECT_EQ(lv_obj_get_style_outline_pad(openBtn, LV_PART_MAIN), -2);
     EXPECT_EQ(lv_color_to_u32(lv_obj_get_style_outline_color(openBtn, LV_PART_MAIN)) & 0xFFFFFFU,
-              0xFFFFFFU);
+              0x0B0F19U);
 
     // 5. Wide Settings subtitle refreshes live on accent switch (Rose -> Cyan).
     home.DestroyView();
@@ -2408,12 +2419,34 @@ TEST(WorkbenchFlowTest, StatusBarRestPillHidesVolumeOnNarrowPresetsOnly) {
         }
     }
     EXPECT_TRUE(bar.IsFloatingTransparent() == false);
+    bar.SetAppearance(core::StatusBarStyle::Glass, core::StatusBarTint::Blue);
+    bar.SetScreenBackdropContext(true, true);
+    EXPECT_TRUE(bar.IsFloatingOverlay());
+    EXPECT_FALSE(bar.IsFloatingTransparent());
+    bar.ApplyFloatingState(true);
+    bar.CaptureGlassBackdrop(h.host, 42U);
+    EXPECT_TRUE(bar.HasGlassBlur());
+    bar.ApplyFloatingState(false);
+    EXPECT_FALSE(bar.HasGlassBlur());
     bar.SetAppearance(core::StatusBarStyle::Transparent, core::StatusBarTint::Blue);
     bar.SetScreenBackdropContext(true, true);
     EXPECT_TRUE(bar.IsFloatingTransparent());
+    EXPECT_TRUE(bar.IsFloatingOverlay());
     bar.SetScreenBackdropContext(false, false);
     EXPECT_FALSE(bar.IsFloatingTransparent());
+    EXPECT_FALSE(bar.IsFloatingOverlay());
     bar.SetAppearance(core::StatusBarStyle::Solid, core::StatusBarTint::Blue);
+
+    // High-contrast ink & Light Orange text token regressions.
+    for (AccentColor acc : {AccentColor::Orange, AccentColor::Cyan, AccentColor::Mint,
+                            AccentColor::Rose, AccentColor::Violet}) {
+        h.wbTheme.SetAccent(acc);
+        EXPECT_EQ(WorkbenchTheme::HighContrastOnColor(h.wbTheme.AccentHex()), 0x0B0F19U);
+    }
+    EXPECT_EQ(WorkbenchTheme::HighContrastOnColor(WorkbenchColors::kSuccess), 0x0B0F19U);
+    h.wbTheme.SetColorMode(core::ColorMode::Light);
+    h.wbTheme.SetAccent(AccentColor::Orange);
+    EXPECT_EQ(h.wbTheme.AccentTextHex(), 0x9A3412U);
     h.wbTheme.SetColorMode(core::ColorMode::Dark);
 }
 

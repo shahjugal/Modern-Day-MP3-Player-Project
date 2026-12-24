@@ -47,7 +47,11 @@ public:
     bool IsLightMode() const { return colorMode_ == core::ColorMode::Light; }
     bool IsLargeText() const { return largeText_; }
     const lv_font_t* ScaleFont(const lv_font_t* base) const;
+    static uint32_t HighContrastOnColor(uint32_t bgHex);
     uint32_t SurfaceHex() const;
+    uint32_t ContentCardHex() const;
+    uint32_t TrackHex() const;
+    uint32_t DangerBtnBgHex() const;
     uint32_t TextHex() const;
     uint32_t MutedHex() const;
     uint32_t BorderHex() const;
@@ -94,7 +98,8 @@ public:
     void ApplyContentRowButton(lv_obj_t* obj, bool compact = false) const;
 
     // Shared mockup art helpers (vinyl fallback disc + compact bottom-right cover badge).
-    lv_obj_t* CreateVinylPlaceholder(lv_obj_t* artBox, uint16_t sizePx) const;
+    lv_obj_t* CreateVinylPlaceholder(lv_obj_t* artBox, uint16_t sizePx,
+                                     bool forceDark = false) const;
     void CreateCoverCornerBadge(lv_obj_t* artBox, lv_obj_t*& outBadge,
                                 lv_obj_t*& outLabel) const;
     void UpdateCoverCornerBadge(lv_obj_t* badge, lv_obj_t* label, const char* text) const;

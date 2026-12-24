@@ -212,6 +212,7 @@ private:
 
     std::size_t savedFocusIndex_ = 0;
     bool builtSdAvailable_ = true;
+    core::StatusBarStyle builtStatusBarStyle_ = core::StatusBarStyle::Solid;
     uint32_t lastTrackId_ = 0;
     bool artAttempted_ = false;
     std::string lastTextKey_;

@@ -390,10 +390,10 @@ void WorkbenchSettingsScreen::BuildStoragePane() {
     const bool sdWarn = sdOk && (settings_.sdStatusText.find("Read") != std::string::npos ||
                                  (settings_.sdTotalKb > 0U &&
                                   settings_.sdUsedKb * 10U >= settings_.sdTotalKb * 9U));
-    const uint32_t sdTextHex = !sdOk ? WorkbenchColors::kDanger
+    const uint32_t sdTextHex = !sdOk ? theme_.DangerTextHex()
                                      : (sdWarn ? theme_.WarningTextHex() : theme_.SuccessTextHex());
-    const uint32_t sdFillHex = !sdOk ? WorkbenchColors::kDanger
-                                     : (sdWarn ? WorkbenchColors::kWarning : WorkbenchColors::kSuccess);
+    const uint32_t sdFillHex = !sdOk ? theme_.DangerTextHex()
+                                     : (sdWarn ? theme_.WarningTextHex() : WorkbenchColors::kSuccess);
     const std::string sdTitle =
         (settings_.usingLiveStorage && sdOk) ? ("microSD (" + fmtCap(settings_.sdTotalKb) + ")")
                                              : "microSD Card";

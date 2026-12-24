@@ -72,6 +72,7 @@ private:
     std::string lastCurrentTrackTitle_;
     bool lastLightMode_ = false;
     bool lastLargeText_ = false;
+    uint32_t lastAccentHex_ = 0U;
     std::size_t savedFocusIndex_ = 0;
 };
 
@@ -223,6 +224,7 @@ private:
     bool lastIsPlaying_ = false;
     bool lastLightMode_ = false;
     bool lastLargeText_ = false;
+    uint32_t lastAccentHex_ = 0U;
     std::size_t savedFocusIndex_ = 0;
 };
 
@@ -280,6 +282,7 @@ private:
     lv_group_t* group_ = nullptr;
     bool builtSdAvailable_ = true;
     bool lastLightMode_ = false;
+    bool lastLargeText_ = false;
     lv_obj_t* saveBtn_ = nullptr;
     lv_obj_t* saveBtnLabel_ = nullptr;
     lv_obj_t* scroll_ = nullptr;
