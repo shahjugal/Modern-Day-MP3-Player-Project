@@ -89,6 +89,10 @@ inline void ObjWidthExecCb(void* obj, int32_t v) {
     lv_obj_set_width(static_cast<lv_obj_t*>(obj), v);
 }
 
+inline void ObjHeightExecCb(void* obj, int32_t v) {
+    lv_obj_set_height(static_cast<lv_obj_t*>(obj), v);
+}
+
 inline void ImageOpaExecCb(void* obj, int32_t v) {
     lv_obj_set_style_image_opa(static_cast<lv_obj_t*>(obj),
                                static_cast<lv_opa_t>(std::clamp(v, 0, 255)), LV_PART_MAIN);
@@ -361,6 +365,48 @@ inline void AnimateWidth(lv_obj_t* obj, int32_t targetWidth, uint32_t durationMs
     lv_anim_set_var(&a, obj);
     lv_anim_set_exec_cb(&a, &ObjWidthExecCb);
     lv_anim_set_values(&a, cur, targetWidth);
+    lv_anim_set_duration(&a, durationMs);
+    lv_anim_set_path_cb(&a, &EaseOutCubic);
+    lv_anim_start(&a);
+}
+
+inline void AnimateWidthFromTo(lv_obj_t* obj, int32_t fromW, int32_t toW,
+                               uint32_t durationMs = kCarouselSlideMs) {
+    if (obj == nullptr) {
+        return;
+    }
+    lv_anim_delete(obj, &ObjWidthExecCb);
+    if (!IsEnabled() || durationMs == 0U || fromW == toW) {
+        lv_obj_set_width(obj, toW);
+        return;
+    }
+    lv_obj_set_width(obj, fromW);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &ObjWidthExecCb);
+    lv_anim_set_values(&a, fromW, toW);
+    lv_anim_set_duration(&a, durationMs);
+    lv_anim_set_path_cb(&a, &EaseOutCubic);
+    lv_anim_start(&a);
+}
+
+inline void AnimateHeightFromTo(lv_obj_t* obj, int32_t fromH, int32_t toH,
+                                uint32_t durationMs = kCarouselSlideMs) {
+    if (obj == nullptr) {
+        return;
+    }
+    lv_anim_delete(obj, &ObjHeightExecCb);
+    if (!IsEnabled() || durationMs == 0U || fromH == toH) {
+        lv_obj_set_height(obj, toH);
+        return;
+    }
+    lv_obj_set_height(obj, fromH);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &ObjHeightExecCb);
+    lv_anim_set_values(&a, fromH, toH);
     lv_anim_set_duration(&a, durationMs);
     lv_anim_set_path_cb(&a, &EaseOutCubic);
     lv_anim_start(&a);

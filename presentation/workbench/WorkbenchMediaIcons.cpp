@@ -303,6 +303,79 @@ float SdHistory(Vec2 p) {
     return std::min({gap, arrow1, arrow2, h1, h2});
 }
 
+float SdHeadphones(Vec2 p) {
+    // Clean arched headband + two rounded ear cups.
+    const float archR = std::hypot(p.x - 0.50f, p.y - 0.52f);
+    const float arch = (p.y <= 0.56f) ? (std::fabs(archR - 0.30f) - 0.052f) : 1.0f;
+    const float cupL = SdRoundedBox(p, {0.21f, 0.64f}, {0.075f, 0.165f}, 0.055f);
+    const float cupR = SdRoundedBox(p, {0.79f, 0.64f}, {0.075f, 0.165f}, 0.055f);
+    return std::min({arch, cupL, cupR});
+}
+
+float SdSpeakerBase(Vec2 p) {
+    const float box = SdRoundedBox(p, {0.27f, 0.50f}, {0.085f, 0.125f}, 0.028f);
+    const Vec2 cone[4] = {{0.28f, 0.38f}, {0.52f, 0.21f}, {0.52f, 0.79f}, {0.28f, 0.62f}};
+    return std::min(box, SdPolygon(p, cone, 4) - 0.020f);
+}
+
+float SdSpeaker(Vec2 p) {
+    float d = SdSpeakerBase(p);
+    if (p.x >= 0.58f) {
+        const float r = std::hypot(p.x - 0.52f, p.y - 0.50f);
+        const float w1 = (std::fabs(p.y - 0.50f) <= (p.x - 0.52f) * 1.15f)
+                             ? (std::fabs(r - 0.18f) - 0.036f)
+                             : 1.0f;
+        const float w2 = (std::fabs(p.y - 0.50f) <= (p.x - 0.52f) * 0.95f)
+                             ? (std::fabs(r - 0.31f) - 0.036f)
+                             : 1.0f;
+        d = std::min({d, w1, w2});
+    }
+    return d;
+}
+
+float SdSpeakerMute(Vec2 p) {
+    float d = SdSpeakerBase(p);
+    const float x1 = DistToSegment(p, {0.63f, 0.36f}, {0.86f, 0.64f}) - 0.044f;
+    const float x2 = DistToSegment(p, {0.86f, 0.36f}, {0.63f, 0.64f}) - 0.044f;
+    return std::min({d, x1, x2});
+}
+
+float SdBolt(Vec2 p) {
+    const Vec2 top[3] = {{0.58f, 0.11f}, {0.24f, 0.54f}, {0.54f, 0.54f}};
+    const Vec2 bot[3] = {{0.42f, 0.89f}, {0.76f, 0.46f}, {0.46f, 0.46f}};
+    return std::min(SdPolygon(p, top, 3), SdPolygon(p, bot, 3)) - 0.015f;
+}
+
+float SdSdCard(Vec2 p) {
+    // Classic notched microSD silhouette with 3 recessed contact pins.
+    const Vec2 body[5] = {
+        {0.34f, 0.14f}, {0.76f, 0.14f}, {0.76f, 0.86f}, {0.24f, 0.86f}, {0.24f, 0.28f}};
+    const float outer = SdPolygon(p, body, 5) - 0.035f;
+    const float pin1 = -SdRoundedBox(p, {0.42f, 0.31f}, {0.030f, 0.075f}, 0.012f);
+    const float pin2 = -SdRoundedBox(p, {0.53f, 0.31f}, {0.030f, 0.075f}, 0.012f);
+    const float pin3 = -SdRoundedBox(p, {0.64f, 0.31f}, {0.030f, 0.075f}, 0.012f);
+    return std::max({outer, pin1, pin2, pin3});
+}
+
+float SdCheck(Vec2 p) {
+    const float s1 = DistToSegment(p, {0.20f, 0.53f}, {0.41f, 0.74f}) - 0.072f;
+    const float s2 = DistToSegment(p, {0.41f, 0.74f}, {0.80f, 0.30f}) - 0.072f;
+    return std::min(s1, s2);
+}
+
+float SdWarning(Vec2 p) {
+    // Crisp bold exclamation mark (paired inside amber circular badge).
+    const float stem = DistToSegment(p, {0.50f, 0.23f}, {0.50f, 0.57f}) - 0.075f;
+    const float dot = std::hypot(p.x - 0.50f, p.y - 0.75f) - 0.078f;
+    return std::min(stem, dot);
+}
+
+float SdClose(Vec2 p) {
+    const float s1 = DistToSegment(p, {0.28f, 0.28f}, {0.72f, 0.72f}) - 0.070f;
+    const float s2 = DistToSegment(p, {0.72f, 0.28f}, {0.28f, 0.72f}) - 0.070f;
+    return std::min(s1, s2);
+}
+
 float EvalIcon(MediaIcon icon, Vec2 p) {
     switch (icon) {
         case MediaIcon::Play:
@@ -361,6 +434,22 @@ float EvalIcon(MediaIcon icon, Vec2 p) {
             return SdHistory(p);
         case MediaIcon::ChevronRight:
             return SdChevronRight(p);
+        case MediaIcon::Headphones:
+            return SdHeadphones(p);
+        case MediaIcon::Speaker:
+            return SdSpeaker(p);
+        case MediaIcon::SpeakerMute:
+            return SdSpeakerMute(p);
+        case MediaIcon::Bolt:
+            return SdBolt(p);
+        case MediaIcon::SdCard:
+            return SdSdCard(p);
+        case MediaIcon::Check:
+            return SdCheck(p);
+        case MediaIcon::Warning:
+            return SdWarning(p);
+        case MediaIcon::Close:
+            return SdClose(p);
         case MediaIcon::Count:
             return 1.0f;
     }

@@ -10,6 +10,7 @@ namespace player::presentation {
 enum class FeedbackKind {
     Info,
     Success,
+    Warning,
     Error,
 };
 
@@ -20,10 +21,40 @@ public:
     virtual ~IUiFeedback() = default;
 
     virtual void ShowToast(const std::string& message, FeedbackKind kind, uint32_t durationMs = 2400) = 0;
+    virtual void ShowToastDetail(const std::string& title, const std::string& detail,
+                                 FeedbackKind kind, uint32_t durationMs = 2500) {
+        ShowToast(detail.empty() ? title : (title + ": " + detail), kind, durationMs);
+    }
     virtual void HideToast() = 0;
 
     virtual void ShowVolumeHud(uint8_t percent, const core::DisplayProfile& profile) = 0;
+    virtual void ShowVolumeHud(uint8_t percent, bool headphones, bool atLimit,
+                               const core::DisplayProfile& profile) {
+        (void)headphones;
+        (void)atLimit;
+        ShowVolumeHud(percent, profile);
+    }
     virtual void ShowChargingHud(uint8_t percent, const core::DisplayProfile& profile) = 0;
+    virtual void ShowChargingHud(uint8_t percent, bool batterySaverOn,
+                                 const core::DisplayProfile& profile) {
+        (void)batterySaverOn;
+        ShowChargingHud(percent, profile);
+    }
+    virtual void ShowLowBatteryHud(uint8_t percent, const core::DisplayProfile& profile) {
+        (void)percent;
+        (void)profile;
+    }
+    virtual void ShowHeadphonesHud(bool connected, const std::string& detail,
+                                   const core::DisplayProfile& profile) {
+        (void)detail;
+        (void)profile;
+        ShowToast(connected ? "Headphones connected" : "Headphones removed", FeedbackKind::Info);
+    }
+    virtual void ShowSdHud(const std::string& title, const std::string& detail,
+                           FeedbackKind kind, const core::DisplayProfile& profile) {
+        (void)profile;
+        ShowToastDetail(title, detail, kind);
+    }
     virtual void HideVolumeHud() = 0;
 
     virtual void ShowLoadingIndeterminate(const std::string& title, const std::string& detail,

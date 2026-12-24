@@ -98,7 +98,11 @@ public:
         if (pendingNav_) {
             pendingNav_ = false;
             const WorkoutRoute r = pendingRoute_;
-            if (callbacks_.onNavigate) {
+            const bool doReplace = pendingReplace_;
+            pendingReplace_ = false;
+            if (doReplace && callbacks_.onReplaceWith) {
+                callbacks_.onReplaceWith(r);
+            } else if (callbacks_.onNavigate) {
                 callbacks_.onNavigate(r);
             }
             return;
@@ -150,6 +154,7 @@ private:
                 [this, rId]() {
                     if (service_.StartFromRoutine(rId)) {
                         pendingRoute_ = WorkoutRoute::Active;
+                        pendingReplace_ = true;
                         pendingNav_ = true;
                     }
                 },
@@ -287,6 +292,7 @@ private:
     bool pendingRebuild_ = false;
     int8_t slideDir_ = 0;
     bool pendingNav_ = false;
+    bool pendingReplace_ = false;
     WorkoutRoute pendingRoute_ = WorkoutRoute::Active;
     bool pendingEdit_ = false;
     core::Routine pendingDraft_{};

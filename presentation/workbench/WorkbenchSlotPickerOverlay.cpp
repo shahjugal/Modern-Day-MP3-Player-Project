@@ -876,13 +876,48 @@ void WorkbenchSlotPickerOverlay::SelectIndex(std::size_t index) {
         BindP1List();
         RebuildP1Preview(selectedIndex_);
         if (dir != 0 && previewHost_ != nullptr) {
-            motion::SlideInX(previewHost_, dir * 28, motion::kCarouselSlideMs);
+            motion::SlideInX(previewHost_, dir * 16, 160U);
         }
         return;
     }
     BindP3Carousel();
     if (dir != 0 && p3Row_ != nullptr) {
-        motion::SlideInX(p3Row_, dir * 36, motion::kCarouselSlideMs);
+        const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
+        const int32_t heroW = isWide ? 248 : 148;
+        const int32_t sideW = isWide ? 210 : 132;
+        const int32_t heroH = isWide ? 300 : 190;
+        const int32_t sideH = isWide ? 262 : 168;
+        const int32_t heroWireH = isWide ? 156 : 92;
+        const int32_t sideWireH = isWide ? 132 : 76;
+        const int32_t glidePx = isWide ? 84 : 52;
+        const uint32_t durMs = 210U;
+
+        // Keep row anchored; glide all visible cards from the previous slot direction while
+        // morphing the incoming center card from side->hero and outgoing side from hero->side.
+        motion::CancelTranslate(p3Row_);
+        const int outgoingSlot = (dir > 0) ? 0 : 2;
+        for (int slot = 0; slot < 3; ++slot) {
+            P3Card& pc = p3Cards_[slot];
+            if (pc.card == nullptr || lv_obj_is_hidden(pc.card)) {
+                continue;
+            }
+            const bool isCenter = (slot == 1);
+            const bool isOutgoing = (slot == outgoingSlot);
+            motion::SlideInX(pc.card, dir * glidePx, durMs);
+            if (isCenter) {
+                motion::AnimateWidthFromTo(pc.card, sideW, heroW, durMs);
+                motion::AnimateHeightFromTo(pc.card, sideH, heroH, durMs);
+                motion::AnimateHeightFromTo(pc.wireBox, sideWireH, heroWireH, durMs);
+            } else if (isOutgoing) {
+                motion::AnimateWidthFromTo(pc.card, heroW, sideW, durMs);
+                motion::AnimateHeightFromTo(pc.card, heroH, sideH, durMs);
+                motion::AnimateHeightFromTo(pc.wireBox, heroWireH, sideWireH, durMs);
+            } else {
+                motion::AnimateWidthFromTo(pc.card, sideW, sideW, 0U);
+                motion::AnimateHeightFromTo(pc.card, sideH, sideH, 0U);
+                motion::AnimateHeightFromTo(pc.wireBox, sideWireH, sideWireH, 0U);
+            }
+        }
     }
 }
 

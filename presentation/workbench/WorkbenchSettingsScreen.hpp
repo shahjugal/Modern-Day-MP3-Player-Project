@@ -54,7 +54,7 @@ public:
 
 private:
     void BuildCategories();
-    void RebuildDetailPane(bool refreshGroup = true);
+    void RebuildDetailPane(bool refreshGroup = true, bool preserveScroll = false);
     void BuildDisplayPane();
     void BuildPowerPane();
     void BuildAudioPane();

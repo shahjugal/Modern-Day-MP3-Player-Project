@@ -36,6 +36,15 @@ enum class MediaIcon {
     Book,
     History,
     ChevronRight,
+    // Overlay, HUD & toast icons (zero-asset 4x4 supersampled A8 vector atlas).
+    Headphones,
+    Speaker,
+    SpeakerMute,
+    Bolt,
+    SdCard,
+    Check,
+    Warning,
+    Close,
     Count,
 };
 

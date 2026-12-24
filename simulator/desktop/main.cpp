@@ -648,14 +648,18 @@ void ApplyDeviceStateToggle(player::platform::DeviceStateToggle toggle, SimDevic
                     musicPresenter.PlaySubset({0}, 0, /*shuffleNow=*/false);
                 }
             }
-        } else if (!simDevice.headphonesConnected &&
-                   settingsManager.Get().music_pause_on_unplug &&
-                   musicPresenter.PlaybackState() == player::core::PlaybackState::Playing) {
+        }
+        const bool pausedOnUnplug =
+            !simDevice.headphonesConnected && settingsManager.Get().music_pause_on_unplug &&
+            musicPresenter.PlaybackState() == player::core::PlaybackState::Playing;
+        if (pausedOnUnplug) {
             musicPresenter.TogglePlayPause();
         }
-        feedback.ShowToast(
-            simDevice.headphonesConnected ? "Headphones connected" : "Headphones removed",
-            FeedbackKind::Info);
+        const std::string hpDetail = simDevice.headphonesConnected
+                                         ? "Audio output switched"
+                                         : (pausedOnUnplug ? "Playback paused" : "Speaker active");
+        feedback.ShowHeadphonesHud(simDevice.headphonesConnected, hpDetail,
+                                   app.State().displayProfile);
         LogInfo("Device.Headphones", simDevice.headphonesConnected ? "Inserted" : "Removed");
         return;
     }
@@ -665,7 +669,9 @@ void ApplyDeviceStateToggle(player::platform::DeviceStateToggle toggle, SimDevic
         simDevice.batteryCharging = !simDevice.batteryCharging;
         activeBar.SetBatteryCharging(simDevice.batteryCharging);
         if (!wasCharging && simDevice.batteryCharging && power.IsDisplayOn()) {
-            feedback.ShowChargingHud(simDevice.batteryPercent, app.State().displayProfile);
+            feedback.ShowChargingHud(simDevice.batteryPercent,
+                                     settingsManager.Get().battery_saver_enabled,
+                                     app.State().displayProfile);
         }
         LogInfo("Device.Charging", simDevice.batteryCharging ? "Charging started"
                                                              : "Charging stopped");
@@ -674,13 +680,16 @@ void ApplyDeviceStateToggle(player::platform::DeviceStateToggle toggle, SimDevic
     simDevice.batteryOverride = true;
     simDevice.batteryPercent = NextBatteryLevel(simDevice.batteryPercent);
     activeBar.SetBatteryPercent(simDevice.batteryPercent);
+    if (!simDevice.batteryCharging && simDevice.batteryPercent <= 15U && power.IsDisplayOn()) {
+        feedback.ShowLowBatteryHud(simDevice.batteryPercent, app.State().displayProfile);
+    }
     LogInfo("Device.Battery", std::to_string(simDevice.batteryPercent) + "%");
 }
 
 void ApplyStorageFaultToggle(player::platform::StorageFaultToggle toggle,
                              player::platform::WindowsRemovableStorage& sdStorage,
                              MusicPresenter& musicPresenter, IStatusBar& activeBar,
-                             IUiFeedback& feedback) {
+                             IUiFeedback& feedback, const player::core::DisplayProfile& profile) {
     using player::platform::StorageFaultToggle;
     const player::platform::StorageInfo info = sdStorage.GetInfo();
     if (toggle == StorageFaultToggle::ToggleMounted) {
@@ -694,8 +703,20 @@ void ApplyStorageFaultToggle(player::platform::StorageFaultToggle toggle,
     musicPresenter.HandleStorageChanged();
     activeBar.SetSdMounted(updated.available);
     if (toggle == StorageFaultToggle::ToggleMounted) {
-        feedback.ShowToast(updated.available ? "microSD mounted" : "microSD removed",
-                           updated.available ? FeedbackKind::Success : FeedbackKind::Error);
+        feedback.ShowSdHud(updated.available ? "microSD Mounted" : "microSD Removed",
+                           updated.available ? "Library ready" : "Media paused",
+                           updated.available ? FeedbackKind::Success : FeedbackKind::Error,
+                           profile);
+    } else if (toggle == StorageFaultToggle::ToggleReadOnly && updated.available) {
+        feedback.ShowSdHud(updated.read_only ? "microSD Read-Only" : "microSD Writable",
+                           updated.read_only ? "Exports paused" : "Ready for exports",
+                           updated.read_only ? FeedbackKind::Warning : FeedbackKind::Success,
+                           profile);
+    } else if (toggle == StorageFaultToggle::ToggleFull && updated.available) {
+        feedback.ShowSdHud(updated.simulated_full ? "microSD Full" : "microSD Space OK",
+                           updated.simulated_full ? "Free up space to export" : "Ready for exports",
+                           updated.simulated_full ? FeedbackKind::Warning : FeedbackKind::Success,
+                           profile);
     }
     LogInfo("Storage.ToggleFault",
             std::string("SD -> ") +
@@ -799,6 +820,23 @@ void QueueWorkoutRoute(WorkoutRoute route, bool pickForActive, Navigator& naviga
                           activeOrigin](WorkoutRoute next) {
             QueueWorkoutRoute(next, activeOrigin && next == WorkoutRoute::Exercises, navigator,
                               uiCtx, workoutService, workoutTransfer, appRegistry);
+        };
+        cbs.onReplaceWith = [&navigator, &uiCtx, &workoutService, &workoutTransfer,
+                             &appRegistry](WorkoutRoute next) {
+            if (next == WorkoutRoute::Active) {
+                WorkoutScreenCallbacks ac{};
+                ac.onBack = [&navigator]() { navigator.QueuePop(); };
+                ac.onNavigate = [&navigator, &uiCtx, &workoutService, &workoutTransfer,
+                                 &appRegistry](WorkoutRoute r) {
+                    QueueWorkoutRoute(r, r == WorkoutRoute::Exercises, navigator, uiCtx,
+                                      workoutService, workoutTransfer, appRegistry);
+                };
+                navigator.QueueReplaceTop(
+                    MakeWorkbenchWorkoutActiveScreen(uiCtx, workoutService, std::move(ac)));
+                return;
+            }
+            QueueWorkoutRoute(next, false, navigator, uiCtx, workoutService, workoutTransfer,
+                              appRegistry);
         };
         cbs.onEditRoutine = [&navigator, &uiCtx, &workoutService, &workoutTransfer,
                              &appRegistry](const player::core::Routine& draft) {
@@ -925,7 +963,7 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
         while (input.ConsumeStorageFaultToggle(fault)) {
             if (!isPoweredOff) {
                 ApplyStorageFaultToggle(fault, sdStorage, uiCtx.musicPresenter, *activeBar,
-                                        *activeFeedback);
+                                        *activeFeedback, app.State().displayProfile);
                 RefreshHomeStorageCache(internalStorage, sdStorage, telemetryCache);
             }
         }
@@ -1155,6 +1193,7 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
                 simDevice.batteryCharging = pwr.isCharging;
                 if (becameCharging && power.IsDisplayOn()) {
                     activeFeedback->ShowChargingHud(simDevice.batteryPercent,
+                                                    settingsManager.Get().battery_saver_enabled,
                                                     app.State().displayProfile);
                 }
             }
@@ -1527,7 +1566,7 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     });
     navigator.SetEventLogCallback(
         [&app, &power, &pending, &mediaRouter, &settingsManager, &classicBar, &wbBar, &volHud,
-         &uiCtx, &settingsPresenter, &audioOutput](player::platform::InputEvent ev) {
+         &uiCtx, &settingsPresenter, &audioOutput, &simDevice](player::platform::InputEvent ev) {
             if (power.State() == player::platform::PowerState::Off || pending.powerOff) {
                 return;
             }
@@ -1549,25 +1588,27 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                 if (IsVolumeEvent(ev)) {
                     const uint8_t step = settingsManager.Get().volume_step;
                     const uint8_t cap = settingsManager.Get().max_volume_cap;
+                    const uint8_t prevVol = settingsManager.Get().volume;
                     uint8_t nextVol = app.State().volumePercent;
                     if (step != 5U || ev == player::platform::InputEvent::VolUpLong ||
                         ev == player::platform::InputEvent::VolDownLong) {
-                        const uint8_t prev = settingsManager.Get().volume;
                         const bool isLong = (ev == player::platform::InputEvent::VolUpLong ||
                                              ev == player::platform::InputEvent::VolDownLong);
                         const bool up = (ev == player::platform::InputEvent::VolUp ||
                                          ev == player::platform::InputEvent::VolUpLong);
                         const int mag = static_cast<int>(step) * (isLong ? 2 : 1);
                         const int delta = up ? mag : -mag;
-                        nextVol = static_cast<uint8_t>(std::clamp(static_cast<int>(prev) + delta, 0,
-                                                                  static_cast<int>(cap)));
+                        nextVol = static_cast<uint8_t>(std::clamp(static_cast<int>(prevVol) + delta,
+                                                                  0, static_cast<int>(cap)));
                     } else {
                         nextVol = std::min(nextVol, cap);
                     }
+                    const bool atLimit = (nextVol == prevVol);
                     app.SetVolume(nextVol);
                     settingsPresenter.OnExternalVolumeChanged(nextVol);
                     if (uiCtx.style == player::core::UiStyle::Modern && power.IsDisplayOn()) {
-                        volHud.Show(app.State().volumePercent, app.State().displayProfile);
+                        volHud.ShowVolume(app.State().volumePercent, simDevice.headphonesConnected,
+                                          atLimit, app.State().displayProfile);
                     }
                 }
             }

@@ -25,6 +25,7 @@ enum class WorkoutRoute : uint8_t {
 // Optional shared callbacks for the Modern Workbench Workout screens.
 struct WorkoutScreenCallbacks {
     std::function<void(WorkoutRoute)> onNavigate{};
+    std::function<void(WorkoutRoute)> onReplaceWith{};
     std::function<void()> onBack{};
     std::function<void(const core::Routine&)> onEditRoutine{};
 };

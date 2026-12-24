@@ -505,24 +505,24 @@ void WorkbenchNowPlayingScreen::HandleAction(int actionId) {
     }
     if (actionId == kActShuffle) {
         presenter_ != nullptr ? presenter_->ToggleShuffle() : state_.ToggleShuffle();
-        if (shuffleBtn_ != nullptr) {
-            motion::BounceY(shuffleBtn_, -3, motion::kBounceMs);
+        if (shuffleIcon_ != nullptr) {
+            motion::BounceY(shuffleIcon_, -2, motion::kBounceMs);
         }
     } else if (actionId == kActPrev) {
         pendingSkipDir_ = -1;
         presenter_ != nullptr ? presenter_->Previous() : state_.PrevTrack();
     } else if (actionId == kActPlayPause) {
         presenter_ != nullptr ? presenter_->TogglePlayPause() : state_.TogglePlayPause();
-        if (playBtn_ != nullptr) {
-            motion::BounceY(playBtn_, -3, motion::kBounceMs);
+        if (playIcon_ != nullptr) {
+            motion::BounceY(playIcon_, -2, motion::kBounceMs);
         }
     } else if (actionId == kActNext) {
         pendingSkipDir_ = 1;
         presenter_ != nullptr ? presenter_->Next() : state_.NextTrack();
     } else if (actionId == kActRepeat) {
         presenter_ != nullptr ? presenter_->CycleRepeatMode() : state_.CycleRepeat();
-        if (repeatBtn_ != nullptr) {
-            motion::BounceY(repeatBtn_, -3, motion::kBounceMs);
+        if (repeatIcon_ != nullptr) {
+            motion::BounceY(repeatIcon_, -2, motion::kBounceMs);
         }
     }
     SyncFromState();
@@ -534,8 +534,8 @@ void WorkbenchNowPlayingScreen::HandleRate(uint8_t stars) {
     } else {
         state_.SetCurrentRating(stars);
     }
-    if (stars >= 1U && stars <= starBtns_.size() && starBtns_[stars - 1U] != nullptr) {
-        motion::BounceY(starBtns_[stars - 1U], -3, motion::kBounceMs);
+    if (stars >= 1U && stars <= starIcons_.size() && starIcons_[stars - 1U] != nullptr) {
+        motion::BounceY(starIcons_[stars - 1U], -2, motion::kBounceMs);
     }
     UpdateDynamicTextAndStates();
 }

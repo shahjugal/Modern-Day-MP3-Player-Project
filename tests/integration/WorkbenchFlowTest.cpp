@@ -323,11 +323,34 @@ TEST(WorkbenchFlowTest, LoadingOverlayStatusBarAndHudPopupsTransitionCleanly) {
     bar.SetHeadphonesConnected(false);
 
     WorkbenchVolumeHud hud(lv_screen_active(), h.wbTheme);
-    hud.Show(65, h.app.State().displayProfile, 500);
-    hud.Show(0, h.app.State().displayProfile, 500);
-    hud.ShowCharging(84, h.app.State().displayProfile, 500);
+    // Exercise 1A left-edge volume (speaker, headphones, mute, limit bump) + 2A QVGA & 2B Standard banners.
+    const auto qvgaProf = core::DisplayProfile::FromDimensions(320, 240);
+    const auto stdProf = core::DisplayProfile::FromDimensions(480, 320);
+    hud.ShowVolume(65, false, false, stdProf, 500);
+    hud.ShowVolume(75, true, false, qvgaProf, 500);
+    hud.ShowVolume(0, true, true, stdProf, 500);
+    hud.ShowCharging(84, false, qvgaProf, 500);
+    h.display.ForceRefresh();
+    hud.ShowCharging(84, true, stdProf, 500);
+    hud.ShowLowBattery(15, stdProf, 500);
+    hud.ShowHeadphones(true, "Audio output switched", stdProf, 500);
+    hud.ShowSdStatus("microSD Read-Only", "Exports paused", WorkbenchColors::kWarning, false,
+                     stdProf, 500);
     h.display.ForceRefresh();
     hud.Hide();
+
+    // Exercise 3A neutral toast pills (Info, Success w/ path split, Warning, Error).
+    WorkbenchToast toast(lv_screen_active(), h.wbTheme);
+    toast.Show("Exported: C:\\Users\\test\\sdcard\\Workouts\\Exports\\history.csv",
+               ToastKind::Success, 600);
+    h.display.ForceRefresh();
+    toast.ShowDetail("microSD Full", "Free up space to export", ToastKind::Warning, 600);
+    toast.Show("Export failed", ToastKind::Error, 600);
+    h.wbTheme.SetColorMode(core::ColorMode::Light);
+    toast.ShowDetail("Logs Exported", "2 file(s) copied", ToastKind::Info, 600);
+    h.display.ForceRefresh();
+    h.wbTheme.SetColorMode(core::ColorMode::Dark);
+    toast.Hide();
 
     WorkbenchLoadingOverlay overlay(lv_screen_active(), h.wbTheme);
     EXPECT_FALSE(overlay.IsVisible());
@@ -814,7 +837,7 @@ TEST(WorkbenchFlowTest, NavigatorSetsCurrentScreenTitleOnlyWithoutBreadcrumb) {
 
 TEST(WorkbenchFlowTest, AllMediaIconsHaveValidAntiAliasedA8Descriptors) {
     const int count = static_cast<int>(MediaIcon::Count);
-    EXPECT_EQ(count, 28);
+    EXPECT_EQ(count, 36);
     for (int i = 0; i < count; ++i) {
         const MediaIcon icon = static_cast<MediaIcon>(i);
         const lv_image_dsc_t* dsc = GetMediaIconDsc(icon);
@@ -2508,6 +2531,27 @@ TEST(WorkbenchFlowTest, NavigatorAnimationsLaunchZoomCancelSafetyAndReduceMotion
     EXPECT_FALSE(nav.IsAnimating());
     EXPECT_EQ(nav.Depth(), 1U);
 
+    // 4b. ReplaceTop (Routine -> Active): keeps depth and Esc returns straight to Hub with focus.
+    nav.Current()->SetFocusIndex(1U);
+    nav.Push(std::make_unique<DummyAnimScreen>("Hub", &childDestroys));
+    pumpUntilSettled(nav);
+    nav.Current()->SetFocusIndex(2U);
+    nav.Push(std::make_unique<DummyAnimScreen>("Routines", &childDestroys));
+    pumpUntilSettled(nav);
+    EXPECT_EQ(nav.Depth(), 3U);
+    nav.ReplaceTop(std::make_unique<DummyAnimScreen>("Active", &childDestroys));
+    EXPECT_EQ(nav.Depth(), 3U);
+    EXPECT_EQ(nav.Current()->Title(), "Active");
+    EXPECT_TRUE(nav.IsAnimating());
+    pumpUntilSettled(nav);
+    ASSERT_TRUE(nav.Pop());
+    pumpUntilSettled(nav);
+    EXPECT_EQ(nav.Depth(), 2U);
+    EXPECT_EQ(nav.Current()->Title(), "Hub");
+    EXPECT_EQ(nav.Current()->FocusIndex(), 2U);
+    nav.ResetToRoot(std::make_unique<DummyAnimScreen>("Home3", &rootDestroys));
+    EXPECT_EQ(nav.Depth(), 1U);
+
     // 5. Reduce Motion disables all transition animations immediately.
     motion::SetEnabled(false);
     nav.SetAnimationsEnabled(false);
@@ -2543,6 +2587,16 @@ TEST(WorkbenchFlowTest, NavigatorAnimationsLaunchZoomCancelSafetyAndReduceMotion
                                              opts);
         stdPicker.SelectIndex(1U);
         stdPicker.SelectIndex(0U);
+        lv_timer_handler();
+    }
+    {
+        SlotPickerOptions opts{};
+        opts.slotSize = HomeSlotSize::WidgetLarge;
+        WorkbenchSlotPickerOverlay widePicker(h.host, grp, h.wbTheme, reg,
+                                              core::DisplayProfile::FromDimensions(800, 480),
+                                              opts);
+        widePicker.SelectIndex(1U);
+        widePicker.SelectIndex(0U);
         lv_timer_handler();
     }
     // 7. P1 micro-helpers: bar fill, bounce, border pulse, width anim, and status rest 0:00 pulse.

@@ -379,6 +379,56 @@ void Navigator::QueuePush(std::unique_ptr<IScreen> screen) {
     queuedPush_ = std::move(screen);
 }
 
+void Navigator::QueueReplaceTop(std::unique_ptr<IScreen> screen) {
+    queuedReplaceTop_ = std::move(screen);
+}
+
+void Navigator::ReplaceTop(std::unique_ptr<IScreen> screen) {
+    if (screen == nullptr) {
+        return;
+    }
+    if (!stack_.CanPop()) {
+        Push(std::move(screen));
+        return;
+    }
+    FinishActiveTransition();
+    const bool animate = animationsEnabled_ && lv_is_initialized() && contentHost_ != nullptr &&
+                         activeViewRoot_ != nullptr;
+    StackEntry<std::unique_ptr<IScreen>> removed{};
+    if (!originStack_.empty()) {
+        originStack_.pop_back();
+    }
+    if (animate) {
+        if (indev_ != nullptr) {
+            lv_indev_set_group(indev_, nullptr);
+        }
+        if (auto* top = stack_.Top(); top != nullptr && top->screen != nullptr) {
+            top->screen->OnHide();
+            outgoingScreenRaw_ = top->screen.get();
+        }
+        outgoingViewRoot_ = activeViewRoot_;
+        activeViewRoot_ = nullptr;
+        ResetPendingInputPulse();
+        stack_.Pop(removed);
+        outgoingScreenOwned_ = std::move(removed.screen);
+    } else {
+        TeardownActiveView();
+        stack_.Pop(removed);
+    }
+    // Preserve parent screen's saved focus index so Pop later restores it cleanly.
+    const std::size_t parentFocus = (stack_.Top() != nullptr) ? stack_.Top()->savedFocusIndex : 0U;
+    stack_.Push(std::move(screen), parentFocus);
+    originStack_.push_back(LaunchRect{});
+    MountActiveView(false);
+    if (animate && outgoingViewRoot_ != nullptr && activeViewRoot_ != nullptr) {
+        StartSlideTransition(outgoingViewRoot_, activeViewRoot_, /*isPop=*/false);
+    }
+    if (navLogCb_) {
+        navLogCb_("ReplaceTop -> " + Current()->Title() + " (depth " + std::to_string(Depth()) +
+                  ")");
+    }
+}
+
 void Navigator::QueuePop() {
     queuedPop_ = true;
 }
@@ -391,6 +441,7 @@ void Navigator::FlushPending() {
     if (queuedPopToRoot_) {
         queuedPopToRoot_ = false;
         queuedPop_ = false;
+        queuedReplaceTop_.reset();
         queuedPush_.reset();
         PopToRoot();
         return;
@@ -398,8 +449,15 @@ void Navigator::FlushPending() {
 
     if (queuedPop_) {
         queuedPop_ = false;
+        queuedReplaceTop_.reset();
         queuedPush_.reset();
         Pop();
+        return;
+    }
+
+    if (queuedReplaceTop_ != nullptr) {
+        queuedPush_.reset();
+        ReplaceTop(std::move(queuedReplaceTop_));
         return;
     }
 

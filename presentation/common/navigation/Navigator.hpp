@@ -61,11 +61,13 @@ public:
 
     // Synchronous root/push/pop APIs (safe to call outside LVGL event/read callbacks).
     void Push(std::unique_ptr<IScreen> screen);
+    void ReplaceTop(std::unique_ptr<IScreen> screen);
     bool Pop();
     bool PopToRoot();
 
     // Deferred APIs safe to invoke from inside LVGL click/event callbacks.
     void QueuePush(std::unique_ptr<IScreen> screen);
+    void QueueReplaceTop(std::unique_ptr<IScreen> screen);
     void QueuePop();
     void QueuePopToRoot();
     void FlushPending();
@@ -118,6 +120,7 @@ private:
     bool pendingSelectRelease_ = false;
 
     std::unique_ptr<IScreen> queuedPush_;
+    std::unique_ptr<IScreen> queuedReplaceTop_;
     bool queuedPop_ = false;
     bool queuedPopToRoot_ = false;
 };

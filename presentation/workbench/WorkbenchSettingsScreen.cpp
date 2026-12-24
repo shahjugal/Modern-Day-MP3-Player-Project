@@ -278,9 +278,11 @@ void WorkbenchSettingsScreen::SyncFromState() {
     }
     if (pendingDetailRebuild_) {
         pendingDetailRebuild_ = false;
-        RebuildDetailPane(/*refreshGroup=*/inDetailFocus_);
+        RebuildDetailPane(/*refreshGroup=*/inDetailFocus_, /*preserveScroll=*/true);
         UpdateCategoryStyles();
-        SetFocusIndex(selectedCat_);
+        if (!inDetailFocus_) {
+            SetFocusIndex(selectedCat_);
+        }
         return;
     }
     const uint8_t curVol = app_.State().volumePercent;
@@ -299,10 +301,7 @@ void WorkbenchSettingsScreen::SyncFromState() {
     if (toastChanged) {
         lastSaveToast_ = settings_.saveToast;
         CaptureDetailFocusIndex();
-        RebuildDetailPane(/*refreshGroup=*/inDetailFocus_);
-        if (inDetailFocus_) {
-            SetFocusIndex(selectedCat_);
-        }
+        RebuildDetailPane(/*refreshGroup=*/inDetailFocus_, /*preserveScroll=*/true);
         return;
     }
     const std::string key = settings_.internalUsageText + "|" + settings_.sdUsageText + "|" +
@@ -468,16 +467,20 @@ void WorkbenchSettingsScreen::SelectCategory(std::size_t index) {
     pendingModeSwitch_ = true;
 }
 
-void WorkbenchSettingsScreen::RebuildDetailPane(bool refreshGroup) {
+void WorkbenchSettingsScreen::RebuildDetailPane(bool refreshGroup, bool preserveScroll) {
     if (detailHost_ == nullptr) {
         return;
     }
+    const int32_t savedScrollY = preserveScroll ? lv_obj_get_scroll_y(detailHost_) : 0;
     brightnessLbl_ = nullptr;
     brightnessBar_ = nullptr;
     volumeLbl_ = nullptr;
     volumeBar_ = nullptr;
     live_ = LiveLabels{};
     detailFocusables_.clear();
+    if (!preserveScroll) {
+        lv_obj_scroll_to_y(detailHost_, 0, LV_ANIM_OFF);
+    }
     lv_obj_clean(detailHost_);
 
     const auto& cats = SettingsViewState::AllCategories();
@@ -518,13 +521,32 @@ void WorkbenchSettingsScreen::RebuildDetailPane(bool refreshGroup) {
             lv_obj_t* vLbl = lv_obj_get_child(btn, 1);
             if (lv_obj_check_type(kLbl, &lv_label_class) &&
                 lv_obj_check_type(vLbl, &lv_label_class)) {
-                motion::SlideInX(vLbl, 10, motion::kMicroNudgeMs);
+                // Fade in place so right-aligned values never cross or chip the row border.
+                motion::FadeTextOpa(vLbl, LV_OPA_TRANSP, LV_OPA_COVER, 150U, false);
             }
         }
     }
     flashFocusRow_ = -1;
     if (refreshGroup) {
-        SyncGroupObjects();
+        if (preserveScroll && !detailFocusables_.empty()) {
+            // Suppress scroll-on-focus while repopulating the group so LVGL never jumps to y=0
+            // and animates back down to the toggled row.
+            for (lv_obj_t* b : detailFocusables_) {
+                lv_obj_set_scroll_on_focus(b, false);
+            }
+            SyncGroupObjects();
+            const std::size_t di = std::min(savedDetailFocusIndex_, detailFocusables_.size() - 1U);
+            if (group_ != nullptr) {
+                lv_group_focus_obj(detailFocusables_[di]);
+            }
+            lv_obj_update_layout(detailHost_);
+            lv_obj_scroll_to_y(detailHost_, savedScrollY, LV_ANIM_OFF);
+            for (lv_obj_t* b : detailFocusables_) {
+                lv_obj_set_scroll_on_focus(b, true);
+            }
+        } else {
+            SyncGroupObjects();
+        }
     }
 }
 

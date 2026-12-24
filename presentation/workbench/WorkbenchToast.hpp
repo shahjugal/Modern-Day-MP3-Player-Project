@@ -14,10 +14,12 @@ namespace player::presentation {
 enum class ToastKind {
     Info,
     Success,
+    Warning,
     Error,
 };
 
-// Bottom floating Liquid Glass fading toast capsule (SD, headphones, playlist, save errors).
+// Bottom-center neutral frosted pill (Option 3A): glowing colored SDF icon badge + bold title
+// + optional muted subtitle (auto-splits long "Title: path" messages cleanly).
 class WorkbenchToast {
 public:
     WorkbenchToast(lv_obj_t* screenRoot, WorkbenchTheme& theme);
@@ -26,7 +28,10 @@ public:
     WorkbenchToast(const WorkbenchToast&) = delete;
     WorkbenchToast& operator=(const WorkbenchToast&) = delete;
 
-    void Show(const std::string& message, ToastKind kind = ToastKind::Info, uint32_t durationMs = 2200);
+    void Show(const std::string& message, ToastKind kind = ToastKind::Info,
+              uint32_t durationMs = 2300);
+    void ShowDetail(const std::string& title, const std::string& detail,
+                    ToastKind kind = ToastKind::Info, uint32_t durationMs = 2500);
     void Hide();
 
 private:
@@ -37,7 +42,11 @@ private:
 
     WorkbenchTheme& theme_;
     lv_obj_t* pill_ = nullptr;
-    lv_obj_t* label_ = nullptr;
+    lv_obj_t* badgeHalo_ = nullptr;
+    lv_obj_t* badgeCore_ = nullptr;
+    lv_obj_t* badgeIcon_ = nullptr;
+    lv_obj_t* titleLbl_ = nullptr;
+    lv_obj_t* detailLbl_ = nullptr;
     lv_timer_t* timer_ = nullptr;
 };
 
