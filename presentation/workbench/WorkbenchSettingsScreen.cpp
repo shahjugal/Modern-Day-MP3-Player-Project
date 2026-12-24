@@ -47,7 +47,8 @@ WorkbenchSettingsScreen::WorkbenchSettingsScreen(
     MusicViewState& musicState, SettingsPresenter& presenter, MusicPresenter* musicPresenter,
     WorkbenchToast* toast, std::function<void()> onRebuildCache,
     std::function<void()> onExportLogs, std::function<void()> onClearCache,
-    std::function<void()> onClearLogs)
+    std::function<void()> onClearLogs, std::function<void()> onExportWorkoutJson,
+    std::function<void()> onExportWorkoutCsv, std::function<void()> onOpenWorkoutImport)
     : app_(app),
       theme_(theme),
       settings_(settings),
@@ -58,7 +59,10 @@ WorkbenchSettingsScreen::WorkbenchSettingsScreen(
       onRebuildCache_(std::move(onRebuildCache)),
       onExportLogs_(std::move(onExportLogs)),
       onClearCache_(std::move(onClearCache)),
-      onClearLogs_(std::move(onClearLogs)) {}
+      onClearLogs_(std::move(onClearLogs)),
+      onExportWorkoutJson_(std::move(onExportWorkoutJson)),
+      onExportWorkoutCsv_(std::move(onExportWorkoutCsv)),
+      onOpenWorkoutImport_(std::move(onOpenWorkoutImport)) {}
 
 WorkbenchSettingsScreen::~WorkbenchSettingsScreen() {
     DestroyView();
@@ -785,6 +789,8 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
         presenter_.OnToggleMusicAutoPlayHeadphones();
     } else if (actionId == kActWorkoutRest) {
         presenter_.OnCycleWorkoutRestSeconds();
+    } else if (actionId == kActWorkoutRestAdjustStep) {
+        presenter_.OnCycleWorkoutRestAdjustStep();
     } else if (actionId == kActWorkoutUnit) {
         presenter_.OnToggleWorkoutUnit();
     } else if (actionId == kActWorkoutExportFmt) {
@@ -797,6 +803,21 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
         presenter_.OnCycleWorkoutWeightStepKg();
     } else if (actionId == kActWorkoutStepLb) {
         presenter_.OnCycleWorkoutWeightStepLb();
+    } else if (actionId == kActWorkoutExportJson) {
+        if (onExportWorkoutJson_) {
+            onExportWorkoutJson_();
+        }
+        return;
+    } else if (actionId == kActWorkoutExportCsv) {
+        if (onExportWorkoutCsv_) {
+            onExportWorkoutCsv_();
+        }
+        return;
+    } else if (actionId == kActWorkoutOpenImport) {
+        if (onOpenWorkoutImport_) {
+            onOpenWorkoutImport_();
+        }
+        return;
     } else if (actionId == kActToggleUiStyle) {
         presenter_.OnToggleUiStyle();
         return;

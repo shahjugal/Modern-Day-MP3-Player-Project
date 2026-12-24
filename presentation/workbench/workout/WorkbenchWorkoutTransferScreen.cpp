@@ -1,7 +1,6 @@
 #include "workbench/workout/WorkbenchWorkoutScreens.hpp"
 
 #include <algorithm>
-#include <ctime>
 #include <string>
 #include <vector>
 
@@ -13,6 +12,7 @@ namespace {
 
 using namespace wb_workout;
 
+// Import-only SD picker (Export JSON / Export CSV live strictly in main Settings -> Workout).
 class WorkbenchWorkoutTransferScreen final : public IScreen {
 public:
     WorkbenchWorkoutTransferScreen(UiFactoryContext& uiCtx, core::WorkoutService& service,
@@ -26,7 +26,7 @@ public:
 
     ~WorkbenchWorkoutTransferScreen() override { DestroyView(); }
 
-    std::string Title() const override { return "Import / Export"; }
+    std::string Title() const override { return "Import from SD"; }
 
     void BuildView(lv_obj_t* root, const core::DisplayProfile& profile) override {
         root_ = root;
@@ -38,7 +38,6 @@ public:
         Populate();
     }
 
-    // Note 3: Always abort any active streaming export & hide loading overlay on destroy.
     void DestroyView() override {
         if (transfer_.IsExportActive()) {
             transfer_.AbortExport();
@@ -80,16 +79,12 @@ public:
         }
     }
 
-    // Note 3: Abort active export cleanly before leaving screen.
     bool HandleBack() override {
         if (transfer_.IsExportActive()) {
             transfer_.AbortExport();
             if (loading_ != nullptr) {
                 loading_->Hide();
             }
-            statusMsg_ = "Export cancelled.";
-            statusHex_ = theme_.WarningTextHex();
-            pendingRebuild_ = true;
             return true;
         }
         return false;
@@ -98,38 +93,13 @@ public:
     void OnResize(const core::DisplayProfile& profile) override { profile_ = profile; }
 
     void SyncFromState() override {
-        if (root_ == nullptr) {
+        if (root_ == nullptr || !pendingRebuild_) {
             return;
         }
-        // Drive chunked streaming export one session/chunk per tick.
-        if (transfer_.IsExportActive()) {
-            const core::ExportStepResult res = transfer_.StepExport();
-            if (loading_ != nullptr) {
-                loading_->UpdateProgress(res.percent, "Writing to microSD...");
-            }
-            if (res.done) {
-                if (loading_ != nullptr) {
-                    loading_->Hide();
-                }
-                if (res.ok) {
-                    statusMsg_ = "Exported: " + res.outputPath;
-                    statusHex_ = theme_.SuccessTextHex();
-                } else {
-                    statusMsg_ = res.errorMessage.empty()
-                                     ? core::WorkoutTransferService::FormatStorageFault(res.error)
-                                     : res.errorMessage;
-                    statusHex_ = theme_.DangerTextHex();
-                }
-                pendingRebuild_ = true;
-            }
-            return;
-        }
-        if (pendingRebuild_) {
-            pendingRebuild_ = false;
-            const std::size_t f = FocusIndex();
-            Populate();
-            SetFocusIndex(f);
-        }
+        pendingRebuild_ = false;
+        const std::size_t f = FocusIndex();
+        Populate();
+        SetFocusIndex(f);
     }
 
 private:
@@ -142,99 +112,33 @@ private:
         }
     }
 
-    void StartExport(bool csv) {
-        const uint64_t nowUtc = static_cast<uint64_t>(std::time(nullptr));
-        const core::ExportStepResult begin =
-            csv ? transfer_.BeginExportCsv(nowUtc, service_.Prefs().useMetricUnits,
-                                           service_.History())
-                : transfer_.BeginExportJson(nowUtc, service_.Exercises(), service_.Routines(),
-                                            service_.History());
-        if (!begin.ok) {
-            statusMsg_ = begin.errorMessage.empty()
-                             ? core::WorkoutTransferService::FormatStorageFault(begin.error)
-                             : begin.errorMessage;
-            statusHex_ = theme_.DangerTextHex();
-            pendingRebuild_ = true;
-            return;
-        }
-        if (begin.done) {
-            statusMsg_ = "Exported: " + begin.outputPath;
-            statusHex_ = theme_.SuccessTextHex();
-            pendingRebuild_ = true;
-            return;
-        }
-        if (loading_ != nullptr) {
-            loading_->ShowProgress(csv ? "Exporting CSV" : "Exporting Backup",
-                                   "Preparing microSD file...", begin.percent, profile_);
-        }
-    }
-
     void Populate() {
         focusables_.clear();
         lv_obj_clean(root_);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
-        const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
+        MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
 
-        lv_obj_t* exportHost = root_;
-        lv_obj_t* importHost = root_;
-        if (isWide) {
-            lv_obj_add_style(root_, theme_.ScreenRoot(), LV_PART_MAIN);
-            lv_obj_set_style_pad_all(root_, 16, LV_PART_MAIN);
-            lv_obj_set_style_pad_row(root_, 10, LV_PART_MAIN);
-            lv_obj_set_style_pad_column(root_, 0, LV_PART_MAIN);
-            lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_COLUMN);
-            lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
-                                  LV_FLEX_ALIGN_START);
-            lv_obj_set_scrollable(root_, false);
-            if (!statusMsg_.empty()) {
-                MakeBannerCard(root_, theme_, statusMsg_.c_str(), statusHex_);
-            }
-            lv_obj_t* cols = MakeRow(root_, 16, LV_FLEX_ALIGN_START);
-            lv_obj_set_flex_grow(cols, 1);
-            lv_obj_set_height(cols, 0);
-            lv_obj_set_flex_align(cols, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
-                                  LV_FLEX_ALIGN_START);
-            exportHost = MakeCol(cols, 8);
-            lv_obj_set_size(exportHost, 0, LV_PCT(100));
-            lv_obj_set_flex_grow(exportHost, 1);
-            importHost = MakeCol(cols, 8);
-            lv_obj_set_size(importHost, 0, LV_PCT(100));
-            lv_obj_set_flex_grow(importHost, 1);
-            lv_obj_set_scroll_dir(importHost, LV_DIR_VER);
-            EnableAutoFadeScrollbar(importHost, theme_.IsLightMode());
-        } else {
-            MakeScrollBody(root_, theme_, isQvga ? 8 : 12, isQvga ? 6 : 8);
-            if (!statusMsg_.empty()) {
-                MakeBannerCard(root_, theme_, statusMsg_.c_str(), statusHex_);
-            }
+        if (!statusMsg_.empty()) {
+            MakeBannerCard(root_, theme_, statusMsg_.c_str(), statusHex_);
         }
 
-        MakeLabel(exportHost, "EXPORT TO SD (Workouts/Exports)", theme_.LabelMuted(),
+        MakeLabel(root_, "WORKOUTS/IMPORTS (*.json)", theme_.LabelMuted(),
                   theme_.ScaleFont(&lv_font_montserrat_10));
-        MakeActionRow(exportHost, theme_, "Export JSON Backup", "Hevy bundle",
-                      theme_.AccentTextHex(), [this]() { StartExport(false); }, focusables_,
-                      isQvga);
-        MakeActionRow(exportHost, theme_, "Export CSV Log",
-                      service_.Prefs().useMetricUnits ? "kg (14-col)" : "lb (14-col)",
-                      theme_.AccentTextHex(), [this]() { StartExport(true); }, focusables_,
-                      isQvga);
-
-        MakeLabel(importHost, "IMPORT FROM SD (Workouts/Imports)", theme_.LabelMuted(),
-                  theme_.ScaleFont(&lv_font_montserrat_10));
-        MakePillBtn(importHost, theme_, "Refresh List", false, false, [this]() {
+        MakePillBtn(root_, theme_, "Refresh List", false, false, [this]() {
             RefreshImports();
             pendingRebuild_ = true;
         }, focusables_, isQvga);
 
         if (importFiles_.empty()) {
-            MakeBannerCard(importHost, theme_, "Drop .json files into sdcard/Workouts/Imports/",
+            MakeBannerCard(root_, theme_,
+                           "Drop Hevy or backup .json files into sdcard/Workouts/Imports/.",
                            theme_.MutedHex());
         } else {
             for (const std::string& rel : importFiles_) {
                 const auto slash = rel.find_last_of('/');
                 const std::string name = (slash == std::string::npos) ? rel : rel.substr(slash + 1);
                 const std::string relCopy = rel;
-                MakeActionRow(importHost, theme_, name.c_str(), "Import",
+                MakeActionRow(root_, theme_, name.c_str(), "Import",
                               theme_.SuccessTextHex(),
                               [this, relCopy]() {
                                   const auto rep = service_.ImportBackup(transfer_, relCopy);

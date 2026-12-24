@@ -31,7 +31,10 @@ public:
                             std::function<void()> onRebuildCache = {},
                             std::function<void()> onExportLogs = {},
                             std::function<void()> onClearCache = {},
-                            std::function<void()> onClearLogs = {});
+                            std::function<void()> onClearLogs = {},
+                            std::function<void()> onExportWorkoutJson = {},
+                            std::function<void()> onExportWorkoutCsv = {},
+                            std::function<void()> onOpenWorkoutImport = {});
     ~WorkbenchSettingsScreen() override;
 
     std::string Title() const override { return "Settings"; }
@@ -110,6 +113,9 @@ private:
     std::function<void()> onExportLogs_;
     std::function<void()> onClearCache_;
     std::function<void()> onClearLogs_;
+    std::function<void()> onExportWorkoutJson_;
+    std::function<void()> onExportWorkoutCsv_;
+    std::function<void()> onOpenWorkoutImport_;
 
     core::DisplayProfile profile_ = core::DisplayProfile::FromDimensions(480, 320);
     lv_group_t* group_ = nullptr;

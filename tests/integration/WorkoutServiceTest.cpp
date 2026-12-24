@@ -379,5 +379,103 @@ TEST(WorkoutServiceTest, Streaming500SessionExportReimportHevySchemasDedupeAndVe
     EXPECT_EQ(importedHevy.exercises[0].sets[0].weightG, 15000);          // abs(-15 kg)
 }
 
+TEST(WorkoutServiceTest, V4StreakCalendarTemplateWeightLockDeleteAndFlashFullSafety) {
+    TempDirGuard tmp;
+    platform::WindowsInternalStorage internal(tmp.Path() / "internal", 8ULL * 1024ULL * 1024ULL);
+    uint64_t nowEpoch = static_cast<uint64_t>(DaysFromCivil(2026, 12U, 24U)) * 86400ULL + 12ULL * 3600ULL;
+    auto clk = [&nowEpoch]() { return WallClockTime{true, nowEpoch}; };
+
+    WorkoutStore store(internal);
+    WorkoutService svc(store, clk);
+    svc.Init();
+
+    // 1. SaveNewRoutineDraft persists weight_kg and honors explicit per-set weights on sets 2+
+    Routine draft{};
+    draft.title = "Pyramid Test";
+    RoutineExercise re{};
+    re.exerciseId = "bench_press_barbell";
+    re.titleSnapshot = "Bench Press (Barbell)";
+    re.restSeconds = 90U;
+    re.sets = {
+        {SetType::Warmup, 10U, 40000},
+        {SetType::Normal, 5U, 80000},
+    };
+    draft.exercises.push_back(re);
+    const std::string rid = svc.SaveNewRoutineDraft(draft);
+    ASSERT_FALSE(rid.empty());
+
+    // Reload from disk to verify Hevy "weight_kg" JSON round-trip.
+    WorkoutService reloaded(store, clk);
+    reloaded.Init();
+    const Routine* foundR = reloaded.FindRoutineById(rid);
+    ASSERT_NE(foundR, nullptr);
+    ASSERT_EQ(foundR->exercises.size(), 1U);
+    ASSERT_EQ(foundR->exercises[0].sets.size(), 2U);
+    EXPECT_EQ(foundR->exercises[0].sets[0].targetWeightG, 40000);
+    EXPECT_EQ(foundR->exercises[0].sets[1].targetWeightG, 80000);
+    EXPECT_EQ(foundR->exercises[0].sets[1].targetReps, 5U);
+
+    // 2. StartFromRoutine preserves distinct template targets + overwrite guard blocks 2nd start!
+    ASSERT_TRUE(reloaded.StartFromRoutine(rid));
+    EXPECT_FALSE(reloaded.StartEmptyWorkout());
+    EXPECT_FALSE(reloaded.StartFromRoutine("r_push"));
+    EXPECT_EQ(reloaded.Active().session.exercises[0].sets[0].weightG, 40000);
+    EXPECT_EQ(reloaded.Active().session.exercises[0].sets[1].weightG, 80000);
+    EXPECT_EQ(reloaded.Active().session.exercises[0].sets[1].reps, 5U);
+
+    // 3. InsertExerciseAfter inserts right after index 0
+    ASSERT_TRUE(reloaded.InsertExerciseAfter(0U, "barbell_curl"));
+    ASSERT_EQ(reloaded.Active().session.exercises.size(), 2U);
+    EXPECT_EQ(reloaded.Active().session.exercises[1].exerciseId, "barbell_curl");
+    EXPECT_EQ(reloaded.Active().activeExerciseIdx, 1U);
+
+    // 4. Hevy lock guard: completed set rejects edits until unchecked!
+    ASSERT_TRUE(reloaded.ToggleSetComplete(0U, 1U));
+    EXPECT_FALSE(reloaded.CycleSetType(0U, 1U));
+    EXPECT_FALSE(reloaded.StepSetWeight(0U, 1U, 1, false));
+    EXPECT_FALSE(reloaded.StepSetReps(0U, 1U, 1));
+    ASSERT_TRUE(reloaded.ToggleSetComplete(0U, 1U));  // Uncheck unlocks
+    EXPECT_TRUE(reloaded.StepSetWeight(0U, 1U, 1, false));
+    ASSERT_TRUE(reloaded.ToggleSetComplete(0U, 1U));
+
+    // Finish session on Thu Dec 24, 2026
+    WorkoutSession saved{};
+    std::vector<std::string> prs;
+    ASSERT_TRUE(reloaded.FinishSession(saved, prs));
+    EXPECT_EQ(reloaded.ComputeWeeklyStreak(0), 1U);
+    EXPECT_EQ(reloaded.WorkoutsThisWeek(0), 1U);
+    EXPECT_NE(reloaded.CompletedDaysInMonth(2026, 12U, 0) & (1U << 23U), 0U);
+
+    // Advancing to next Monday (Dec 28) preserves streak of 1 while current week has 0!
+    nowEpoch = static_cast<uint64_t>(DaysFromCivil(2026, 12U, 28U)) * 86400ULL + 12ULL * 3600ULL;
+    EXPECT_EQ(reloaded.ComputeWeeklyStreak(0), 1U);
+    EXPECT_EQ(reloaded.WorkoutsThisWeek(0), 0U);
+    // Missing the entire Dec 28..Jan 3 week resets streak to 0 on Jan 4!
+    nowEpoch = static_cast<uint64_t>(DaysFromCivil(2027, 1U, 4U)) * 86400ULL + 12ULL * 3600ULL;
+    EXPECT_EQ(reloaded.ComputeWeeklyStreak(0), 0U);
+
+    // 5. SaveSessionAsRoutine copies completed sets & handles unique name
+    const std::string savedRid = reloaded.SaveSessionAsRoutine(saved);
+    ASSERT_FALSE(savedRid.empty());
+    EXPECT_NE(savedRid, rid);
+
+    // 6. Filename traversal rejected
+    EXPECT_EQ(store.DeleteSessionFile("../settings.cfg"), platform::StorageError::InvalidPath);
+    EXPECT_EQ(store.DeleteSessionFile("a/b.json"), platform::StorageError::InvalidPath);
+
+    // 7. DeleteSession while internal flash is FULL invalidates caches so reboot NEVER resurrects ghost!
+    internal.SetSimulatedFull(true);
+    ASSERT_TRUE(reloaded.DeleteSession(saved.id));
+    EXPECT_TRUE(reloaded.History().empty());
+    EXPECT_EQ(reloaded.FindPr("bench_press_barbell"), nullptr);
+    EXPECT_TRUE(reloaded.SaveFailed());
+    internal.SetSimulatedFull(false);
+
+    WorkoutService afterReboot(store, clk);
+    afterReboot.Init();
+    EXPECT_TRUE(afterReboot.History().empty());
+    EXPECT_EQ(afterReboot.FindPr("bench_press_barbell"), nullptr);
+}
+
 }  // namespace
 }  // namespace player::core

@@ -92,12 +92,12 @@ add_library(player_presentation STATIC
     workbench/WorkbenchToast.cpp
     workbench/WorkbenchVolumeHud.cpp
     workbench/WorkbenchWallpapers.cpp
+    workbench/workout/WorkbenchBodyPartIcons.cpp
     workbench/workout/WorkbenchWorkoutActiveScreen.cpp
     workbench/workout/WorkbenchWorkoutExercisesScreen.cpp
     workbench/workout/WorkbenchWorkoutHistoryScreen.cpp
     workbench/workout/WorkbenchWorkoutHubScreen.cpp
     workbench/workout/WorkbenchWorkoutRoutinesScreen.cpp
-    workbench/workout/WorkbenchWorkoutSettingsScreen.cpp
     workbench/workout/WorkbenchWorkoutTransferScreen.cpp
     workout/WorkoutHomeScreen.cpp
     workout/WorkoutHistoryScreen.cpp

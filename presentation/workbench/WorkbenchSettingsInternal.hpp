@@ -63,6 +63,10 @@ enum SettingsActionId {
     kActWorkoutRestCues = 51,
     kActWorkoutStepKg = 52,
     kActWorkoutStepLb = 53,
+    kActWorkoutRestAdjustStep = 54,
+    kActWorkoutExportJson = 55,
+    kActWorkoutExportCsv = 56,
+    kActWorkoutOpenImport = 57,
 };
 
 struct SettingsBinding {

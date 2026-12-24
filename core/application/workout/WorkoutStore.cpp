@@ -299,7 +299,13 @@ void WorkoutStore::SerializeRoutineJson(std::string& out, const Routine& r) {
             if (s > 0U) out.push_back(',');
             out.push_back('{');
             AppendKvStr(out, "type", ToHevyString(ex.sets[s].type), false);
-            out += ",\"weight_kg\":null,\"reps\":";
+            out += ",\"weight_kg\":";
+            if (ex.sets[s].targetWeightG > 0) {
+                out += FormatDecimalClean(static_cast<double>(ex.sets[s].targetWeightG) / 1000.0, 3);
+            } else {
+                out += "null";
+            }
+            out += ",\"reps\":";
             out += (ex.sets[s].targetReps > 0U) ? std::to_string(ex.sets[s].targetReps) : "null";
             out.push_back('}');
         }
@@ -359,9 +365,16 @@ bool WorkoutStore::ParseRoutineObject(JsonPullReader& r, Routine& out) {
                                 if (!r.NextValue(sv)) return false;
                                 if (sk == "type" && sv == JsonToken::String) {
                                     ParseSetType(r.StringValue(), tmpl.type);
+                                } else if ((sk == "weight_kg" || sk == "target_weight_kg") &&
+                                           sv == JsonToken::Number) {
+                                    const double absKg = std::fabs(r.DoubleValue());
+                                    const long long g = std::llround(absKg * 1000.0);
+                                    tmpl.targetWeightG = static_cast<int32_t>(std::clamp<long long>(
+                                        g, 0LL, static_cast<long long>(WorkoutLimits::kMaxWeightG)));
                                 } else if (sk == "reps" && sv == JsonToken::Number) {
+                                    const int64_t rv = std::llround(r.DoubleValue());
                                     tmpl.targetReps = static_cast<uint16_t>(std::clamp<int64_t>(
-                                        r.IntValue(), 0, WorkoutLimits::kMaxReps));
+                                        rv, 0, static_cast<int64_t>(WorkoutLimits::kMaxReps)));
                                 } else if (!r.SkipValue(sv)) {
                                     return false;
                                 }
@@ -673,9 +686,36 @@ platform::StorageError WorkoutStore::SaveSessionFile(const WorkoutSession& sessi
     return WriteStringAtomic(rel, json);
 }
 
+bool WorkoutStore::IsValidSessionFileName(const std::string& fileName) {
+    if (fileName.empty() || fileName[0] == '.' || fileName.find("..") != std::string::npos) {
+        return false;
+    }
+    for (char c : fileName) {
+        if (c == '/' || c == '\\' || c == ':' || c == '\0') {
+            return false;
+        }
+    }
+    return EndsWithCi(fileName, ".json");
+}
+
+platform::StorageError WorkoutStore::DeleteSessionFile(const std::string& fileName) {
+    if (!IsValidSessionFileName(fileName)) {
+        return platform::StorageError::InvalidPath;
+    }
+    return internal_.RemoveFile(std::string(kSessionsDir) + "/" + fileName);
+}
+
+void WorkoutStore::InvalidateDerivedCachesBestEffort() {
+    internal_.RemoveFile(kHistoryIndexPath);
+    internal_.RemoveFile(kPrCachePath);
+}
+
 platform::StorageError WorkoutStore::LoadSessionByFileName(const std::string& fileName,
                                                            WorkoutSession& out) const {
     out = WorkoutSession{};
+    if (!IsValidSessionFileName(fileName)) {
+        return platform::StorageError::InvalidPath;
+    }
     const std::string rel = std::string(kSessionsDir) + "/" + fileName;
     std::vector<uint8_t> bytes;
     const auto err = internal_.ReadFile(rel, bytes, WorkoutLimits::kMaxSingleSessionBytes);
@@ -960,8 +1000,41 @@ platform::StorageError WorkoutStore::RebuildIndexAndPrs(std::vector<HistorySumma
     std::sort(jsonFiles.begin(), jsonFiles.end());
 
     for (const std::string& fn : jsonFiles) {
+        const std::string rel = std::string(kSessionsDir) + "/" + fn;
+        std::vector<uint8_t> bytes;
+        const auto readErr = internal_.ReadFile(rel, bytes, WorkoutLimits::kMaxSingleSessionBytes);
+        if (readErr == platform::StorageError::NotFound) {
+            continue;
+        }
+        if (readErr == platform::StorageError::TooLarge) {
+            QuarantineBestEffort(rel);
+            continue;
+        }
+        if (readErr != platform::StorageError::Ok) {
+            // Abort rebuild on real I/O errors so healthy sessions are never wiped.
+            return readErr;
+        }
         WorkoutSession s{};
-        if (LoadSessionByFileName(fn, s) != platform::StorageError::Ok) {
+        JsonPullReader r(bytes.data(), bytes.size(), WorkoutLimits::kMaxSingleSessionBytes);
+        JsonToken tok = JsonToken::None;
+        std::string key;
+        bool end = false;
+        bool ok = r.NextValue(tok) && tok == JsonToken::ObjectStart;
+        bool saw = false;
+        while (ok && r.NextObjectKey(key, end) && !end) {
+            if (!r.NextValue(tok)) {
+                ok = false;
+                break;
+            }
+            if (key == "workout" && tok == JsonToken::ObjectStart) {
+                saw = ParseWorkoutObject(r, s);
+                ok = saw;
+            } else if (!r.SkipValue(tok)) {
+                ok = false;
+            }
+        }
+        if (!ok || !saw || r.Error() != JsonError::Ok) {
+            QuarantineBestEffort(rel);
             continue;
         }
         outIndex.push_back(SummarizeSession(s, fn));
@@ -971,8 +1044,13 @@ platform::StorageError WorkoutStore::RebuildIndexAndPrs(std::vector<HistorySumma
     std::sort(outIndex.begin(), outIndex.end(), [](const auto& a, const auto& b) {
         return a.startEpochSec > b.startEpochSec;
     });
-    SaveHistoryIndex(outIndex);
-    SavePrCache(outPrs);
+    const auto idxErr = SaveHistoryIndex(outIndex);
+    const auto prErr = SavePrCache(outPrs);
+    if (idxErr != platform::StorageError::Ok || prErr != platform::StorageError::Ok) {
+        // Never leave stale on-disk caches that could resurrect deleted sessions/PRs on reboot.
+        InvalidateDerivedCachesBestEffort();
+        return (idxErr != platform::StorageError::Ok) ? idxErr : prErr;
+    }
     return platform::StorageError::Ok;
 }
 

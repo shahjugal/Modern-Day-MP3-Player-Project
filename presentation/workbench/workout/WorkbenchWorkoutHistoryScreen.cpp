@@ -74,6 +74,8 @@ public:
     bool HandleBack() override {
         if (showingDetail_) {
             showingDetail_ = false;
+            confirmDelete_ = false;
+            detailBanner_.clear();
             pendingRebuild_ = true;
             return true;
         }
@@ -171,6 +173,9 @@ private:
                 "  |  " + core::WorkoutService::FormatClockMmSs(detail_.durationSec);
             MakeLabel(root_, sub.c_str(), theme_.LabelMuted(),
                       theme_.ScaleFont(&lv_font_montserrat_10));
+            if (!detailBanner_.empty()) {
+                MakeBannerCard(root_, theme_, detailBanner_.c_str(), detailBannerHex_);
+            }
 
             const std::size_t step = isWide ? 2U : 1U;
             for (std::size_t i = 0; i < detail_.exercises.size(); i += step) {
@@ -229,10 +234,39 @@ private:
                     detailFocusables_.push_back(card);
                 }
             }
-            MakePillBtn(root_, theme_, "Back", false, false, [this]() {
-                showingDetail_ = false;
+            lv_obj_t* actionRow = MakeRow(root_, 6, LV_FLEX_ALIGN_START);
+            MakePillBtn(actionRow, theme_, "Save as Routine", true, false, [this]() {
+                const std::string rid = service_.SaveSessionAsRoutine(detail_);
+                if (!rid.empty()) {
+                    const auto* saved = service_.FindRoutineById(rid);
+                    detailBanner_ = "Saved routine: " + (saved ? saved->title : "Routine");
+                    detailBannerHex_ = theme_.SuccessTextHex();
+                } else {
+                    detailBanner_ = "Cannot save empty session (or routine limit reached).";
+                    detailBannerHex_ = theme_.DangerTextHex();
+                }
                 pendingRebuild_ = true;
             }, detailFocusables_, isQvga);
+            MakePillBtn(actionRow, theme_, confirmDelete_ ? "Confirm Delete?" : "Delete Workout",
+                        false, true, [this]() {
+                            if (!confirmDelete_) {
+                                confirmDelete_ = true;
+                                pendingRebuild_ = true;
+                                return;
+                            }
+                            confirmDelete_ = false;
+                            if (service_.DeleteSession(detail_.id)) {
+                                showingDetail_ = false;
+                                detailBanner_.clear();
+                                if (selectedRow_ >= service_.History().size() && selectedRow_ > 0U) {
+                                    selectedRow_ = service_.History().size() - 1U;
+                                }
+                            } else {
+                                detailBanner_ = "Delete failed (storage error).";
+                                detailBannerHex_ = theme_.DangerTextHex();
+                            }
+                            pendingRebuild_ = true;
+                        }, detailFocusables_, isQvga);
             ReplaceGroup(group_, detailFocusables_);
             return;
         }
@@ -323,7 +357,10 @@ private:
     std::size_t selectedRow_ = 0U;
     std::size_t topRow_ = 0U;
     bool showingDetail_ = false;
+    bool confirmDelete_ = false;
     bool pendingRebuild_ = false;
+    std::string detailBanner_;
+    uint32_t detailBannerHex_ = 0x22C55EU;
     core::WorkoutSession detail_{};
 };
 

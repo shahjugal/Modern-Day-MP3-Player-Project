@@ -253,6 +253,52 @@ float SdDumbbell(Vec2 p) {
     return std::min({bar, inL, inR, outL, outR});
 }
 
+float SdFlame(Vec2 p) {
+    // Bold teardrop flame silhouette with warm tongue & inner hollow cutout.
+    const float base = std::hypot((p.x - 0.50f) * 1.05f, (p.y - 0.60f) * 0.96f) - 0.30f;
+    const Vec2 tip[3] = {{0.24f, 0.54f}, {0.76f, 0.54f}, {0.52f, 0.10f}};
+    const float outer = std::min(base, SdPolygon(p, tip, 3) - 0.04f);
+    const float notch = 0.11f - std::hypot((p.x - 0.68f) * 1.05f, p.y - 0.29f);
+    const float inner = 0.115f - std::hypot((p.x - 0.50f) * 1.15f, (p.y - 0.68f) * 0.92f);
+    return std::max({outer, notch, inner});
+}
+
+float SdTrash(Vec2 p) {
+    const float lid = SdRoundedBox(p, {0.50f, 0.26f}, {0.34f, 0.045f}, 0.025f);
+    const float handle = SdRoundedBox(p, {0.50f, 0.17f}, {0.12f, 0.045f}, 0.025f);
+    const float bodyOuter = SdRoundedBox(p, {0.50f, 0.60f}, {0.26f, 0.28f}, 0.045f);
+    const float bodyInner = -SdRoundedBox(p, {0.50f, 0.59f}, {0.18f, 0.21f}, 0.025f);
+    const float body = std::max(bodyOuter, bodyInner);
+    const float s1 = DistToSegment(p, {0.42f, 0.44f}, {0.42f, 0.74f}) - 0.032f;
+    const float s2 = DistToSegment(p, {0.58f, 0.44f}, {0.58f, 0.74f}) - 0.032f;
+    return std::min({lid, handle, body, s1, s2});
+}
+
+float SdBook(Vec2 p) {
+    // Open two-page book silhouette (unmistakable vs a tall phone icon).
+    const float spine = DistToSegment(p, {0.50f, 0.28f}, {0.50f, 0.78f}) - 0.036f;
+    const float lTop = DistToSegment(p, {0.14f, 0.22f}, {0.50f, 0.29f}) - 0.036f;
+    const float rTop = DistToSegment(p, {0.86f, 0.22f}, {0.50f, 0.29f}) - 0.036f;
+    const float lSide = DistToSegment(p, {0.14f, 0.22f}, {0.14f, 0.70f}) - 0.036f;
+    const float rSide = DistToSegment(p, {0.86f, 0.22f}, {0.86f, 0.70f}) - 0.036f;
+    const float lBot = DistToSegment(p, {0.14f, 0.70f}, {0.50f, 0.78f}) - 0.036f;
+    const float rBot = DistToSegment(p, {0.86f, 0.70f}, {0.50f, 0.78f}) - 0.036f;
+    const float lLine = DistToSegment(p, {0.24f, 0.42f}, {0.40f, 0.45f}) - 0.025f;
+    const float rLine = DistToSegment(p, {0.60f, 0.45f}, {0.76f, 0.42f}) - 0.025f;
+    return std::min({spine, lTop, rTop, lSide, rSide, lBot, rBot, lLine, rLine});
+}
+
+float SdHistory(Vec2 p) {
+    const float r = std::hypot(p.x - 0.52f, p.y - 0.52f);
+    const float ring = std::fabs(r - 0.31f) - 0.045f;
+    const float gap = (p.x < 0.44f && p.y < 0.42f) ? 1.0f : ring;
+    const float arrow1 = DistToSegment(p, {0.22f, 0.24f}, {0.22f, 0.46f}) - 0.042f;
+    const float arrow2 = DistToSegment(p, {0.22f, 0.46f}, {0.42f, 0.46f}) - 0.042f;
+    const float h1 = DistToSegment(p, {0.52f, 0.34f}, {0.52f, 0.54f}) - 0.040f;
+    const float h2 = DistToSegment(p, {0.52f, 0.54f}, {0.66f, 0.62f}) - 0.040f;
+    return std::min({gap, arrow1, arrow2, h1, h2});
+}
+
 float EvalIcon(MediaIcon icon, Vec2 p) {
     switch (icon) {
         case MediaIcon::Play:
@@ -301,6 +347,14 @@ float EvalIcon(MediaIcon icon, Vec2 p) {
             return SdPalette(p);
         case MediaIcon::Dumbbell:
             return SdDumbbell(p);
+        case MediaIcon::Flame:
+            return SdFlame(p);
+        case MediaIcon::Trash:
+            return SdTrash(p);
+        case MediaIcon::Book:
+            return SdBook(p);
+        case MediaIcon::History:
+            return SdHistory(p);
         case MediaIcon::Count:
             return 1.0f;
     }

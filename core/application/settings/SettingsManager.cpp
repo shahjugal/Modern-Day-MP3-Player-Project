@@ -347,6 +347,16 @@ bool ApplySettingField(const std::string& key, const std::string& value, UserSet
         return true;
     }
 
+    if (key == "workout_rest_adjust_step_sec") {
+        int v = 0;
+        if (!ParseIntStrict(value, v)) {
+            return false;
+        }
+        out.workout_rest_adjust_step_sec = static_cast<uint16_t>(std::clamp(v, 0, 65535));
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
     if (key == "workout_unit_metric") {
         bool flag = true;
         if (!ParseBoolStrict(value, flag)) {
@@ -525,6 +535,8 @@ std::vector<uint8_t> SerializeSettings(const UserSettings& s) {
         << "music_autoplay_on_headphones="
         << (s.music_autoplay_on_headphones ? "true" : "false") << "\n"
         << "workout_rest_seconds=" << static_cast<unsigned>(s.workout_rest_seconds) << "\n"
+        << "workout_rest_adjust_step_sec=" << static_cast<unsigned>(s.workout_rest_adjust_step_sec)
+        << "\n"
         << "workout_unit_metric=" << (s.workout_unit_metric ? "true" : "false") << "\n"
         << "workout_export_format=" << ToString(s.workout_export_format) << "\n"
         << "workout_auto_start_rest=" << (s.workout_auto_start_rest ? "true" : "false") << "\n"

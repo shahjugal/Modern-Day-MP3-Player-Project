@@ -73,10 +73,40 @@ struct PendingUiTasks {
     bool clearCache = false;
     bool exportLogs = false;
     bool clearLogs = false;
+    bool exportWorkoutJson = false;
+    bool exportWorkoutCsv = false;
+    bool cancelWorkoutExport = false;
     bool powerOff = false;
     bool powerOn = false;
     std::string wakeToast;
 };
+
+int16_t GetLocalUtcOffsetMinutes() {
+    const std::time_t now = std::time(nullptr);
+    if (now <= 0) {
+        return 0;
+    }
+    std::tm localTm{};
+    std::tm utcTm{};
+#if defined(_WIN32)
+    if (localtime_s(&localTm, &now) != 0 || gmtime_s(&utcTm, &now) != 0) {
+        return 0;
+    }
+#else
+    if (localtime_r(&now, &localTm) == nullptr || gmtime_r(&now, &utcTm) == nullptr) {
+        return 0;
+    }
+#endif
+    const int64_t localDay = player::core::DaysFromCivil(
+        localTm.tm_year + 1900, static_cast<unsigned>(localTm.tm_mon + 1),
+        static_cast<unsigned>(localTm.tm_mday));
+    const int64_t utcDay = player::core::DaysFromCivil(
+        utcTm.tm_year + 1900, static_cast<unsigned>(utcTm.tm_mon + 1),
+        static_cast<unsigned>(utcTm.tm_mday));
+    const int64_t localMin = localDay * 1440LL + localTm.tm_hour * 60LL + localTm.tm_min;
+    const int64_t utcMin = utcDay * 1440LL + utcTm.tm_hour * 60LL + utcTm.tm_min;
+    return static_cast<int16_t>(std::clamp<int64_t>(localMin - utcMin, -840LL, 840LL));
+}
 
 constexpr const char* kUiStatePath = "app_data/ui_state.cfg";
 
@@ -734,6 +764,7 @@ void SyncWorkoutPrefsFromSettings(const player::core::UserSettings& cfg,
                                   player::core::WorkoutService& workoutService) {
     player::core::WorkoutPrefs prefs{};
     prefs.defaultRestSec = cfg.workout_rest_seconds;
+    prefs.restAdjustStepSec = cfg.workout_rest_adjust_step_sec;
     prefs.useMetricUnits = cfg.workout_unit_metric;
     prefs.preferCsvExport = (cfg.workout_export_format == player::core::WorkoutExportFormat::Csv);
     prefs.autoStartRest = cfg.workout_auto_start_rest;
@@ -764,6 +795,18 @@ void QueueWorkoutRoute(WorkoutRoute route, bool pickForActive, Navigator& naviga
             QueueWorkoutRoute(next, activeOrigin && next == WorkoutRoute::Exercises, navigator,
                               uiCtx, workoutService, workoutTransfer, appRegistry);
         };
+        cbs.onEditRoutine = [&navigator, &uiCtx, &workoutService, &workoutTransfer,
+                             &appRegistry](const player::core::Routine& draft) {
+            WorkoutScreenCallbacks ec{};
+            ec.onBack = [&navigator]() { navigator.QueuePop(); };
+            ec.onNavigate = [&navigator, &uiCtx, &workoutService, &workoutTransfer,
+                             &appRegistry](WorkoutRoute next) {
+                QueueWorkoutRoute(next, false, navigator, uiCtx, workoutService, workoutTransfer,
+                                  appRegistry);
+            };
+            navigator.QueuePush(MakeWorkbenchWorkoutCreateRoutineScreen(uiCtx, workoutService,
+                                                                          std::move(ec), &draft));
+        };
         return cbs;
     };
     switch (route) {
@@ -773,6 +816,10 @@ void QueueWorkoutRoute(WorkoutRoute route, bool pickForActive, Navigator& naviga
         case WorkoutRoute::Active:
             navigator.QueuePush(
                 MakeWorkbenchWorkoutActiveScreen(uiCtx, workoutService, makeCbs(true)));
+            return;
+        case WorkoutRoute::CreateRoutine:
+            navigator.QueuePush(
+                MakeWorkbenchWorkoutCreateRoutineScreen(uiCtx, workoutService, makeCbs(false)));
             return;
         case WorkoutRoute::Routines:
             navigator.QueuePush(
@@ -790,9 +837,6 @@ void QueueWorkoutRoute(WorkoutRoute route, bool pickForActive, Navigator& naviga
             navigator.QueuePush(MakeWorkbenchWorkoutTransferScreen(uiCtx, workoutService,
                                                                    workoutTransfer, makeCbs(false)));
             return;
-        case WorkoutRoute::Settings:
-            navigator.QueuePush(MakeWorkbenchWorkoutSettingsScreen(uiCtx, makeCbs(false)));
-            return;
     }
 }
 
@@ -804,6 +848,8 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
                   player::core::MusicLibraryService& musicLibrary,
                   player::core::PlaybackService& playback,
                   player::core::WorkoutService& workoutService,
+                  player::core::WorkoutTransferService& workoutTransfer,
+                  WorkbenchLoadingOverlay& loadingOverlay,
                   player::core::SettingsManager& settingsManager,
                   SettingsPresenter& settingsPresenter,
                   player::core::LogCapture& logCapture,
@@ -843,12 +889,20 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
     while (true) {
         input.PumpSdlEvents();
         if (input.ConsumeQuitRequested()) {
+            if (workoutTransfer.IsExportActive()) {
+                workoutTransfer.AbortExport();
+                loadingOverlay.Hide();
+            }
             workoutService.FlushCheckpoint();
             return;
         }
 
         if (pending.powerOff) {
             pending.powerOff = false;
+            if (workoutTransfer.IsExportActive()) {
+                workoutTransfer.AbortExport();
+                loadingOverlay.Hide();
+            }
             workoutService.FlushCheckpoint();
             playback.Stop();
             activeBar->SetPlaying(false);
@@ -946,8 +1000,67 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
             pending.clearLogs = false;
             ExecuteClearLogs(fileSink, *activeFeedback);
         }
+        if (pending.cancelWorkoutExport) {
+            pending.cancelWorkoutExport = false;
+            if (workoutTransfer.IsExportActive()) {
+                workoutTransfer.AbortExport();
+                loadingOverlay.Hide();
+                activeFeedback->ShowToast("Workout export cancelled", FeedbackKind::Info);
+            }
+        }
+        if (pending.exportWorkoutJson || pending.exportWorkoutCsv) {
+            const bool csv = pending.exportWorkoutCsv;
+            pending.exportWorkoutJson = false;
+            pending.exportWorkoutCsv = false;
+            if (!workoutTransfer.IsExportActive()) {
+                const auto nowUtc = MakeUtcWallClock();
+                const uint64_t stamp = nowUtc.hasWallClock ? nowUtc.epochSecUtc : 0U;
+                const auto begin = csv ? workoutTransfer.BeginExportCsv(
+                                             stamp, workoutService.Prefs().useMetricUnits,
+                                             workoutService.History())
+                                       : workoutTransfer.BeginExportJson(
+                                             stamp, workoutService.Exercises(),
+                                             workoutService.Routines(),
+                                             workoutService.History());
+                if (!begin.ok) {
+                    activeFeedback->ShowToast(
+                        begin.errorMessage.empty()
+                            ? player::core::WorkoutTransferService::FormatStorageFault(begin.error)
+                            : begin.errorMessage,
+                        FeedbackKind::Error);
+                } else if (begin.done) {
+                    activeFeedback->ShowToast("Exported: " + begin.outputPath,
+                                              FeedbackKind::Success);
+                } else {
+                    loadingOverlay.ShowProgress(csv ? "Exporting CSV" : "Exporting Backup",
+                                                "Writing to microSD...", begin.percent,
+                                                app.State().displayProfile);
+                }
+            }
+        }
+        if (workoutTransfer.IsExportActive()) {
+            const auto res = workoutTransfer.StepExport();
+            loadingOverlay.UpdateProgress(res.percent, "Writing to microSD...");
+            if (res.done) {
+                loadingOverlay.Hide();
+                if (res.ok) {
+                    activeFeedback->ShowToast("Exported: " + res.outputPath,
+                                              FeedbackKind::Success);
+                } else {
+                    activeFeedback->ShowToast(
+                        res.errorMessage.empty()
+                            ? player::core::WorkoutTransferService::FormatStorageFault(res.error)
+                            : res.errorMessage,
+                        FeedbackKind::Error);
+                }
+            }
+        }
         if (pending.styleSwitch) {
             pending.styleSwitch = false;
+            if (workoutTransfer.IsExportActive()) {
+                workoutTransfer.AbortExport();
+                loadingOverlay.Hide();
+            }
             wbFeedback.HideToast();
             wbFeedback.HideVolumeHud();
             uiCtx.style = pending.requestedStyle;
@@ -1306,7 +1419,11 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                                                          kMaxBytes) ==
                                       player::platform::StorageError::Ok;
                            },
-                           &loadingOverlay};
+                           &loadingOverlay,
+                           [&pending]() { pending.exportWorkoutJson = true; },
+                           [&pending]() { pending.exportWorkoutCsv = true; },
+                           {},
+                           &GetLocalUtcOffsetMinutes};
 
     // Declare router, registry, modules, and system providers BEFORE Navigator so reverse stack
     // destruction always destroys active WorkbenchHomeScreen views before any module/provider.
@@ -1361,6 +1478,13 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         appRegistry.RegisterSystemSlotProvider(p);
     }
     mediaRouter.RegisterDefault(musicModule.MediaSession());
+    uiCtx.onOpenWorkoutImport = [&navPtr, &uiCtx, &workoutService, &workoutTransfer,
+                                 &appRegistry]() {
+        if (navPtr != nullptr) {
+            QueueWorkoutRoute(WorkoutRoute::Transfer, false, *navPtr, uiCtx, workoutService,
+                              workoutTransfer, appRegistry);
+        }
+    };
 
     IStatusBar& initialBar =
         (uiCtx.style == player::core::UiStyle::Modern) ? static_cast<IStatusBar&>(wbBar)
@@ -1368,7 +1492,12 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     Navigator navigator(app, input, classicTheme, initialBar, contentHost);
     navPtr = &navigator;
     navigator.SetInputInterceptCallback([&power, &app, &loadingOverlay, &settingsManager,
+                                         &workoutTransfer,
                                          &pending](player::platform::InputEvent ev) {
+        if (workoutTransfer.IsExportActive() && ev == player::platform::InputEvent::Back) {
+            pending.cancelWorkoutExport = true;
+            return true;
+        }
         if (loadingOverlay.IsVisible() &&
             (IsWakeNavigationKey(ev) || IsTransportOrVolumeEvent(ev))) {
             return true;
@@ -1443,11 +1572,14 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                    msg.find("Workout Options") != std::string::npos ||
                    msg.find("Discard Workout") != std::string::npos ||
                    msg.find("Routines") != std::string::npos ||
+                   msg.find("Create Routine") != std::string::npos ||
                    msg.find("New Routine") != std::string::npos ||
                    msg.find("Edit Routine") != std::string::npos ||
+                   msg.find("Exercise Library") != std::string::npos ||
                    msg.find("Exercises") != std::string::npos ||
                    msg.find("Exercise PRs") != std::string::npos ||
                    msg.find("Session Detail") != std::string::npos ||
+                   msg.find("Import from SD") != std::string::npos ||
                    msg.find("Import / Export") != std::string::npos ||
                    msg.find("Workout") != std::string::npos) {
             SaveLastTopScreen(internalStorage, "Workout");
@@ -1505,9 +1637,10 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         input.ClearPendingInput();
     }
     RunEventLoop(clock, display, input, power, internalStorage, sdStorage, musicLibrary, playback,
-                 workoutService, settingsManager, settingsPresenter, logCapture, fileSink, app,
-                 classicBar, wbBar, wbFeedback, nullFeedback, navigator, states, simDevice, uiCtx,
-                 pending, appRegistry, telemetryCache);
+                 workoutService, workoutTransfer, loadingOverlay, settingsManager,
+                 settingsPresenter, logCapture, fileSink, app, classicBar, wbBar, wbFeedback,
+                 nullFeedback, navigator, states, simDevice, uiCtx, pending, appRegistry,
+                 telemetryCache);
 }
 
 }  // namespace

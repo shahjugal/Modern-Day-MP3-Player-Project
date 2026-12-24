@@ -290,19 +290,30 @@ TEST(SettingsManagerTest, BackwardCompatibleLoadFillsDefaultsForMissingNewKeys) 
     EXPECT_EQ(manager.Get().music_seek_step_seconds, 5u);
     EXPECT_FALSE(manager.Get().music_autoplay_on_headphones);
     EXPECT_EQ(manager.Get().workout_rest_seconds, 60u);
+    EXPECT_EQ(manager.Get().workout_rest_adjust_step_sec, 5u);
     EXPECT_TRUE(manager.Get().workout_unit_metric);
     EXPECT_EQ(manager.Get().workout_export_format, WorkoutExportFormat::Json);
 }
 
 TEST(SettingsManagerTest, ClampsInvalidPerAppSeekAndRestValues) {
     FakeInternalStorage storage;
-    storage.files[SettingsManager::kSettingsPath] =
-        ToBytes("schema_version=1\nmusic_seek_step_seconds=42\nworkout_rest_seconds=999\n");
+    storage.files[SettingsManager::kSettingsPath] = ToBytes(
+        "schema_version=1\nmusic_seek_step_seconds=42\nworkout_rest_seconds=999\n"
+        "workout_rest_adjust_step_sec=12\n");
 
     SettingsManager manager(storage);
     ASSERT_EQ(manager.Load(), SettingsLoadStatus::Loaded);
     EXPECT_EQ(manager.Get().music_seek_step_seconds, 5u);
     EXPECT_EQ(manager.Get().workout_rest_seconds, 60u);
+    EXPECT_EQ(manager.Get().workout_rest_adjust_step_sec, 5u);
+
+    UserSettings u = manager.Get();
+    u.workout_rest_adjust_step_sec = 15u;
+    manager.Update(u);
+    ASSERT_EQ(manager.Save(), platform::StorageError::Ok);
+    SettingsManager reloaded(storage);
+    ASSERT_EQ(reloaded.Load(), SettingsLoadStatus::Loaded);
+    EXPECT_EQ(reloaded.Get().workout_rest_adjust_step_sec, 15u);
 }
 
 TEST(SettingsManagerTest, GaussianDemotesToGlassWhenExperimentalFlagDisabled) {

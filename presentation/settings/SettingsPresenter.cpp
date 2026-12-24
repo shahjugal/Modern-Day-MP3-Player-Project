@@ -69,6 +69,7 @@ void SettingsPresenter::ApplyLoadedSettings() {
     viewState_.musicPauseOnUnplug = s.music_pause_on_unplug;
     viewState_.musicCrossfadeSec = s.music_crossfade_sec;
     viewState_.workoutRestSeconds = s.workout_rest_seconds;
+    viewState_.workoutRestAdjustStepSec = s.workout_rest_adjust_step_sec;
     viewState_.workoutUnitMetric = s.workout_unit_metric;
     viewState_.workoutExportFormat = s.workout_export_format;
     viewState_.workoutAutoStartRest = s.workout_auto_start_rest;
@@ -562,6 +563,17 @@ void SettingsPresenter::OnCycleWorkoutRestSeconds() {
     viewState_.CycleWorkoutRestSeconds();
     core::UserSettings next = manager_.Get();
     next.workout_rest_seconds = viewState_.workoutRestSeconds;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnPolicySettingsChanged();
+    }
+}
+
+void SettingsPresenter::OnCycleWorkoutRestAdjustStep() {
+    viewState_.CycleWorkoutRestAdjustStep();
+    core::UserSettings next = manager_.Get();
+    next.workout_rest_adjust_step_sec = viewState_.workoutRestAdjustStepSec;
     manager_.Update(next);
     PersistAndRecordToast();
     if (observer_ != nullptr) {

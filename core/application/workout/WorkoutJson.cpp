@@ -1,4 +1,5 @@
 #include "application/workout/WorkoutJson.hpp"
+#include "domain/workout/WorkoutUnits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -61,30 +62,6 @@ bool ParseFixedDigits(const std::string& s, std::size_t pos, std::size_t count, 
     }
     out = v;
     return true;
-}
-
-// Howard Hinnant civil calendar conversion (zero locale, zero platform dependency).
-void CivilFromDays(int64_t z, int& y, unsigned& m, unsigned& d) {
-    z += 719468;
-    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-    const unsigned doe = static_cast<unsigned>(z - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    y = static_cast<int>(yoe) + static_cast<int>(era * 400);
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    d = doy - (153 * mp + 2) / 5 + 1;
-    m = mp + (mp < 10 ? 3 : -9);
-    y += (m <= 2);
-}
-
-int64_t DaysFromCivil(int y, unsigned m, unsigned d) {
-    y -= (m <= 2);
-    const int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned mp = (m > 2 ? m - 3 : m + 9);
-    const unsigned doy = (153 * mp + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<int64_t>(doe) - 719468;
 }
 
 }  // namespace

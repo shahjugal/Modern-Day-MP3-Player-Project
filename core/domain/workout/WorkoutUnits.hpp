@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -257,6 +258,126 @@ inline void ApplySetToPr(ExerciseType type, const LoggedSet& set, ExercisePr& pr
     if (vol > pr.bestSetVolumeG) {
         pr.bestSetVolumeG = vol;
     }
+}
+
+// Howard Hinnant civil calendar conversions (zero locale, zero <ctime> dependency).
+inline void CivilFromDays(int64_t z, int& y, unsigned& m, unsigned& d) {
+    z += 719468;
+    const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = static_cast<int>(yoe) + static_cast<int>(era * 400);
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp + (mp < 10 ? 3 : -9);
+    y += (m <= 2);
+}
+
+inline int64_t DaysFromCivil(int y, unsigned m, unsigned d) {
+    y -= (m <= 2);
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned mp = (m > 2 ? m - 3 : m + 9);
+    const unsigned doy = (153 * mp + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+
+inline int64_t FloorDiv86400(int64_t sec) {
+    return (sec >= 0) ? (sec / 86400LL) : ((sec - 86399LL) / 86400LL);
+}
+
+inline int64_t LocalEpochDay(uint64_t epochSecUtc, int16_t tzOffsetMin) {
+    const int64_t shifted =
+        static_cast<int64_t>(epochSecUtc) + static_cast<int64_t>(tzOffsetMin) * 60LL;
+    return FloorDiv86400(shifted);
+}
+
+// ISO weekday where 0 = Monday .. 6 = Sunday (1970-01-01 was Thursday = 3).
+inline uint8_t IsoWeekdayFromEpochDay(int64_t epochDay) {
+    return static_cast<uint8_t>((((epochDay + 3LL) % 7LL) + 7LL) % 7LL);
+}
+
+inline int64_t IsoMondayEpochDay(int64_t epochDay) {
+    return epochDay - static_cast<int64_t>(IsoWeekdayFromEpochDay(epochDay));
+}
+
+inline bool IsLeapYear(int year) {
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+}
+
+inline unsigned DaysInMonth(int year, unsigned month) {
+    switch (month) {
+        case 1: case 3: case 5: case 7: case 8: case 10: case 12: return 31U;
+        case 4: case 6: case 9: case 11: return 30U;
+        case 2: return IsLeapYear(year) ? 29U : 28U;
+        default: return 30U;
+    }
+}
+
+inline std::string FormatClockHhMmSs(uint32_t totalSec) {
+    const uint32_t hrs = totalSec / 3600U;
+    const uint32_t mins = (totalSec % 3600U) / 60U;
+    const uint32_t secs = totalSec % 60U;
+    char buf[24]{};
+    std::snprintf(buf, sizeof(buf), "%02u:%02u:%02u", static_cast<unsigned>(hrs),
+                  static_cast<unsigned>(mins), static_cast<unsigned>(secs));
+    return buf;
+}
+
+enum class BodyPart : uint8_t {
+    Chest = 0,
+    Back = 1,
+    Legs = 2,
+    Shoulders = 3,
+    Biceps = 4,
+    Triceps = 5,
+    Core = 6,
+    Other = 7,
+    Count = 8,
+};
+
+inline const char* BodyPartLabel(BodyPart bp) {
+    switch (bp) {
+        case BodyPart::Chest: return "Chest";
+        case BodyPart::Back: return "Back";
+        case BodyPart::Legs: return "Legs";
+        case BodyPart::Shoulders: return "Shoulders";
+        case BodyPart::Biceps: return "Biceps";
+        case BodyPart::Triceps: return "Triceps";
+        case BodyPart::Core: return "Core";
+        case BodyPart::Other: return "Other";
+        case BodyPart::Count: break;
+    }
+    return "Other";
+}
+
+inline BodyPart MapMuscleToBodyPart(const std::string& primaryMuscle) {
+    const std::string m = ToLowerAsciiWorkout(primaryMuscle);
+    if (m == "chest") {
+        return BodyPart::Chest;
+    }
+    if (m == "lats" || m == "upper_back" || m == "lower_back" || m == "traps") {
+        return BodyPart::Back;
+    }
+    if (m == "quadriceps" || m == "hamstrings" || m == "glutes" || m == "calves" ||
+        m == "adductors" || m == "abductors") {
+        return BodyPart::Legs;
+    }
+    if (m == "shoulders") {
+        return BodyPart::Shoulders;
+    }
+    if (m == "biceps") {
+        return BodyPart::Biceps;
+    }
+    if (m == "triceps") {
+        return BodyPart::Triceps;
+    }
+    if (m == "abdominals" || m == "abs" || m == "core") {
+        return BodyPart::Core;
+    }
+    return BodyPart::Other;
 }
 
 }  // namespace player::core

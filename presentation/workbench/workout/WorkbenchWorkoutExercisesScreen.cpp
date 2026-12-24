@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "domain/workout/WorkoutUnits.hpp"
+#include "workbench/workout/WorkbenchBodyPartPicker.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
 namespace player::presentation {
@@ -24,10 +25,14 @@ public:
     ~WorkbenchWorkoutExercisesScreen() override { DestroyView(); }
 
     std::string Title() const override {
-        if (detailId_.empty()) {
-            return pickMode_ ? "Add Exercise" : "Exercises";
+        if (!detailId_.empty()) {
+            return "Exercise PRs";
         }
-        return "Exercise PRs";
+        if (picker_.showingList) {
+            return picker_.selectedAll ? "All Exercises"
+                                       : core::BodyPartLabel(picker_.selectedPart);
+        }
+        return pickMode_ ? "Add Exercise" : "Exercise Library";
     }
 
     void BuildView(lv_obj_t* root, const core::DisplayProfile& profile) override {
@@ -75,9 +80,17 @@ public:
         }
     }
 
+    // Unwind cleanly: PR Detail -> Exercise List -> Paginated 2x3 Grid -> Pop screen.
     bool HandleBack() override {
         if (!detailId_.empty()) {
             detailId_.clear();
+            restoreFocus_ = 0U;
+            pendingRebuild_ = true;
+            return true;
+        }
+        if (picker_.showingList) {
+            picker_.showingList = false;
+            restoreFocus_ = picker_.savedGridFocus;
             pendingRebuild_ = true;
             return true;
         }
@@ -100,7 +113,8 @@ public:
         if (pendingRebuild_) {
             pendingRebuild_ = false;
             Populate();
-            SetFocusIndex(0U);
+            SetFocusIndex(restoreFocus_);
+            restoreFocus_ = 0U;
         }
     }
 
@@ -110,127 +124,31 @@ private:
         lv_obj_clean(root_);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
         const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
-        MakeScrollBody(root_, theme_, isQvga ? 6 : (isWide ? 14 : 10), isQvga ? 5 : 7);
 
         if (!detailId_.empty()) {
+            MakeScrollBody(root_, theme_, isQvga ? 6 : (isWide ? 14 : 10), isQvga ? 5 : 7);
             PopulateDetail(isQvga, isWide);
             ReplaceGroup(group_, focusables_);
             return;
         }
 
-        const auto muscles = service_.PrimaryMuscles();
-        if (isQvga) {
-            // Single compact filter row on 320x240 so 5+ exercises show immediately above the fold.
-            lv_obj_t* filterRow = MakeRow(root_, 5, LV_FLEX_ALIGN_START);
-            MakePillBtn(filterRow, theme_, byMuscle_ ? "Sort: Muscle" : "Sort: A-Z", true, false,
-                        [this]() {
-                            byMuscle_ = !byMuscle_;
-                            pendingRebuild_ = true;
-                        },
-                        focusables_, true);
-            const std::string mLabel = filterMuscle_.empty()
-                                           ? "Muscle: All"
-                                           : ("Muscle: " + FormatMuscleName(filterMuscle_));
-            MakePillBtn(filterRow, theme_, mLabel.c_str(), !filterMuscle_.empty(), false,
-                        [this, muscles]() {
-                            if (muscles.empty()) {
-                                return;
-                            }
-                            if (filterMuscle_.empty()) {
-                                filterMuscle_ = muscles.front();
-                            } else {
-                                auto it = std::find(muscles.begin(), muscles.end(), filterMuscle_);
-                                if (it == muscles.end() || std::next(it) == muscles.end()) {
-                                    filterMuscle_.clear();
-                                } else {
-                                    filterMuscle_ = *std::next(it);
-                                }
-                            }
-                            pendingRebuild_ = true;
-                        },
-                        focusables_, true);
-        } else {
-            lv_obj_t* filterRow = MakeRow(root_, 4, LV_FLEX_ALIGN_START);
-            lv_obj_set_flex_flow(filterRow, LV_FLEX_FLOW_ROW_WRAP);
-            MakePillBtn(filterRow, theme_, byMuscle_ ? "Sort: Muscle" : "Sort: A-Z", true, false,
-                        [this]() {
-                            byMuscle_ = !byMuscle_;
-                            pendingRebuild_ = true;
-                        },
-                        focusables_, true);
-            MakePillBtn(filterRow, theme_, "All", filterMuscle_.empty(), false, [this]() {
-                filterMuscle_.clear();
+        PopulateBodyPartPicker(
+            root_, theme_, profile_, service_, picker_, pickMode_ ? "+ Add" : "",
+            [this]() {
+                restoreFocus_ = picker_.showingList ? 0U : picker_.savedGridFocus;
                 pendingRebuild_ = true;
-            }, focusables_, true);
-            for (const std::string& m : muscles) {
-                const std::string mCopy = m;
-                const std::string label = FormatMuscleName(m);
-                MakePillBtn(filterRow, theme_, label.c_str(), filterMuscle_ == m, false,
-                            [this, mCopy]() {
-                                filterMuscle_ = mCopy;
-                                pendingRebuild_ = true;
-                            },
-                            focusables_, true);
-            }
-        }
-
-        const auto list = service_.QueryExercises(byMuscle_, filterMuscle_);
-        std::string lastMuscle;
-        if (isWide && !(byMuscle_ && filterMuscle_.empty())) {
-            for (std::size_t i = 0; i < list.size(); i += 2) {
-                lv_obj_t* pair = MakeRow(root_, 10, LV_FLEX_ALIGN_START);
-                for (std::size_t j = i; j < std::min(i + 2, list.size()); ++j) {
-                    const core::ExerciseDef* ex = list[j];
-                    if (ex == nullptr) continue;
-                    const char* badge = core::ExerciseTypeBadge(ex->type);
-                    const std::string right =
-                        (badge[0] != '\0') ? badge : FormatMuscleName(ex->primaryMuscle);
-                    const std::string exId = ex->id;
-                    lv_obj_t* b = MakeActionRow(pair, theme_, ex->title.c_str(), right,
-                                                theme_.MutedHex(),
-                                                [this, exId]() {
-                                                    if (pickMode_) {
-                                                        service_.AddExerciseToSession(exId);
-                                                        pendingDonePick_ = true;
-                                                    } else {
-                                                        detailId_ = exId;
-                                                        pendingRebuild_ = true;
-                                                    }
-                                                },
-                                                focusables_, false);
-                    lv_obj_set_width(b, 0);
-                    lv_obj_set_flex_grow(b, 1);
+            },
+            [this](const std::string& exId) {
+                if (pickMode_) {
+                    service_.AddExerciseToSession(exId);
+                    pendingDonePick_ = true;
+                } else {
+                    detailId_ = exId;
+                    restoreFocus_ = 0U;
+                    pendingRebuild_ = true;
                 }
-            }
-        } else {
-            for (const core::ExerciseDef* ex : list) {
-                if (ex == nullptr) {
-                    continue;
-                }
-                if (byMuscle_ && filterMuscle_.empty() && ex->primaryMuscle != lastMuscle) {
-                    lastMuscle = ex->primaryMuscle;
-                    MakeLabel(root_, FormatMuscleName(lastMuscle).c_str(), theme_.LabelAccent(),
-                              theme_.ScaleFont(&lv_font_montserrat_10));
-                }
-                const char* badge = core::ExerciseTypeBadge(ex->type);
-                const std::string right = (badge[0] != '\0')
-                                              ? badge
-                                              : (byMuscle_ ? "" : FormatMuscleName(ex->primaryMuscle));
-                const std::string exId = ex->id;
-                MakeActionRow(root_, theme_, ex->title.c_str(), right, theme_.MutedHex(),
-                              [this, exId]() {
-                                  if (pickMode_) {
-                                      service_.AddExerciseToSession(exId);
-                                      pendingDonePick_ = true;
-                                  } else {
-                                      detailId_ = exId;
-                                      pendingRebuild_ = true;
-                                  }
-                              },
-                              focusables_, isQvga);
-            }
-        }
-
+            },
+            []() {}, focusables_);
         ReplaceGroup(group_, focusables_);
     }
 
@@ -248,88 +166,79 @@ private:
         std::string meta = FormatMuscleName(ex->primaryMuscle);
         const char* badge = core::ExerciseTypeBadge(ex->type);
         if (badge[0] != '\0') {
-            meta += std::string("  |  ") + badge;
+            meta += "  |  " + std::string(badge);
         }
         MakeLabel(root_, meta.c_str(), theme_.LabelMuted(),
                   theme_.ScaleFont(&lv_font_montserrat_10));
 
-        lv_obj_t* splitHost = isWide ? MakeRow(root_, 14, LV_FLEX_ALIGN_START) : root_;
-        if (isWide) {
-            lv_obj_set_flex_align(splitHost, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START,
-                                  LV_FLEX_ALIGN_START);
-        }
-
         const core::ExercisePr* pr = service_.FindPr(ex->id);
-        lv_obj_t* prCard = lv_obj_create(splitHost);
-        lv_obj_add_style(prCard, theme_.ContentCard(), LV_PART_MAIN);
-        if (isWide) {
-            lv_obj_set_size(prCard, 0, LV_SIZE_CONTENT);
-            lv_obj_set_flex_grow(prCard, 1);
-        } else {
-            lv_obj_set_size(prCard, LV_PCT(100), LV_SIZE_CONTENT);
-        }
-        lv_obj_set_style_pad_all(prCard, isQvga ? 8 : 10, LV_PART_MAIN);
-        lv_obj_set_style_pad_row(prCard, 5, LV_PART_MAIN);
-        lv_obj_set_flex_flow(prCard, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_scrollable(prCard, false);
-        MakeLabel(prCard, "PERSONAL RECORDS", theme_.LabelMuted(),
-                  theme_.ScaleFont(&lv_font_montserrat_10));
+        lv_obj_t* card = lv_obj_create(root_);
+        lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
+        lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_all(card, isQvga ? 8 : 12, LV_PART_MAIN);
+        lv_obj_set_style_pad_row(card, 4, LV_PART_MAIN);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_scrollable(card, false);
+        MakeLabel(card, "PERSONAL RECORDS", theme_.LabelMuted(), &lv_font_montserrat_10);
 
-        if (pr == nullptr || (pr->bestWeightG == 0 && pr->bestReps == 0 && pr->lowestAssistG < 0)) {
-            MakeLabel(prCard, "No recorded sets yet.", theme_.LabelMuted(),
+        if (pr == nullptr) {
+            MakeLabel(card, "No logged sets yet.", theme_.LabelPrimary(),
                       theme_.ScaleFont(&lv_font_montserrat_12));
+        } else if (ex->type == core::ExerciseType::AssistedBodyweight) {
+            const std::string assist =
+                (pr->lowestAssistG >= 0)
+                    ? core::FormatWeight(pr->lowestAssistG, metric, ex->type)
+                    : "None";
+            MakeLabel(card, ("Lowest Assist: " + assist).c_str(), theme_.LabelAccent(),
+                      theme_.ScaleFont(&lv_font_montserrat_12));
+            MakeLabel(card, ("Best Reps: " + std::to_string(pr->bestReps)).c_str(),
+                      theme_.LabelPrimary(), theme_.ScaleFont(&lv_font_montserrat_12));
         } else {
-            auto line = [this, prCard](const char* k, const std::string& v) {
-                lv_obj_t* r = MakeRow(prCard, 6);
-                MakeLabel(r, k, theme_.LabelMuted(), theme_.ScaleFont(&lv_font_montserrat_12));
-                MakeLabel(r, v.c_str(), theme_.LabelAccent(),
-                          theme_.ScaleFont(&lv_font_montserrat_12));
-            };
-            if (ex->type == core::ExerciseType::AssistedBodyweight) {
-                line("Lowest Assist", pr->lowestAssistG >= 0
-                                          ? core::FormatWeight(pr->lowestAssistG, metric, ex->type)
-                                          : "-");
-            } else if (ex->type != core::ExerciseType::BodyweightReps) {
-                line("Best Weight", core::FormatWeight(pr->bestWeightG, metric, ex->type));
-                line("Est. 1RM", core::FormatWeight(pr->best1RmG, metric, ex->type));
-                line("Best Volume",
-                     core::FormatWeight(static_cast<int32_t>(std::min<uint64_t>(
-                                            pr->bestSetVolumeG, 2000000000ULL)),
-                                        metric, core::ExerciseType::WeightReps));
-            }
-            line("Best Reps", std::to_string(pr->bestReps));
+            MakeLabel(card,
+                      ("Best Weight: " + core::FormatWeight(pr->bestWeightG, metric, ex->type))
+                          .c_str(),
+                      theme_.LabelAccent(), theme_.ScaleFont(&lv_font_montserrat_12));
+            MakeLabel(card,
+                      ("Est. 1RM: " + core::FormatWeight(pr->best1RmG, metric, ex->type)).c_str(),
+                      theme_.LabelPrimary(), theme_.ScaleFont(&lv_font_montserrat_12));
+            MakeLabel(card,
+                      ("Best Set Vol: " +
+                       core::FormatWeight(
+                           static_cast<int32_t>(
+                               std::min<uint64_t>(pr->bestSetVolumeG, 2000000000ULL)),
+                           metric, core::ExerciseType::WeightReps))
+                          .c_str(),
+                      theme_.LabelPrimary(), theme_.ScaleFont(&lv_font_montserrat_12));
+            MakeLabel(card, ("Best Reps: " + std::to_string(pr->bestReps)).c_str(),
+                      theme_.LabelMuted(), theme_.ScaleFont(&lv_font_montserrat_10));
         }
 
         if (pr != nullptr && !pr->lastSessionSets.empty()) {
-            lv_obj_t* lastHost = isWide ? splitHost : root_;
-            lv_obj_t* lastCard = lv_obj_create(lastHost);
+            lv_obj_t* lastCard = lv_obj_create(root_);
             lv_obj_add_style(lastCard, theme_.ContentCard(), LV_PART_MAIN);
-            if (isWide) {
-                lv_obj_set_size(lastCard, 0, LV_SIZE_CONTENT);
-                lv_obj_set_flex_grow(lastCard, 1);
-            } else {
-                lv_obj_set_size(lastCard, LV_PCT(100), LV_SIZE_CONTENT);
-            }
-            lv_obj_set_style_pad_all(lastCard, isQvga ? 8 : 10, LV_PART_MAIN);
-            lv_obj_set_style_pad_row(lastCard, 4, LV_PART_MAIN);
+            lv_obj_set_size(lastCard, LV_PCT(100), LV_SIZE_CONTENT);
+            lv_obj_set_style_pad_all(lastCard, isQvga ? 8 : 12, LV_PART_MAIN);
+            lv_obj_set_style_pad_row(lastCard, 3, LV_PART_MAIN);
             lv_obj_set_flex_flow(lastCard, LV_FLEX_FLOW_COLUMN);
             lv_obj_set_scrollable(lastCard, false);
-            MakeLabel(lastCard, "LAST SESSION", theme_.LabelMuted(),
-                      theme_.ScaleFont(&lv_font_montserrat_10));
+            MakeLabel(lastCard, "LAST SESSION", theme_.LabelMuted(), &lv_font_montserrat_10);
             for (std::size_t i = 0; i < pr->lastSessionSets.size(); ++i) {
                 const auto& s = pr->lastSessionSets[i];
-                const std::string rowTxt =
+                const std::string line =
                     std::to_string(i + 1U) + ". " +
                     core::FormatWeight(s.weightG, metric, ex->type) + " x " +
-                    std::to_string(s.reps) + (s.type == core::SetType::Warmup ? " (W)" : "");
-                MakeLabel(lastCard, rowTxt.c_str(), theme_.LabelPrimary(),
-                          theme_.ScaleFont(&lv_font_montserrat_12));
+                    std::to_string(s.reps) + " (" + core::SetTypeShortBadge(s.type) + ")";
+                MakeLabel(lastCard, line.c_str(), theme_.LabelPrimary(),
+                          theme_.ScaleFont(&lv_font_montserrat_10));
             }
         }
-        MakePillBtn(root_, theme_, "Back to List", false, false, [this]() {
+
+        MakePillBtn(root_, theme_, "Back", false, false, [this]() {
             detailId_.clear();
+            restoreFocus_ = 0U;
             pendingRebuild_ = true;
         }, focusables_, isQvga);
+        (void)isWide;
     }
 
     WorkbenchTheme& theme_;
@@ -340,10 +249,10 @@ private:
     lv_obj_t* root_ = nullptr;
     lv_group_t* group_ = nullptr;
     std::vector<lv_obj_t*> focusables_;
-    std::size_t savedFocus_ = 0U;
-    bool byMuscle_ = false;
-    std::string filterMuscle_;
+    BodyPartPickerState picker_{};
     std::string detailId_;
+    std::size_t savedFocus_ = 0U;
+    std::size_t restoreFocus_ = 0U;
     bool pendingRebuild_ = false;
     bool pendingDonePick_ = false;
 };

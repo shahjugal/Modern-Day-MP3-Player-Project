@@ -167,10 +167,11 @@ struct ExerciseDef {
     bool isBuiltin = false;
 };
 
-// Routine templates intentionally omit weight (reps optional: 0 = unconstrained).
+// Optional target weight (0 = Auto: falls back to last session) & reps (0 = unconstrained).
 struct RoutineSetTemplate {
     SetType type = SetType::Normal;
     uint16_t targetReps = 0U;
+    int32_t targetWeightG = 0;
 };
 
 struct RoutineExercise {
@@ -273,6 +274,7 @@ struct ActiveSessionCheckpoint {
 
 struct WorkoutPrefs {
     uint16_t defaultRestSec = 60U;
+    uint16_t restAdjustStepSec = 5U;
     bool useMetricUnits = true;
     bool preferCsvExport = false;
     bool autoStartRest = true;

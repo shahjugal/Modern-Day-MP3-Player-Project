@@ -67,6 +67,7 @@ struct SettingsViewState {
     bool musicPauseOnUnplug = true;
     uint8_t musicCrossfadeSec = 0;
     uint16_t workoutRestSeconds = 60;
+    uint16_t workoutRestAdjustStepSec = 5;
     bool workoutUnitMetric = true;
     core::WorkoutExportFormat workoutExportFormat = core::WorkoutExportFormat::Json;
     bool workoutAutoStartRest = true;
@@ -163,6 +164,7 @@ struct SettingsViewState {
     void CycleMusicSeekStep();
     void ToggleMusicAutoPlayHeadphones();
     void CycleWorkoutRestSeconds();
+    void CycleWorkoutRestAdjustStep();
     void ToggleWorkoutUnit();
     void ToggleWorkoutExportFormat();
     void ToggleWorkoutAutoStartRest();

@@ -428,6 +428,13 @@ void SettingsViewState::CycleWorkoutRestSeconds() {
     workoutRestSeconds = vals[(idx + 1U) % vals.size()];
 }
 
+void SettingsViewState::CycleWorkoutRestAdjustStep() {
+    const auto& vals = core::UserSettings::kValidRestAdjustSteps;
+    const auto it = std::find(vals.begin(), vals.end(), workoutRestAdjustStepSec);
+    const std::size_t idx = (it == vals.end()) ? 0U : static_cast<std::size_t>(it - vals.begin());
+    workoutRestAdjustStepSec = vals[(idx + 1U) % vals.size()];
+}
+
 void SettingsViewState::ToggleWorkoutUnit() {
     workoutUnitMetric = !workoutUnitMetric;
 }

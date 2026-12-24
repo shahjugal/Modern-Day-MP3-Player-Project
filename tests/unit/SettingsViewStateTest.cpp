@@ -138,6 +138,13 @@ TEST(SettingsViewStateTest, CyclesWallpaperSurfaceLogLevelAndPerAppControls) {
     EXPECT_EQ(state.workoutRestSeconds, 60u);
     state.CycleWorkoutRestSeconds();
     EXPECT_EQ(state.workoutRestSeconds, 90u);
+    EXPECT_EQ(state.workoutRestAdjustStepSec, 5u);
+    state.CycleWorkoutRestAdjustStep();
+    EXPECT_EQ(state.workoutRestAdjustStepSec, 10u);
+    state.CycleWorkoutRestAdjustStep();
+    EXPECT_EQ(state.workoutRestAdjustStepSec, 15u);
+    state.CycleWorkoutRestAdjustStep();
+    EXPECT_EQ(state.workoutRestAdjustStepSec, 5u);
     EXPECT_TRUE(state.workoutUnitMetric);
     state.ToggleWorkoutUnit();
     EXPECT_FALSE(state.workoutUnitMetric);

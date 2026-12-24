@@ -10,6 +10,7 @@
 #include "application/workout/WorkoutStore.hpp"
 #include "application/workout/WorkoutTransferService.hpp"
 #include "domain/workout/WorkoutTypes.hpp"
+#include "domain/workout/WorkoutUnits.hpp"
 #include "platform/SfxTypes.hpp"
 
 namespace player::core {
@@ -34,21 +35,31 @@ public:
     std::vector<std::string> PrimaryMuscles() const;
     std::vector<const ExerciseDef*> QueryExercises(bool byMuscle,
                                                    const std::string& primaryFilter) const;
+    std::vector<const ExerciseDef*> QueryExercisesByBodyPart(BodyPart bp) const;
+    std::size_t CountExercisesByBodyPart(BodyPart bp) const;
 
-    // Routine CRUD (increments version + updatedAtUtc on every edit)
+    // Routine CRUD (increments version + updatedAtUtc on every edit; rolls back on write fail)
     const std::vector<Routine>& Routines() const { return routines_; }
     const Routine* FindRoutineById(const std::string& id) const;
+    std::string SuggestRoutineName(const std::string& tagPrefix) const;
     std::string CreateRoutine(const std::string& tagPrefix);
+    std::string SaveNewRoutineDraft(const Routine& draft);
+    std::string SaveSessionAsRoutine(const WorkoutSession& session);
     std::string DuplicateRoutine(const std::string& routineId);
     bool DeleteRoutine(const std::string& routineId);
     bool SaveRoutine(const Routine& updated);
 
-    // History & PR queries
+    // History, calendar, weekly streak & PR queries
     const std::vector<HistorySummaryEntry>& History() const { return history_; }
     const std::map<std::string, ExercisePr>& PrMap() const { return prs_; }
     const ExercisePr* FindPr(const std::string& exerciseId) const;
     bool LoadSessionDetail(const HistorySummaryEntry& entry, WorkoutSession& out) const;
+    bool DeleteSession(const std::string& sessionId);
     std::string LastSessionHint(const std::string& exerciseId) const;
+    uint32_t ComputeWeeklyStreak(int16_t tzOffsetMin = 0) const;
+    uint32_t CompletedDaysInMonth(int year, unsigned month, int16_t tzOffsetMin = 0) const;
+    uint32_t WorkoutsThisWeek(int16_t tzOffsetMin = 0) const;
+    WallClockTime CurrentWallClock() const { return NowUtc(); }
 
     // Session lifecycle
     bool HasActiveSession() const { return hasActive_; }
@@ -70,6 +81,7 @@ public:
     void SelectSlot(std::size_t exIdx, std::size_t setIdx);
     // Session-only runtime edits (never mutate source routine template).
     bool AddExerciseToSession(const std::string& exerciseId);
+    bool InsertExerciseAfter(std::size_t afterExIdx, const std::string& exerciseId);
     bool RemoveExerciseFromSession(std::size_t exIdx);
     bool AddSet(std::size_t exIdx);
     bool RemoveSet(std::size_t exIdx, std::size_t setIdx);
@@ -97,6 +109,7 @@ public:
     std::string RestTimerBarText() const;
     std::string RestCountdownText() const;
     std::string ElapsedClockText() const;
+    std::string ElapsedClockHhMmSs() const;
 
     // Import helper (delegates to WorkoutTransferService using owned live vectors).
     ImportReport ImportBackup(WorkoutTransferService& transfer, const std::string& relPath);

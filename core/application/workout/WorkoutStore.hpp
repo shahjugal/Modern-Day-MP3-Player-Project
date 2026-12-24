@@ -41,6 +41,10 @@ public:
     platform::StorageError SaveSessionFile(const WorkoutSession& session, std::string& outFileName);
     platform::StorageError LoadSessionByFileName(const std::string& fileName,
                                                  WorkoutSession& out) const;
+    // Validates filename strictly (no traversal, .json only) before deleting session file.
+    platform::StorageError DeleteSessionFile(const std::string& fileName);
+    void InvalidateDerivedCachesBestEffort();
+    static bool IsValidSessionFileName(const std::string& fileName);
 
     platform::StorageError LoadHistoryIndex(std::vector<HistorySummaryEntry>& out,
                                             bool& outRebuilt);

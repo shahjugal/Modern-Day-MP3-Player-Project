@@ -284,38 +284,67 @@ TEST(WorkoutFlowTest, RealCompositionEndToEndSfxCoexistenceAndChunkedTransfer) {
     h.workout.SetPrefs(prefs);
 
     Navigator nav(h.app, h.input, h.classicTheme, *h.bar, h.host);
-    // 1. Hub -> Quick Empty Workout
+    // 1. Hub -> 40/60 v4 buttons (Idle)
     auto hub = MakeWorkbenchWorkoutHubScreen(h.uiCtx(), h.workout, {});
     nav.Push(std::move(hub));
     h.Pump();
-    ASSERT_TRUE(HasText(h.host, "Quick Empty Workout"));
+    ASSERT_TRUE(HasText(h.host, "Start Routine"));
+    ASSERT_TRUE(HasText(h.host, "Create Routine"));
+    ASSERT_TRUE(HasText(h.host, "Start Empty"));
+    ASSERT_TRUE(HasText(h.host, "Exercise Library"));
+    ASSERT_TRUE(HasText(h.host, "Workout History"));
     ASSERT_TRUE(h.workout.StartFromRoutine("r_push"));
 
-    // 2. Active screen: HandleSelectLong toggles fine step; enter edit mode -> HandleBack exits edit first!
+    // 2. Active v4 72/28 drill-in: Row -> Cell (Wt edit) -> Back exits edit -> Back exits cell -> Back pops;
+    //    HandleSelectLong reveals red Trash icon; + opens paginated 2x3 Body-Part popup!
     auto active = MakeWorkbenchWorkoutActiveScreen(h.uiCtx(), h.workout, {});
     IScreen* activePtr = active.get();
     nav.ResetToRoot(std::move(active));
     h.Pump();
-    EXPECT_TRUE(HasText(h.host, "Step: Std"));
-    EXPECT_TRUE(activePtr->HandleSelectLong());
-    EXPECT_TRUE(HasText(h.host, "Step: Fine"));
+    EXPECT_TRUE(HasText(h.host, "Finish"));
+    EXPECT_TRUE(HasText(h.host, "Pause"));
+    EXPECT_TRUE(HasText(h.host, "+ Add New Set"));
 
-    // Find and click the "Wt" stepper button to enter rotary edit mode.
-    lv_obj_t* wtBtn = nullptr;
+    // Focus first set row (after +, > buttons) and reveal Trash via HandleSelectLong().
+    lv_obj_t* setRow = nullptr;
     for (uint32_t i = 0; i < lv_group_get_obj_count(activePtr->Group()); ++i) {
         lv_obj_t* obj = lv_group_get_obj_by_index(activePtr->Group(), i);
-        if (HasText(obj, "Wt")) {
-            wtBtn = obj;
+        if (HasText(obj, "N") && HasText(obj, "8")) {
+            setRow = obj;
             break;
         }
     }
-    ASSERT_NE(wtBtn, nullptr);
-    lv_obj_send_event(wtBtn, LV_EVENT_CLICKED, nullptr);
+    ASSERT_NE(setRow, nullptr);
+    lv_group_focus_obj(setRow);
+    EXPECT_TRUE(activePtr->HandleSelectLong());
     nav.SyncActive();
-    // Note 5: HandleBack() exits edit mode instead of popping the screen!
+    // Back hides Trash first (does not delete or pop!).
     EXPECT_TRUE(activePtr->HandleBack());
     nav.SyncActive();
-    EXPECT_FALSE(activePtr->HandleBack());
+
+    // Enter Cell Mode on row 0 -> group_ is scoped strictly to the 4 cells (Type, Wt, Reps, ✓).
+    lv_obj_t* rowAgain = nullptr;
+    for (uint32_t i = 0; i < lv_group_get_obj_count(activePtr->Group()); ++i) {
+        lv_obj_t* obj = lv_group_get_obj_by_index(activePtr->Group(), i);
+        if (HasText(obj, "N") && HasText(obj, "8")) {
+            rowAgain = obj;
+            break;
+        }
+    }
+    ASSERT_NE(rowAgain, nullptr);
+    lv_obj_send_event(rowAgain, LV_EVENT_CLICKED, nullptr);
+    nav.SyncActive();
+    ASSERT_EQ(lv_group_get_obj_count(activePtr->Group()), 4U);
+    lv_obj_t* wtCell = lv_group_get_obj_by_index(activePtr->Group(), 1);
+    lv_obj_send_event(wtCell, LV_EVENT_CLICKED, nullptr);
+    nav.SyncActive();
+    EXPECT_TRUE(activePtr->HandleBack());  // exit Wt edit
+    nav.SyncActive();
+    EXPECT_TRUE(activePtr->HandleBack());  // exit Cell Mode
+    nav.SyncActive();
+    EXPECT_FALSE(activePtr->HandleBack()); // now Back pops to Hub
+
+    // 2b. Create Routine Template Mode does NOT auto-pop when idle (verify after discard below).
 
     // 3. Complete set -> r_push bench_press_barbell rest override (120s) auto-starts -> verify R 2:00, then 5s beeps
     h.workout.ToggleSetComplete(0U, 0U);
@@ -361,24 +390,41 @@ TEST(WorkoutFlowTest, RealCompositionEndToEndSfxCoexistenceAndChunkedTransfer) {
     h.Pump();
     EXPECT_TRUE(HasText(h.host, "Push"));
 
-    // 6. Transfer screen chunked export + AbortExport on DestroyView (Note 3)
+    // 6. Import-only SD screen aborts any active streaming export cleanly on DestroyView.
     auto xfer = MakeWorkbenchWorkoutTransferScreen(h.uiCtx(), h.workout, h.transfer, {});
     nav.ResetToRoot(std::move(xfer));
     h.Pump();
+    EXPECT_TRUE(HasText(h.host, "Refresh List"));
     auto begin = h.transfer.BeginExportJson(h.nowEpoch, h.workout.Exercises(),
                                             h.workout.Routines(), h.workout.History());
     ASSERT_TRUE(begin.ok);
     ASSERT_TRUE(h.transfer.IsExportActive());
-    // Destroy via ResetToRoot mid-export -> must abort cleanly and leave zero active stream.
-    nav.ResetToRoot(MakeWorkbenchWorkoutSettingsScreen(h.uiCtx(), {}));
+
+    // Destroy via ResetToRoot into Template Mode (Create Routine) while idle -> must NOT auto-pop!
+    bool poppedTpl = false;
+    WorkoutScreenCallbacks tplCbs{};
+    tplCbs.onBack = [&]() { poppedTpl = true; };
+    nav.ResetToRoot(MakeWorkbenchWorkoutCreateRoutineScreen(h.uiCtx(), h.workout, tplCbs));
+    h.Pump();
+    nav.SyncActive();
     EXPECT_FALSE(h.transfer.IsExportActive());
     EXPECT_FALSE(h.loading->IsVisible());
-    // Shared settings helper renders all 7 Workout rows.
+    EXPECT_FALSE(poppedTpl);
+    EXPECT_TRUE(HasText(h.host, "Save"));
+    EXPECT_TRUE(HasText(h.host, "Cancel"));
+
+    // Main Settings -> Workout renders Rest Adjust Step + SD Export/Import rows.
+    nav.ResetToRoot(std::make_unique<WorkbenchSettingsScreen>(
+        h.app, h.wbTheme, h.settingsState, h.musicState, h.settingsPresenter, &h.musicPresenter,
+        h.toast.get()));
+    static_cast<WorkbenchSettingsScreen*>(nav.Current())->SelectCategory(7U);
+    nav.SyncActive();
+    h.Pump();
     EXPECT_TRUE(HasText(h.host, "Default Rest Timer"));
-    EXPECT_TRUE(HasText(h.host, "Auto-Start Rest"));
-    EXPECT_TRUE(HasText(h.host, "Rest Audio Cues"));
-    EXPECT_TRUE(HasText(h.host, "Weight Step (kg)"));
-    EXPECT_TRUE(HasText(h.host, "Weight Step (lb)"));
+    EXPECT_TRUE(HasText(h.host, "Rest Adjust Step"));
+    EXPECT_TRUE(HasText(h.host, "Export JSON (SD)"));
+    EXPECT_TRUE(HasText(h.host, "Export CSV (SD)"));
+    EXPECT_TRUE(HasText(h.host, "Import from SD"));
 }
 
 TEST(WorkoutFlowTest, LivePillThreeStatesFocusKeyLargeTextAndDeferredExit) {
@@ -424,14 +470,17 @@ TEST(WorkoutFlowTest, LivePillThreeStatesFocusKeyLargeTextAndDeferredExit) {
     home.BuildView(h.host, h.app.State().displayProfile);
     h.Pump();
 
-    // State 1: Idle
-    EXPECT_TRUE(HasText(h.host, "No ongoing workout"));
+    // State 1: Idle (Flame + weekly streak, zero "No ongoing workout" text)
+    EXPECT_TRUE(HasText(h.host, "wk streak"));
 
-    // State 2: Active (no rest)
+    // State 2: Active (no rest): exercise name + HH:MM:SS + Pause icon (NO "PAUSE" word, NO cancel!)
     ASSERT_TRUE(h.workout.StartFromRoutine("r_push"));
     home.SyncFromState();
     h.Pump();
-    EXPECT_TRUE(HasText(h.host, "ACTIVE "));
+    EXPECT_TRUE(HasText(h.host, "Bench Press"));
+    EXPECT_TRUE(HasText(h.host, "00:00:00"));
+    EXPECT_FALSE(HasText(h.host, "PAUSE"));
+    EXPECT_FALSE(HasText(h.host, "Cancel"));
 
     // State 3: Rest ongoing -> drill in -> verify LV_STATE_FOCUS_KEY uses theme ring, not #2196F3
     h.workout.StartRest(45U);
@@ -439,7 +488,6 @@ TEST(WorkoutFlowTest, LivePillThreeStatesFocusKeyLargeTextAndDeferredExit) {
     h.Pump();
     EXPECT_TRUE(HasText(h.host, "-5"));
     EXPECT_TRUE(HasText(h.host, "+5"));
-    EXPECT_TRUE(HasText(h.host, "Skip"));
 
     home.SetFocusIndex(3U);  // Bottom PillWide slot
     lv_obj_send_event(lv_group_get_focused(home.Group()), LV_EVENT_CLICKED, nullptr);
@@ -453,13 +501,13 @@ TEST(WorkoutFlowTest, LivePillThreeStatesFocusKeyLargeTextAndDeferredExit) {
         lv_color_to_u32(lv_obj_get_style_outline_color(minusBtn, LV_PART_MAIN)) & 0xFFFFFFU;
     EXPECT_NE(ring, 0x2196F3U);
 
-    // Click Skip -> next SyncFromState() bumps ControlsVersion and defers exit back to HomeTop!
-    lv_obj_t* skipBtn = lv_group_get_obj_by_index(home.Group(), 2);
+    // Click Skip (index 1: -5 | Skip | +5) -> next SyncFromState() exits back to HomeTop!
+    lv_obj_t* skipBtn = lv_group_get_obj_by_index(home.Group(), 1);
     lv_obj_send_event(skipBtn, LV_EVENT_CLICKED, nullptr);
     EXPECT_FALSE(h.workout.IsRestActive());
     home.SyncFromState();
     EXPECT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::HomeTop);
-    EXPECT_TRUE(HasText(h.host, "ACTIVE "));
+    EXPECT_TRUE(HasText(h.host, "00:00:00"));
 }
 
 TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
@@ -532,7 +580,25 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
     h.wbTheme.SetColorMode(core::ColorMode::Dark);
     h.bar->RefreshThemeColors();
 
-    // Routines, Exercises (Muscle sort), History, Transfer, Settings Dumbbell badge
+    // Create Routine (Template Mode) + Body-Part Picker (QVGA & Wide) + Routines + History + Import
+    h.Resize(320, 240);
+    {
+        lv_obj_clean(h.host);
+        core::Routine tplDraft = h.workout.Routines().front();
+        auto s = MakeWorkbenchWorkoutCreateRoutineScreen(h.uiCtx(), h.workout, {}, &tplDraft);
+        s->BuildView(h.host, h.app.State().displayProfile);
+        h.bar->SetTitle("Create Routine");
+        h.Capture("workout_create_routine_qvga.bmp");
+        s->DestroyView();
+    }
+    {
+        lv_obj_clean(h.host);
+        auto s = MakeWorkbenchWorkoutExercisesScreen(h.uiCtx(), h.workout, false, {});
+        s->BuildView(h.host, h.app.State().displayProfile);
+        h.bar->SetTitle("Exercise Library");
+        h.Capture("workout_bodyparts_qvga.bmp");
+        s->DestroyView();
+    }
     h.Resize(480, 320);
     {
         lv_obj_clean(h.host);
@@ -546,7 +612,7 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         lv_obj_clean(h.host);
         auto s = MakeWorkbenchWorkoutExercisesScreen(h.uiCtx(), h.workout, false, {});
         s->BuildView(h.host, h.app.State().displayProfile);
-        h.bar->SetTitle("Exercises");
+        h.bar->SetTitle("Exercise Library");
         h.Capture("workout_exercises_standard.bmp");
         s->DestroyView();
     }
@@ -562,7 +628,7 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         lv_obj_clean(h.host);
         auto s = MakeWorkbenchWorkoutTransferScreen(h.uiCtx(), h.workout, h.transfer, {});
         s->BuildView(h.host, h.app.State().displayProfile);
-        h.bar->SetTitle("Import / Export");
+        h.bar->SetTitle("Import from SD");
         h.Capture("workout_transfer_standard.bmp");
         s->DestroyView();
     }
@@ -571,8 +637,10 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         WorkbenchSettingsScreen s(h.app, h.wbTheme, h.settingsState, h.musicState,
                                   h.settingsPresenter, &h.musicPresenter, h.toast.get());
         s.BuildView(h.host, h.app.State().displayProfile);
+        s.SelectCategory(7U);
+        s.SyncFromState();
         h.bar->SetTitle("Settings");
-        h.Capture("workout_settings_dumbbell_standard.bmp");
+        h.Capture("workout_settings_unified_standard.bmp");
         s.DestroyView();
     }
 
@@ -618,9 +686,30 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         home.DestroyView();
     }
     h.wbTheme.SetLargeText(false);
-    // Standard Active live_pill
+    // Wide Rest Hero Widget (lv_arc)
+    h.Resize(800, 480);
+    lv_obj_clean(h.host);
+    {
+        WorkbenchHomeScreen home(h.app, h.wbTheme, h.musicState, h.workoutState, h.settingsState,
+                                 &h.musicPresenter, homeCbs, &reg);
+        home.BuildView(h.host, h.app.State().displayProfile);
+        h.bar->SetTitle("Home");
+        h.Capture("workout_hero_rest_wide.bmp");
+        home.DestroyView();
+    }
+    // Wide Active Hero Widget
     h.workout.SkipRest();
     h.bar->SetRestTimerText("", false);
+    lv_obj_clean(h.host);
+    {
+        WorkbenchHomeScreen home(h.app, h.wbTheme, h.musicState, h.workoutState, h.settingsState,
+                                 &h.musicPresenter, homeCbs, &reg);
+        home.BuildView(h.host, h.app.State().displayProfile);
+        h.bar->SetTitle("Home");
+        h.Capture("workout_hero_active_wide.bmp");
+        home.DestroyView();
+    }
+    // Standard Active live_pill
     h.Resize(480, 320);
     lv_obj_clean(h.host);
     {

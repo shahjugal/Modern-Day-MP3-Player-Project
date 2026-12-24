@@ -87,7 +87,8 @@ std::unique_ptr<IScreen> UiScreenFactory::MakeSettings(UiFactoryContext& ctx) {
         return std::make_unique<WorkbenchSettingsScreen>(
             ctx.app, ctx.wbTheme, ctx.settingsState, ctx.musicState, ctx.settingsPresenter,
             &ctx.musicPresenter, &ctx.toast, ctx.onRebuildCache, ctx.onExportLogs,
-            ctx.onClearCache, ctx.onClearLogs);
+            ctx.onClearCache, ctx.onClearLogs, ctx.onExportWorkoutJson, ctx.onExportWorkoutCsv,
+            ctx.onOpenWorkoutImport);
     }
     SettingsCallbacks classicCbs{};
     classicCbs.onRebuildCache = ctx.onRebuildCache;

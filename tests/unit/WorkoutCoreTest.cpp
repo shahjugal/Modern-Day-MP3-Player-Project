@@ -194,5 +194,33 @@ TEST(WorkoutCoreTest, StarterCatalogAndRoutinesAreValidAndSelfConsistent) {
     }
 }
 
+TEST(WorkoutCoreTest, CalendarBodyPartsAndHhMmSsHelpers) {
+    // 1970-01-01 was Thursday (ISO weekday 3), Monday was day -3.
+    EXPECT_EQ(IsoWeekdayFromEpochDay(0), 3U);
+    EXPECT_EQ(IsoMondayEpochDay(0), -3LL);
+    EXPECT_EQ(IsoMondayEpochDay(-1LL), -3LL);
+    EXPECT_EQ(IsoMondayEpochDay(-4LL), -10LL);
+    // Negative offset wraps safely via FloorDiv86400 (00:30 UTC in EST -5:00 -> previous day!).
+    EXPECT_EQ(LocalEpochDay(1800ULL, -300), -1LL);
+    // IST +5:30 pushes 19:00 UTC to next local day.
+    EXPECT_EQ(LocalEpochDay(19ULL * 3600ULL, 330), 1LL);
+    // Leap years
+    EXPECT_EQ(DaysInMonth(2024, 2U), 29U);
+    EXPECT_EQ(DaysInMonth(2026, 2U), 28U);
+    EXPECT_EQ(DaysInMonth(2000, 2U), 29U);
+    EXPECT_EQ(DaysInMonth(1900, 2U), 28U);
+    EXPECT_EQ(FormatClockHhMmSs(3661U), "01:01:01");
+    EXPECT_EQ(FormatClockHhMmSs(360000U), "100:00:00");
+
+    // Every starter exercise maps cleanly to a real BodyPart (none fall into Other).
+    const auto exercises = BuildStarterExercises();
+    for (const auto& ex : exercises) {
+        EXPECT_NE(MapMuscleToBodyPart(ex.primaryMuscle), BodyPart::Other) << ex.id;
+    }
+    EXPECT_EQ(MapMuscleToBodyPart("biceps"), BodyPart::Biceps);
+    EXPECT_EQ(MapMuscleToBodyPart("triceps"), BodyPart::Triceps);
+    EXPECT_EQ(MapMuscleToBodyPart("custom_cardio"), BodyPart::Other);
+}
+
 }  // namespace
 }  // namespace player::core

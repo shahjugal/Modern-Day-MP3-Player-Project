@@ -591,6 +591,7 @@ struct UserSettings {
     static constexpr std::array<uint16_t, 5> kValidSleepTimeouts{0, 30, 60, 120, 300};
     static constexpr std::array<uint8_t, 4> kValidSeekSteps{5, 10, 15, 30};
     static constexpr std::array<uint16_t, 4> kValidRestSeconds{30, 60, 90, 120};
+    static constexpr std::array<uint16_t, 3> kValidRestAdjustSteps{5, 10, 15};
     static constexpr std::array<uint16_t, 4> kValidWeightStepKgX10{5, 10, 25, 50};
     static constexpr std::array<uint16_t, 3> kValidWeightStepLbX10{10, 25, 50};
     static constexpr std::array<uint8_t, 3> kValidVolumeCaps{70, 85, 100};
@@ -650,6 +651,7 @@ struct UserSettings {
     bool music_pause_on_unplug = true;
     uint8_t music_crossfade_sec = 0;
     uint16_t workout_rest_seconds = 60;
+    uint16_t workout_rest_adjust_step_sec = 5;
     bool workout_unit_metric = true;  // true = kg, false = lbs
     WorkoutExportFormat workout_export_format = WorkoutExportFormat::Json;
     bool workout_auto_start_rest = true;
@@ -706,6 +708,10 @@ struct UserSettings {
         }
         if (!IsValidRestSeconds(workout_rest_seconds)) {
             workout_rest_seconds = 60;
+        }
+        if (std::find(kValidRestAdjustSteps.begin(), kValidRestAdjustSteps.end(),
+                      workout_rest_adjust_step_sec) == kValidRestAdjustSteps.end()) {
+            workout_rest_adjust_step_sec = 5;
         }
         if (std::find(kValidWeightStepKgX10.begin(), kValidWeightStepKgX10.end(),
                       workout_weight_step_kg_x10) == kValidWeightStepKgX10.end()) {
@@ -801,6 +807,7 @@ struct UserSettings {
                music_pause_on_unplug == other.music_pause_on_unplug &&
                music_crossfade_sec == other.music_crossfade_sec &&
                workout_rest_seconds == other.workout_rest_seconds &&
+               workout_rest_adjust_step_sec == other.workout_rest_adjust_step_sec &&
                workout_unit_metric == other.workout_unit_metric &&
                workout_export_format == other.workout_export_format &&
                workout_auto_start_rest == other.workout_auto_start_rest &&

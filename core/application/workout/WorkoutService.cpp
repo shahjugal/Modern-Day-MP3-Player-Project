@@ -23,9 +23,31 @@ WallClockTime WorkoutService::NowUtc() const {
 std::string WorkoutService::MakeUniqueId(const char* prefix) const {
     const WallClockTime t = NowUtc();
     const uint64_t stamp = t.hasWallClock ? t.epochSecUtc : 1767225600ULL;
-    const uint32_t h = Fnv1a32Str(std::string(prefix) + "|" + std::to_string(stamp) + "|" +
-                                  std::to_string(idCounter_));
-    return std::string(prefix) + "_" + FormatHex8(h);
+    uint32_t salt = idCounter_;
+    for (uint32_t attempt = 0U; attempt < 10000U; ++attempt) {
+        const uint32_t h = Fnv1a32Str(std::string(prefix) + "|" + std::to_string(stamp) + "|" +
+                                      std::to_string(salt + attempt));
+        const std::string candidate = std::string(prefix) + "_" + FormatHex8(h);
+        bool exists = (hasActive_ && checkpoint_.session.id == candidate);
+        for (const auto& r : routines_) {
+            if (r.id == candidate) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            for (const auto& e : history_) {
+                if (candidate == e.id) {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+        if (!exists) {
+            return candidate;
+        }
+    }
+    return std::string(prefix) + "_" + FormatHex8(Fnv1a32Str(std::to_string(salt)));
 }
 
 std::string WorkoutService::FormatClockMmSs(uint32_t totalSec) {
@@ -108,6 +130,32 @@ std::vector<const ExerciseDef*> WorkoutService::QueryExercises(
     return list;
 }
 
+std::vector<const ExerciseDef*> WorkoutService::QueryExercisesByBodyPart(BodyPart bp) const {
+    std::vector<const ExerciseDef*> list;
+    for (const auto& ex : exercises_) {
+        if (MapMuscleToBodyPart(ex.primaryMuscle) == bp) {
+            list.push_back(&ex);
+        }
+    }
+    std::sort(list.begin(), list.end(), [](const ExerciseDef* a, const ExerciseDef* b) {
+        if (a->primaryMuscle != b->primaryMuscle) {
+            return a->primaryMuscle < b->primaryMuscle;
+        }
+        return ToLowerAsciiWorkout(a->title) < ToLowerAsciiWorkout(b->title);
+    });
+    return list;
+}
+
+std::size_t WorkoutService::CountExercisesByBodyPart(BodyPart bp) const {
+    std::size_t count = 0U;
+    for (const auto& ex : exercises_) {
+        if (MapMuscleToBodyPart(ex.primaryMuscle) == bp) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 const Routine* WorkoutService::FindRoutineById(const std::string& id) const {
     for (const auto& r : routines_) {
         if (r.id == id) return &r;
@@ -115,15 +163,10 @@ const Routine* WorkoutService::FindRoutineById(const std::string& id) const {
     return nullptr;
 }
 
-std::string WorkoutService::CreateRoutine(const std::string& tagPrefix) {
-    if (routines_.size() >= WorkoutLimits::kMaxRoutines) {
-        return {};
-    }
+std::string WorkoutService::SuggestRoutineName(const std::string& tagPrefix) const {
     const std::string base = tagPrefix.empty() ? "Routine" : tagPrefix;
-    int num = 1;
-    std::string title;
-    while (num < 1000) {
-        title = base + " " + std::to_string(num);
+    for (int num = 1; num < 1000; ++num) {
+        const std::string title = base + " " + std::to_string(num);
         bool exists = false;
         for (const auto& r : routines_) {
             if (ToLowerAsciiWorkout(r.title) == ToLowerAsciiWorkout(title)) {
@@ -131,20 +174,109 @@ std::string WorkoutService::CreateRoutine(const std::string& tagPrefix) {
                 break;
             }
         }
-        if (!exists) break;
-        ++num;
+        if (!exists) {
+            return title;
+        }
+    }
+    return base;
+}
+
+std::string WorkoutService::CreateRoutine(const std::string& tagPrefix) {
+    if (routines_.size() >= WorkoutLimits::kMaxRoutines) {
+        return {};
     }
     const WallClockTime t = NowUtc();
     ++idCounter_;
     Routine r{};
     r.id = MakeUniqueId("r");
-    r.title = title;
+    r.title = SuggestRoutineName(tagPrefix);
     r.version = 1U;
     r.updatedAtEpochSec = t.hasWallClock ? t.epochSecUtc : 0U;
     r.updatedAtIso = t.hasWallClock ? FormatUtcIso8601(t.epochSecUtc) : "";
-    routines_.push_back(r);
-    store_.SaveRoutines(routines_);
+    auto next = routines_;
+    next.push_back(r);
+    if (store_.SaveRoutines(next) != platform::StorageError::Ok) {
+        saveFailed_ = true;
+        return {};
+    }
+    saveFailed_ = false;
+    routines_ = std::move(next);
     return r.id;
+}
+
+std::string WorkoutService::SaveNewRoutineDraft(const Routine& draft) {
+    if (routines_.size() >= WorkoutLimits::kMaxRoutines) {
+        return {};
+    }
+    const WallClockTime t = NowUtc();
+    ++idCounter_;
+    Routine r = draft;
+    r.id = MakeUniqueId("r");
+    if (r.title.empty()) {
+        r.title = SuggestRoutineName("Routine");
+    }
+    r.version = 1U;
+    r.updatedAtEpochSec = t.hasWallClock ? t.epochSecUtc : 0U;
+    r.updatedAtIso = t.hasWallClock ? FormatUtcIso8601(t.epochSecUtc) : "";
+    if (r.exercises.size() > WorkoutLimits::kMaxExercisesPerSession) {
+        r.exercises.resize(WorkoutLimits::kMaxExercisesPerSession);
+    }
+    for (auto& ex : r.exercises) {
+        if (ex.sets.size() > WorkoutLimits::kMaxSetsPerExercise) {
+            ex.sets.resize(WorkoutLimits::kMaxSetsPerExercise);
+        }
+    }
+    auto next = routines_;
+    next.push_back(r);
+    if (store_.SaveRoutines(next) != platform::StorageError::Ok) {
+        saveFailed_ = true;
+        return {};
+    }
+    saveFailed_ = false;
+    routines_ = std::move(next);
+    return r.id;
+}
+
+std::string WorkoutService::SaveSessionAsRoutine(const WorkoutSession& session) {
+    if (routines_.size() >= WorkoutLimits::kMaxRoutines || session.exercises.empty()) {
+        return {};
+    }
+    Routine draft{};
+    const std::string baseTitle = session.title.empty() ? "Routine" : session.title;
+    bool exactTaken = false;
+    for (const auto& r : routines_) {
+        if (ToLowerAsciiWorkout(r.title) == ToLowerAsciiWorkout(baseTitle)) {
+            exactTaken = true;
+            break;
+        }
+    }
+    draft.title = exactTaken ? SuggestRoutineName(baseTitle) : baseTitle;
+    for (const auto& le : session.exercises) {
+        if (draft.exercises.size() >= WorkoutLimits::kMaxExercisesPerSession) {
+            break;
+        }
+        RoutineExercise re{};
+        re.exerciseId = le.exerciseId;
+        re.titleSnapshot = le.titleSnapshot;
+        re.restSeconds = le.restSeconds;
+        for (const auto& ls : le.sets) {
+            if (!ls.completed || re.sets.size() >= WorkoutLimits::kMaxSetsPerExercise) {
+                continue;
+            }
+            RoutineSetTemplate tmpl{};
+            tmpl.type = ls.type;
+            tmpl.targetReps = ls.reps;
+            tmpl.targetWeightG = std::max(0, ls.weightG);
+            re.sets.push_back(tmpl);
+        }
+        if (!re.sets.empty()) {
+            draft.exercises.push_back(std::move(re));
+        }
+    }
+    if (draft.exercises.empty()) {
+        return {};
+    }
+    return SaveNewRoutineDraft(draft);
 }
 
 std::string WorkoutService::DuplicateRoutine(const std::string& routineId) {
@@ -156,28 +288,41 @@ std::string WorkoutService::DuplicateRoutine(const std::string& routineId) {
     ++idCounter_;
     Routine copy = *src;
     copy.id = MakeUniqueId("r");
-    copy.title = src->title + " Copy";
+    copy.title = SuggestRoutineName(src->title + " Copy");
     copy.version = 1U;
     copy.updatedAtEpochSec = t.hasWallClock ? t.epochSecUtc : 0U;
     copy.updatedAtIso = t.hasWallClock ? FormatUtcIso8601(t.epochSecUtc) : "";
-    routines_.push_back(copy);
-    store_.SaveRoutines(routines_);
+    auto next = routines_;
+    next.push_back(copy);
+    if (store_.SaveRoutines(next) != platform::StorageError::Ok) {
+        saveFailed_ = true;
+        return {};
+    }
+    saveFailed_ = false;
+    routines_ = std::move(next);
     return copy.id;
 }
 
 bool WorkoutService::DeleteRoutine(const std::string& routineId) {
-    const auto it = std::find_if(routines_.begin(), routines_.end(),
+    auto next = routines_;
+    const auto it = std::find_if(next.begin(), next.end(),
                                  [&](const Routine& r) { return r.id == routineId; });
-    if (it == routines_.end()) return false;
-    routines_.erase(it);
-    store_.SaveRoutines(routines_);
+    if (it == next.end()) return false;
+    next.erase(it);
+    if (store_.SaveRoutines(next) != platform::StorageError::Ok) {
+        saveFailed_ = true;
+        return false;
+    }
+    saveFailed_ = false;
+    routines_ = std::move(next);
     return true;
 }
 
 bool WorkoutService::SaveRoutine(const Routine& updated) {
-    auto it = std::find_if(routines_.begin(), routines_.end(),
+    auto next = routines_;
+    auto it = std::find_if(next.begin(), next.end(),
                            [&](const Routine& r) { return r.id == updated.id; });
-    if (it == routines_.end()) return false;
+    if (it == next.end()) return false;
     const WallClockTime t = NowUtc();
     const uint32_t nextVer = it->version + 1U;
     *it = updated;
@@ -185,7 +330,13 @@ bool WorkoutService::SaveRoutine(const Routine& updated) {
     it->updatedAtEpochSec = t.hasWallClock ? t.epochSecUtc : it->updatedAtEpochSec;
     it->updatedAtIso =
         t.hasWallClock ? FormatUtcIso8601(t.epochSecUtc) : it->updatedAtIso;
-    return store_.SaveRoutines(routines_) == platform::StorageError::Ok;
+    if (store_.SaveRoutines(next) != platform::StorageError::Ok) {
+        saveFailed_ = true;
+        return false;
+    }
+    saveFailed_ = false;
+    routines_ = std::move(next);
+    return true;
 }
 
 const ExercisePr* WorkoutService::FindPr(const std::string& exerciseId) const {
@@ -196,6 +347,119 @@ const ExercisePr* WorkoutService::FindPr(const std::string& exerciseId) const {
 bool WorkoutService::LoadSessionDetail(const HistorySummaryEntry& entry,
                                        WorkoutSession& out) const {
     return store_.LoadSessionByFileName(entry.fileName, out) == platform::StorageError::Ok;
+}
+
+bool WorkoutService::DeleteSession(const std::string& sessionId) {
+    auto it = std::find_if(history_.begin(), history_.end(),
+                           [&](const HistorySummaryEntry& e) { return sessionId == e.id; });
+    if (it == history_.end()) {
+        return false;
+    }
+    const std::string fileName = it->fileName;
+    const auto rmErr = store_.DeleteSessionFile(fileName);
+    if (rmErr != platform::StorageError::Ok && rmErr != platform::StorageError::NotFound) {
+        saveFailed_ = true;
+        return false;
+    }
+    if (hasActive_ && checkpoint_.session.id == sessionId) {
+        DiscardSession();
+    }
+    std::vector<HistorySummaryEntry> nextIdx;
+    std::map<std::string, ExercisePr> nextPrs;
+    const auto rbErr = store_.RebuildIndexAndPrs(nextIdx, nextPrs);
+    if (rbErr == platform::StorageError::Ok) {
+        history_ = std::move(nextIdx);
+        prs_ = std::move(nextPrs);
+        saveFailed_ = false;
+    } else {
+        // Disk caches were invalidated inside RebuildIndexAndPrs so deleted data cannot resurrect.
+        // Update live memory safely when the file is already gone, and latch saveFailed_.
+        history_.erase(it);
+        prs_.clear();
+        std::vector<HistorySummaryEntry> chron = history_;
+        std::sort(chron.begin(), chron.end(), [](const auto& a, const auto& b) {
+            return a.startEpochSec < b.startEpochSec;
+        });
+        for (const auto& entry : chron) {
+            WorkoutSession s{};
+            if (store_.LoadSessionByFileName(entry.fileName, s) == platform::StorageError::Ok) {
+                WorkoutStore::ApplySessionToPrMap(s, prs_);
+            }
+        }
+        saveFailed_ = true;
+    }
+    RefreshStorageWarnings();
+    return true;
+}
+
+uint32_t WorkoutService::ComputeWeeklyStreak(int16_t tzOffsetMin) const {
+    const WallClockTime now = NowUtc();
+    if (!now.hasWallClock || now.epochSecUtc == 0U) {
+        return 0U;
+    }
+    const int64_t curWeekMon = IsoMondayEpochDay(LocalEpochDay(now.epochSecUtc, tzOffsetMin));
+    std::set<int64_t> activeWeeks;
+    for (const auto& e : history_) {
+        if (e.startEpochSec == 0U) {
+            continue;
+        }
+        const int64_t wk = IsoMondayEpochDay(LocalEpochDay(e.startEpochSec, tzOffsetMin));
+        if (wk <= curWeekMon) {
+            activeWeeks.insert(wk);
+        }
+    }
+    if (activeWeeks.empty()) {
+        return 0U;
+    }
+    int64_t probe = curWeekMon;
+    // Hevy behavior: if current week has 0 workouts yet, preserve streak ending last week.
+    if (activeWeeks.find(probe) == activeWeeks.end()) {
+        probe -= 7LL;
+    }
+    uint32_t streak = 0U;
+    while (activeWeeks.find(probe) != activeWeeks.end()) {
+        ++streak;
+        probe -= 7LL;
+    }
+    return streak;
+}
+
+uint32_t WorkoutService::CompletedDaysInMonth(int year, unsigned month, int16_t tzOffsetMin) const {
+    if (month < 1U || month > 12U) {
+        return 0U;
+    }
+    uint32_t mask = 0U;
+    for (const auto& e : history_) {
+        if (e.startEpochSec == 0U) {
+            continue;
+        }
+        const int64_t localDay = LocalEpochDay(e.startEpochSec, tzOffsetMin);
+        int y = 0;
+        unsigned m = 0U, d = 0U;
+        CivilFromDays(localDay, y, m, d);
+        if (y == year && m == month && d >= 1U && d <= 31U) {
+            mask |= (1U << (d - 1U));
+        }
+    }
+    return mask;
+}
+
+uint32_t WorkoutService::WorkoutsThisWeek(int16_t tzOffsetMin) const {
+    const WallClockTime now = NowUtc();
+    if (!now.hasWallClock || now.epochSecUtc == 0U) {
+        return 0U;
+    }
+    const int64_t curWeekMon = IsoMondayEpochDay(LocalEpochDay(now.epochSecUtc, tzOffsetMin));
+    uint32_t count = 0U;
+    for (const auto& e : history_) {
+        if (e.startEpochSec == 0U) {
+            continue;
+        }
+        if (IsoMondayEpochDay(LocalEpochDay(e.startEpochSec, tzOffsetMin)) == curWeekMon) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 std::string WorkoutService::LastSessionHint(const std::string& exerciseId) const {
@@ -215,22 +479,28 @@ std::string WorkoutService::LastSessionHint(const std::string& exerciseId) const
 
 void WorkoutService::PrefillSetDefaults(const LoggedExercise& ex, std::size_t setIdx,
                                         LoggedSet& out) const {
+    // Preserve explicit template targets (weightG > 0 or reps > 0) instead of clobbering them.
+    const bool needWeight = (out.weightG <= 0);
+    const bool needReps = (out.reps == 0U);
+    if (!needWeight && !needReps) {
+        return;
+    }
     // Priority 1: previous set of same exercise in the active session.
     if (setIdx > 0U && setIdx <= ex.sets.size()) {
         const LoggedSet& prev = ex.sets[setIdx - 1U];
-        out.weightG = prev.weightG;
-        out.reps = prev.reps;
+        if (needWeight) out.weightG = prev.weightG;
+        if (needReps) out.reps = prev.reps;
         return;
     }
     // Priority 2: matching set index (or last working set) from most recent completed session.
     const ExercisePr* pr = FindPr(ex.exerciseId);
     if (pr != nullptr && !pr->lastSessionSets.empty()) {
         const std::size_t idx = std::min(setIdx, pr->lastSessionSets.size() - 1U);
-        out.weightG = pr->lastSessionSets[idx].weightG;
-        if (out.reps == 0U) out.reps = pr->lastSessionSets[idx].reps;
+        if (needWeight) out.weightG = pr->lastSessionSets[idx].weightG;
+        if (needReps) out.reps = pr->lastSessionSets[idx].reps;
         return;
     }
-    // Priority 3: keep routine targetReps (0 -> sensible default 8 for quick logging) & 0 g.
+    // Priority 3: sensible default 8 reps when unconstrained.
     if (out.reps == 0U) {
         out.reps = 8U;
     }
@@ -278,6 +548,7 @@ void WorkoutService::ClampActiveIndices() {
 }
 
 bool WorkoutService::StartFromRoutine(const std::string& routineId) {
+    if (hasActive_) return false;
     const Routine* r = FindRoutineById(routineId);
     if (r == nullptr) return false;
     const WallClockTime t = NowUtc();
@@ -301,6 +572,7 @@ bool WorkoutService::StartFromRoutine(const std::string& routineId) {
             LoggedSet ls{};
             ls.type = re.sets[i].type;
             ls.reps = re.sets[i].targetReps;
+            ls.weightG = std::max(0, re.sets[i].targetWeightG);
             PrefillSetDefaults(le, i, ls);
             le.sets.push_back(ls);
         }
@@ -314,6 +586,7 @@ bool WorkoutService::StartFromRoutine(const std::string& routineId) {
 }
 
 bool WorkoutService::StartEmptyWorkout() {
+    if (hasActive_) return false;
     const WallClockTime t = NowUtc();
     ++idCounter_;
     checkpoint_ = ActiveSessionCheckpoint{};
@@ -343,6 +616,10 @@ void WorkoutService::SelectSlot(std::size_t exIdx, std::size_t setIdx) {
 }
 
 bool WorkoutService::AddExerciseToSession(const std::string& exerciseId) {
+    return InsertExerciseAfter(checkpoint_.session.exercises.size(), exerciseId);
+}
+
+bool WorkoutService::InsertExerciseAfter(std::size_t afterExIdx, const std::string& exerciseId) {
     if (!hasActive_ ||
         checkpoint_.session.exercises.size() >= WorkoutLimits::kMaxExercisesPerSession) {
         return false;
@@ -356,8 +633,14 @@ bool WorkoutService::AddExerciseToSession(const std::string& exerciseId) {
     LoggedSet ls{};
     PrefillSetDefaults(le, 0U, ls);
     le.sets.push_back(ls);
-    checkpoint_.session.exercises.push_back(std::move(le));
-    checkpoint_.activeExerciseIdx = checkpoint_.session.exercises.size() - 1U;
+    const std::size_t insertPos = checkpoint_.session.exercises.empty()
+                                      ? 0U
+                                      : std::min(afterExIdx + 1U,
+                                                 checkpoint_.session.exercises.size());
+    checkpoint_.session.exercises.insert(
+        checkpoint_.session.exercises.begin() + static_cast<std::ptrdiff_t>(insertPos),
+        std::move(le));
+    checkpoint_.activeExerciseIdx = insertPos;
     checkpoint_.activeSetIdx = 0U;
     SaveCheckpointNow();
     return true;
@@ -398,7 +681,7 @@ bool WorkoutService::RemoveSet(std::size_t exIdx, std::size_t setIdx) {
 bool WorkoutService::CycleSetType(std::size_t exIdx, std::size_t setIdx) {
     if (!hasActive_ || exIdx >= checkpoint_.session.exercises.size()) return false;
     auto& sets = checkpoint_.session.exercises[exIdx].sets;
-    if (setIdx >= sets.size()) return false;
+    if (setIdx >= sets.size() || sets[setIdx].completed) return false;
     sets[setIdx].type =
         static_cast<SetType>((static_cast<uint8_t>(sets[setIdx].type) + 1U) % 4U);
     MarkCheckpointDebounced();
@@ -409,7 +692,7 @@ bool WorkoutService::StepSetWeight(std::size_t exIdx, std::size_t setIdx, int st
                                    bool fineMode) {
     if (!hasActive_ || exIdx >= checkpoint_.session.exercises.size()) return false;
     auto& sets = checkpoint_.session.exercises[exIdx].sets;
-    if (setIdx >= sets.size()) return false;
+    if (setIdx >= sets.size() || sets[setIdx].completed) return false;
     const int baseStepX10 =
         prefs_.useMetricUnits ? static_cast<int>(prefs_.weightStepKgX10)
                               : static_cast<int>(prefs_.weightStepLbX10);
@@ -424,7 +707,7 @@ bool WorkoutService::StepSetWeight(std::size_t exIdx, std::size_t setIdx, int st
 bool WorkoutService::StepSetReps(std::size_t exIdx, std::size_t setIdx, int delta) {
     if (!hasActive_ || exIdx >= checkpoint_.session.exercises.size()) return false;
     auto& sets = checkpoint_.session.exercises[exIdx].sets;
-    if (setIdx >= sets.size()) return false;
+    if (setIdx >= sets.size() || sets[setIdx].completed) return false;
     const int next = std::clamp<int>(static_cast<int>(sets[setIdx].reps) + delta, 0,
                                      static_cast<int>(WorkoutLimits::kMaxReps));
     sets[setIdx].reps = static_cast<uint16_t>(next);
@@ -642,6 +925,10 @@ std::string WorkoutService::RestTimerBarText() const {
 
 std::string WorkoutService::ElapsedClockText() const {
     return FormatClockMmSs(static_cast<uint32_t>(checkpoint_.elapsedAccumMs / 1000ULL));
+}
+
+std::string WorkoutService::ElapsedClockHhMmSs() const {
+    return FormatClockHhMmSs(static_cast<uint32_t>(checkpoint_.elapsedAccumMs / 1000ULL));
 }
 
 ImportReport WorkoutService::ImportBackup(WorkoutTransferService& transfer,

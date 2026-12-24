@@ -74,6 +74,7 @@ public:
     void OnCycleMusicSeekStep();
     void OnToggleMusicAutoPlayHeadphones();
     void OnCycleWorkoutRestSeconds();
+    void OnCycleWorkoutRestAdjustStep();
     void OnToggleWorkoutUnit();
     void OnToggleWorkoutExportFormat();
     void OnToggleWorkoutAutoStartRest();

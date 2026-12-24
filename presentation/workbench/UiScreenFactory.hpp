@@ -39,6 +39,11 @@ struct UiFactoryContext {
     std::function<void()> onClearLogs{};
     std::function<bool(std::vector<uint8_t>&)> onLoadCustomWallpaper{};
     WorkbenchLoadingOverlay* loadingOverlay = nullptr;
+    // Trailing defaults keep existing positional aggregate initializers compiling cleanly.
+    std::function<void()> onExportWorkoutJson{};
+    std::function<void()> onExportWorkoutCsv{};
+    std::function<void()> onOpenWorkoutImport{};
+    std::function<int16_t()> getLocalTzOffsetMin{};
 };
 
 // Central factory dispatching between Classic (Phase 1-4 UI) and Modern (Workbench mockup UI).
