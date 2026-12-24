@@ -291,7 +291,7 @@ void WorkbenchSettingsScreen::SyncFromState() {
             lv_label_set_text(volumeLbl_, MakePercentText(curVol).c_str());
         }
         if (volumeBar_ != nullptr) {
-            lv_bar_set_value(volumeBar_, curVol, LV_ANIM_OFF);
+            motion::AnimateBarValue(volumeBar_, curVol, motion::kBarSmoothMs);
         }
     }
     presenter_.RefreshLiveTelemetry();
@@ -511,6 +511,18 @@ void WorkbenchSettingsScreen::RebuildDetailPane(bool refreshGroup) {
         }
     }
     AddSaveErrorIfPresent();
+    if (flashFocusRow_ >= 0 && static_cast<std::size_t>(flashFocusRow_) < detailFocusables_.size()) {
+        lv_obj_t* btn = detailFocusables_[static_cast<std::size_t>(flashFocusRow_)];
+        if (btn != nullptr && lv_obj_get_child_count(btn) == 2U) {
+            lv_obj_t* kLbl = lv_obj_get_child(btn, 0);
+            lv_obj_t* vLbl = lv_obj_get_child(btn, 1);
+            if (lv_obj_check_type(kLbl, &lv_label_class) &&
+                lv_obj_check_type(vLbl, &lv_label_class)) {
+                motion::SlideInX(vLbl, 10, motion::kMicroNudgeMs);
+            }
+        }
+    }
+    flashFocusRow_ = -1;
     if (refreshGroup) {
         SyncGroupObjects();
     }
@@ -536,10 +548,10 @@ void WorkbenchSettingsScreen::RefreshLiveLabelsInPlace() {
     if (live_.internalBar != nullptr && settings_.usingLiveStorage) {
         lv_bar_set_range(live_.internalBar, 0,
                          static_cast<int32_t>(std::max<uint32_t>(1, settings_.internalTotalKb)));
-        lv_bar_set_value(live_.internalBar,
-                         static_cast<int32_t>(std::min(settings_.internalUsedKb,
-                                                       settings_.internalTotalKb)),
-                         LV_ANIM_OFF);
+        motion::AnimateBarValue(
+            live_.internalBar,
+            static_cast<int32_t>(std::min(settings_.internalUsedKb, settings_.internalTotalKb)),
+            motion::kBarSmoothMs);
     }
     if (live_.sdUsage != nullptr && settings_.usingLiveStorage) {
         lv_label_set_text(live_.sdUsage, settings_.sdUsageText.c_str());
@@ -558,8 +570,9 @@ void WorkbenchSettingsScreen::RefreshLiveLabelsInPlace() {
         const uint32_t used = musicState_.sdAvailable ? settings_.sdUsedKb : 0U;
         lv_bar_set_range(live_.sdBar, 0,
                          static_cast<int32_t>(std::max<uint32_t>(1, settings_.sdTotalKb)));
-        lv_bar_set_value(live_.sdBar,
-                         static_cast<int32_t>(std::min(used, settings_.sdTotalKb)), LV_ANIM_OFF);
+        motion::AnimateBarValue(live_.sdBar,
+                                static_cast<int32_t>(std::min(used, settings_.sdTotalKb)),
+                                motion::kBarSmoothMs);
     }
     if (live_.sdStatus != nullptr && settings_.usingLiveStorage) {
         lv_label_set_text(live_.sdStatus, settings_.sdStatusText.c_str());
@@ -635,7 +648,8 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
             lv_label_set_text(brightnessLbl_, MakePercentText(settings_.brightnessPercent).c_str());
         }
         if (brightnessBar_ != nullptr) {
-            lv_bar_set_value(brightnessBar_, settings_.brightnessPercent, LV_ANIM_OFF);
+            motion::AnimateBarValue(brightnessBar_, settings_.brightnessPercent,
+                                    motion::kBarSmoothMs);
         }
         return;
     }
@@ -650,7 +664,7 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
             lv_label_set_text(volumeLbl_, MakePercentText(lastVolume_).c_str());
         }
         if (volumeBar_ != nullptr) {
-            lv_bar_set_value(volumeBar_, lastVolume_, LV_ANIM_OFF);
+            motion::AnimateBarValue(volumeBar_, lastVolume_, motion::kBarSmoothMs);
         }
         return;
     }
@@ -828,6 +842,9 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
     }
     // Save current focused detail control index before rebuilding so focus stays put.
     CaptureDetailFocusIndex();
+    if (actionId != kActResetSettings && actionId != kActFactoryReset) {
+        flashFocusRow_ = static_cast<int>(savedDetailFocusIndex_);
+    }
     // Defer detail pane rebuild so LVGL never destroys the clicked control mid-event.
     pendingDetailRebuild_ = true;
 }

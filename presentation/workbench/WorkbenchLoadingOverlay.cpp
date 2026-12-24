@@ -1,4 +1,5 @@
 #include "workbench/WorkbenchLoadingOverlay.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -79,6 +80,9 @@ WorkbenchLoadingOverlay::WorkbenchLoadingOverlay(lv_obj_t* screenRoot, Workbench
 
 WorkbenchLoadingOverlay::~WorkbenchLoadingOverlay() {
     StopIndeterminateAnim();
+    if (card_ != nullptr && lv_is_initialized()) {
+        motion::CancelTranslate(card_);
+    }
     if (backdrop_ != nullptr && lv_is_initialized()) {
         lv_obj_delete(backdrop_);
     }
@@ -116,6 +120,7 @@ void WorkbenchLoadingOverlay::ConfigureCommon(const std::string& title,
     visible_ = true;
     lv_obj_set_hidden(backdrop_, false);
     lv_obj_move_foreground(backdrop_);
+    motion::SlideInY(card_, 14, motion::kToastSlideMs);
 }
 
 void WorkbenchLoadingOverlay::ShowIndeterminate(const std::string& title,
@@ -158,6 +163,7 @@ void WorkbenchLoadingOverlay::Hide() {
     StopIndeterminateAnim();
     visible_ = false;
     if (backdrop_ != nullptr && lv_is_initialized()) {
+        motion::CancelTranslate(card_);
         lv_obj_set_hidden(backdrop_, true);
     }
 }

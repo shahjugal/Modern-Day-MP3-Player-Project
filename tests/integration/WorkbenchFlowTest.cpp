@@ -2545,6 +2545,71 @@ TEST(WorkbenchFlowTest, NavigatorAnimationsLaunchZoomCancelSafetyAndReduceMotion
         stdPicker.SelectIndex(0U);
         lv_timer_handler();
     }
+    // 7. P1 micro-helpers: bar fill, bounce, border pulse, width anim, and status rest 0:00 pulse.
+    lv_obj_t* testBar = lv_bar_create(h.host);
+    lv_bar_set_range(testBar, 0, 100);
+    lv_bar_set_value(testBar, 10, LV_ANIM_OFF);
+    motion::AnimateBarValue(testBar, 80, motion::kBarSmoothMs);
+    motion::BounceY(testBar, -3, motion::kBounceMs);
+    motion::PulseBorderWidth(testBar, 1, 1);
+    lv_obj_set_width(testBar, 20);
+    motion::AnimateWidth(testBar, 60, motion::kBarSmoothMs);
+    bar.SetRestTimerText("R 0:05", false);
+    bar.SetRestTimerText("R 0:00", false);
+    bar.SetRestTimerText("", false);
+    bar.SetBatteryPercent(50);
+    bar.SetPlaying(true);
+    bar.SetPlaying(false);
+    lv_timer_handler();
+    motion::CancelTranslate(testBar);
+    lv_obj_delete(testBar);
+
+    // 8. Now Playing track transition: same-album keeps art steady; diff-album fades/swaps; rapid skip cancels cleanly.
+    MusicViewState musicState{};
+    TrackInfo t1{};
+    t1.id = 10;
+    t1.title = "Song A";
+    t1.artist = "Artist 1";
+    t1.album = "Album X";
+    t1.durationSec = 180;
+    TrackInfo t2 = t1;
+    t2.id = 5;  // Lower ID than t1 to confirm direction uses queue/skip action, not trackId.
+    t2.title = "Song B";
+    TrackInfo t3 = t1;
+    t3.id = 20;
+    t3.title = "Song C";
+    t3.album = "Album Y";
+    t3.coverTintHex = 0x442266U;
+    musicState.tracks = {t1, t2, t3};
+    musicState.queue = {0, 1, 2};
+    musicState.queueCursor = 0;
+    musicState.sdAvailable = true;
+
+    lv_obj_t* npHost = lv_obj_create(h.root);
+    lv_obj_set_size(npHost, 480, 294);
+    WorkbenchNowPlayingScreen np(h.wbTheme, musicState, nullptr, nullptr);
+    np.BuildView(npHost, core::DisplayProfile::FromDimensions(480, 320));
+    np.SyncFromState();
+    // Same album forward skip -> completes swap without crash and settles text opacity.
+    musicState.queueCursor = 1;
+    np.SyncFromState();
+    for (int i = 0; i < 20; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        lv_timer_handler();
+    }
+    EXPECT_TRUE(SubtreeHasLabelContaining(npHost, "Song B"));
+    // Different album skip interrupted rapidly by back-skip -> snaps cleanly to latest track.
+    musicState.queueCursor = 2;
+    np.SyncFromState();
+    musicState.queueCursor = 0;
+    np.SyncFromState();
+    for (int i = 0; i < 20; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        lv_timer_handler();
+    }
+    EXPECT_TRUE(SubtreeHasLabelContaining(npHost, "Song A"));
+    np.DestroyView();
+    lv_obj_delete(npHost);
     lv_group_delete(grp);
 }
 

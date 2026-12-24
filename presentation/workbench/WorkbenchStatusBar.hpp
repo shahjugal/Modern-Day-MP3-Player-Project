@@ -81,6 +81,7 @@ private:
     bool isNarrow_ = false;
     bool restVisible_ = false;
     bool restPaused_ = false;
+    bool restZeroPulsed_ = false;
     uint32_t lastRestAccentHex_ = 0;
     std::string lastRestText_;
     std::string lastTitle_;

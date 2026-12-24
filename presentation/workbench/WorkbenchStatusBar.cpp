@@ -1,5 +1,6 @@
 #include "workbench/WorkbenchStatusBar.hpp"
 #include "workbench/WorkbenchMiniEq.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 
 #include <lvgl.h>
 
@@ -224,6 +225,11 @@ void WorkbenchStatusBar::SetPlaying(bool playing) {
         return;
     }
     lv_obj_set_hidden(eqWrap_, !playing);
+    if (playing) {
+        motion::SlideInY(eqWrap_, -6, motion::kMicroNudgeMs);
+    } else {
+        motion::CancelTranslate(eqWrap_);
+    }
     if (playing && eqTimer_ == nullptr) {
         eqTimer_ = lv_timer_create(&WorkbenchStatusBar::EqTimerCb, 160U, this);
     } else if (!playing && eqTimer_ != nullptr) {
@@ -332,7 +338,13 @@ void WorkbenchStatusBar::RefreshBatteryVisual() {
     std::snprintf(buf, sizeof(buf), "%u%%", static_cast<unsigned>(pct));
     lv_label_set_text(batLabel_, buf);
     lv_obj_set_style_text_color(batLabel_, lv_color_hex(textHex), LV_PART_MAIN);
-    lv_obj_set_width(batFill_, LV_PCT(std::max<uint8_t>(pct, 8U)));
+    const int32_t innerW = (batBox_ != nullptr) ? lv_obj_get_content_width(batBox_) : 0;
+    if (innerW > 0 && motion::IsEnabled()) {
+        const int32_t targetW = std::max<int32_t>(1, (innerW * static_cast<int32_t>(pct) + 50) / 100);
+        motion::AnimateWidth(batFill_, targetW, motion::kBarSmoothMs);
+    } else {
+        lv_obj_set_width(batFill_, LV_PCT(std::max<uint8_t>(pct, 8U)));
+    }
     lv_obj_set_style_bg_color(batFill_, lv_color_hex(fillHex), LV_PART_MAIN);
     lv_obj_set_style_border_color(batBox_, lv_color_hex(frameHex), LV_PART_MAIN);
     lv_obj_set_style_bg_color(batNub_, lv_color_hex(frameHex), LV_PART_MAIN);
@@ -379,14 +391,30 @@ void WorkbenchStatusBar::SetRestTimerText(const std::string& text, bool paused) 
         accentHex == lastRestAccentHex_) {
         return;
     }
+    const bool wasVisible = restVisible_;
     restVisible_ = show;
     restPaused_ = paused;
     lastRestText_ = text;
     if (restPill_ != nullptr) {
         lv_obj_set_hidden(restPill_, !show);
+        if (show && !wasVisible) {
+            motion::SlideInY(restPill_, -8, motion::kMicroNudgeMs);
+        } else if (!show) {
+            motion::CancelTranslate(restPill_);
+            lv_anim_delete(restPill_, &motion::BorderWidthExecCb);
+            lv_obj_set_style_border_width(restPill_, 1, LV_PART_MAIN);
+        }
     }
     if (show && restLabel_ != nullptr) {
         lv_label_set_text(restLabel_, text.c_str());
+    }
+    const bool isZero = show && !paused && text.size() >= 4U &&
+                        text.compare(text.size() - 4U, 4U, "0:00") == 0;
+    if (isZero && !restZeroPulsed_ && restPill_ != nullptr) {
+        restZeroPulsed_ = true;
+        motion::PulseBorderWidth(restPill_, 1, 1);
+    } else if (!isZero) {
+        restZeroPulsed_ = false;
     }
     RefreshRestPillStyle();
     RefreshVolVisibility();

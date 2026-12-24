@@ -18,8 +18,13 @@ constexpr uint32_t kCarouselSlideMs = 150U;
 constexpr uint32_t kCalendarSlideMs = 150U;
 constexpr uint32_t kTrashSlideMs = 140U;
 constexpr uint32_t kTrackNudgeMs = 180U;
+constexpr uint32_t kTrackExitMs = 85U;
+constexpr uint32_t kTrackEnterMs = 165U;
 constexpr uint32_t kToastSlideMs = 190U;
 constexpr uint32_t kArcSmoothMs = 180U;
+constexpr uint32_t kBarSmoothMs = 120U;
+constexpr uint32_t kBounceMs = 110U;
+constexpr uint32_t kMicroNudgeMs = 110U;
 
 inline bool& EnabledFlag() {
     static bool s_enabled = false;  // Off by default so headless/Classic tests stay deterministic.
@@ -72,6 +77,28 @@ inline void ArcWidthExecCb(void* obj, int32_t v) {
     lv_obj_set_style_arc_width(arc, v, LV_PART_INDICATOR);
 }
 
+inline void BarValueExecCb(void* obj, int32_t v) {
+    lv_bar_set_value(static_cast<lv_obj_t*>(obj), v, LV_ANIM_OFF);
+}
+
+inline void BorderWidthExecCb(void* obj, int32_t v) {
+    lv_obj_set_style_border_width(static_cast<lv_obj_t*>(obj), v, LV_PART_MAIN);
+}
+
+inline void ObjWidthExecCb(void* obj, int32_t v) {
+    lv_obj_set_width(static_cast<lv_obj_t*>(obj), v);
+}
+
+inline void ImageOpaExecCb(void* obj, int32_t v) {
+    lv_obj_set_style_image_opa(static_cast<lv_obj_t*>(obj),
+                               static_cast<lv_opa_t>(std::clamp(v, 0, 255)), LV_PART_MAIN);
+}
+
+inline void TextOpaExecCb(void* obj, int32_t v) {
+    lv_obj_set_style_text_opa(static_cast<lv_obj_t*>(obj),
+                              static_cast<lv_opa_t>(std::clamp(v, 0, 255)), LV_PART_MAIN);
+}
+
 inline void CancelTranslate(lv_obj_t* obj) {
     if (obj == nullptr || !lv_is_initialized()) {
         return;
@@ -80,6 +107,79 @@ inline void CancelTranslate(lv_obj_t* obj) {
     lv_anim_delete(obj, &TranslateYExecCb);
     lv_obj_set_style_translate_x(obj, 0, LV_PART_MAIN);
     lv_obj_set_style_translate_y(obj, 0, LV_PART_MAIN);
+}
+
+inline void CancelVisuals(lv_obj_t* obj) {
+    if (obj == nullptr || !lv_is_initialized()) {
+        return;
+    }
+    CancelTranslate(obj);
+    lv_anim_delete(obj, &ImageOpaExecCb);
+    lv_anim_delete(obj, &TextOpaExecCb);
+    lv_obj_set_style_image_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_text_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
+}
+
+inline void SlideOutX(lv_obj_t* obj, int32_t toOffset, uint32_t durationMs = kTrackExitMs) {
+    if (obj == nullptr) {
+        return;
+    }
+    lv_anim_delete(obj, &TranslateXExecCb);
+    if (!IsEnabled() || durationMs == 0U) {
+        lv_obj_set_style_translate_x(obj, toOffset, LV_PART_MAIN);
+        return;
+    }
+    const int32_t start = lv_obj_get_style_translate_x(obj, LV_PART_MAIN);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &TranslateXExecCb);
+    lv_anim_set_values(&a, start, toOffset);
+    lv_anim_set_duration(&a, durationMs);
+    lv_anim_set_path_cb(&a, &EaseInCubic);
+    lv_anim_start(&a);
+}
+
+inline void FadeImageOpa(lv_obj_t* obj, lv_opa_t fromOpa, lv_opa_t toOpa, uint32_t durationMs,
+                         bool easeIn) {
+    if (obj == nullptr) {
+        return;
+    }
+    lv_anim_delete(obj, &ImageOpaExecCb);
+    if (!IsEnabled() || durationMs == 0U) {
+        lv_obj_set_style_image_opa(obj, toOpa, LV_PART_MAIN);
+        return;
+    }
+    lv_obj_set_style_image_opa(obj, fromOpa, LV_PART_MAIN);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &ImageOpaExecCb);
+    lv_anim_set_values(&a, static_cast<int32_t>(fromOpa), static_cast<int32_t>(toOpa));
+    lv_anim_set_duration(&a, durationMs);
+    lv_anim_set_path_cb(&a, easeIn ? &EaseInCubic : &EaseOutCubic);
+    lv_anim_start(&a);
+}
+
+inline void FadeTextOpa(lv_obj_t* obj, lv_opa_t fromOpa, lv_opa_t toOpa, uint32_t durationMs,
+                        bool easeIn) {
+    if (obj == nullptr) {
+        return;
+    }
+    lv_anim_delete(obj, &TextOpaExecCb);
+    if (!IsEnabled() || durationMs == 0U) {
+        lv_obj_set_style_text_opa(obj, toOpa, LV_PART_MAIN);
+        return;
+    }
+    lv_obj_set_style_text_opa(obj, fromOpa, LV_PART_MAIN);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &TextOpaExecCb);
+    lv_anim_set_values(&a, static_cast<int32_t>(fromOpa), static_cast<int32_t>(toOpa));
+    lv_anim_set_duration(&a, durationMs);
+    lv_anim_set_path_cb(&a, easeIn ? &EaseInCubic : &EaseOutCubic);
+    lv_anim_start(&a);
 }
 
 inline void SlideInX(lv_obj_t* obj, int32_t fromOffset, uint32_t durationMs = kPageSlideMs) {
@@ -185,6 +285,83 @@ inline void PulseArcWidth(lv_obj_t* arc, int32_t baseWidth, int32_t boostPx = 2)
     lv_anim_set_values(&a, baseWidth, baseWidth + boostPx);
     lv_anim_set_duration(&a, 90U);
     lv_anim_set_playback_duration(&a, 140U);
+    lv_anim_set_path_cb(&a, &EaseOutCubic);
+    lv_anim_start(&a);
+}
+
+inline void AnimateBarValue(lv_obj_t* bar, int32_t targetVal, uint32_t durationMs = kBarSmoothMs) {
+    if (bar == nullptr) {
+        return;
+    }
+    const int32_t cur = lv_bar_get_value(bar);
+    lv_anim_delete(bar, &BarValueExecCb);
+    if (!IsEnabled() || durationMs == 0U || cur == targetVal) {
+        lv_bar_set_value(bar, targetVal, LV_ANIM_OFF);
+        return;
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, bar);
+    lv_anim_set_exec_cb(&a, &BarValueExecCb);
+    lv_anim_set_values(&a, cur, targetVal);
+    lv_anim_set_duration(&a, durationMs);
+    lv_anim_set_path_cb(&a, &EaseOutCubic);
+    lv_anim_start(&a);
+}
+
+inline void BounceY(lv_obj_t* obj, int32_t peakOffset, uint32_t durationMs = kBounceMs) {
+    if (obj == nullptr || peakOffset == 0) {
+        return;
+    }
+    lv_anim_delete(obj, &TranslateYExecCb);
+    if (!IsEnabled() || durationMs == 0U) {
+        lv_obj_set_style_translate_y(obj, 0, LV_PART_MAIN);
+        return;
+    }
+    const uint32_t half = std::max<uint32_t>(1U, durationMs / 2U);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &TranslateYExecCb);
+    lv_anim_set_values(&a, 0, peakOffset);
+    lv_anim_set_duration(&a, half);
+    lv_anim_set_playback_duration(&a, half);
+    lv_anim_set_path_cb(&a, &EaseOutCubic);
+    lv_anim_start(&a);
+}
+
+inline void PulseBorderWidth(lv_obj_t* obj, int32_t baseWidth = 1, int32_t boostPx = 1) {
+    if (obj == nullptr || !IsEnabled()) {
+        return;
+    }
+    lv_anim_delete(obj, &BorderWidthExecCb);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &BorderWidthExecCb);
+    lv_anim_set_values(&a, baseWidth, baseWidth + boostPx);
+    lv_anim_set_duration(&a, 110U);
+    lv_anim_set_playback_duration(&a, 160U);
+    lv_anim_set_path_cb(&a, &EaseOutCubic);
+    lv_anim_start(&a);
+}
+
+inline void AnimateWidth(lv_obj_t* obj, int32_t targetWidth, uint32_t durationMs = kBarSmoothMs) {
+    if (obj == nullptr) {
+        return;
+    }
+    const int32_t cur = lv_obj_get_width(obj);
+    lv_anim_delete(obj, &ObjWidthExecCb);
+    if (!IsEnabled() || durationMs == 0U || cur <= 0 || cur == targetWidth) {
+        lv_obj_set_width(obj, targetWidth);
+        return;
+    }
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_exec_cb(&a, &ObjWidthExecCb);
+    lv_anim_set_values(&a, cur, targetWidth);
+    lv_anim_set_duration(&a, durationMs);
     lv_anim_set_path_cb(&a, &EaseOutCubic);
     lv_anim_start(&a);
 }

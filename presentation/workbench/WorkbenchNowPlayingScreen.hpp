@@ -97,13 +97,17 @@ private:
     void ClearAmbientBars();
     void StartQueueEqTimer();
     void StopQueueEqTimer();
+    void CancelTrackTransition();
+    void CompleteTrackSwap();
     void UpdatePlaybackPausing();
     void RebuildWholeViewPreservingFocus(bool resetFocus);
     void RefreshArtBadge(const TrackInfo& track);
     uint64_t ComputeQueueSignature() const;
+    static std::string BuildCoverIdentityKey(const TrackInfo& tr);
 
     static void AmbientTimerCb(lv_timer_t* timer);
     static void QueueEqTimerCb(lv_timer_t* timer);
+    static void TrackSwapTimerCb(lv_timer_t* timer);
 
     WorkbenchTheme& theme_;
     MusicViewState& state_;
@@ -208,6 +212,17 @@ private:
     bool lastAnimEnabled_ = true;
     bool lastDisplayAwake_ = true;
     bool lastGifLoaded_ = false;
+    bool seekBarAnim_ = false;
+    bool artTransitioning_ = false;
+    bool transitionKeepArt_ = false;
+    int8_t pendingSkipDir_ = 0;
+    int8_t transitionDir_ = 1;
+    uint32_t transitionTargetId_ = 0;
+    std::size_t lastQueueCursor_ = 0;
+    std::size_t lastQueueSize_ = 0;
+    std::string lastAlbum_;
+    std::string lastCoverKey_;
+    lv_timer_t* trackSwapTimer_ = nullptr;
     struct DynamicCache {
         bool valid = false;
         bool hasTracks = false;

@@ -142,6 +142,7 @@ private:
     uint8_t lastVolume_ = 255;
     bool pendingDetailRebuild_ = false;
     bool confirmFactoryReset_ = false;
+    int flashFocusRow_ = -1;
     std::string lastTelemetryKey_;
     std::string lastSaveToast_;
 };

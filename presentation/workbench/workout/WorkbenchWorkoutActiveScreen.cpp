@@ -1038,6 +1038,7 @@ private:
                                : (theme_.IsLightMode() ? 0xE2E8F0U : WorkbenchColors::kSurfaceAlt),
                         true, thisCellMode, [this, si]() {
                             service_.ToggleSetComplete(lastExIdx_, si);
+                            flashDoneRow_ = static_cast<int>(si);
                             cellMode_ = false;
                             cellRow_ = -1;
                             trashRowIdx_ = -1;
@@ -1088,6 +1089,13 @@ private:
                     motion::SlideInX(tr, 18, motion::kTrashSlideMs);
                     focusables_.push_back(tr);
                 }
+                if (static_cast<int>(si) == flashDoneRow_) {
+                    motion::SlideInX(rowBtn, 6, motion::kMicroNudgeMs);
+                    flashDoneRow_ = -1;
+                } else if (static_cast<int>(si) == flashNewSetRow_) {
+                    motion::SlideInX(rowBtn, 16, motion::kTrashSlideMs);
+                    flashNewSetRow_ = -1;
+                }
             }
 
             // + Add New Set footer row
@@ -1124,9 +1132,11 @@ private:
                             tmpl.targetReps = 8U;
                         }
                         sets.push_back(tmpl);
+                        flashNewSetRow_ = static_cast<int>(sets.size() - 1U);
                         RequestRebuild(FocusToken::Row, static_cast<int>(sets.size() - 1U), 0);
                     } else {
                         if (service_.AddSet(lastExIdx_)) {
+                            flashNewSetRow_ = static_cast<int>(service_.Active().activeSetIdx);
                             RequestRebuild(FocusToken::Row,
                                            static_cast<int>(service_.Active().activeSetIdx), 0);
                         }
@@ -1485,6 +1495,8 @@ private:
     std::size_t lastExIdx_ = 0U;
     std::size_t lastSetCount_ = 0U;
     int8_t exAnimDir_ = 0;
+    int flashDoneRow_ = -1;
+    int flashNewSetRow_ = -1;
     int32_t lastArcWidth_ = 5;
     uint32_t lastPulseSec_ = 0U;
 

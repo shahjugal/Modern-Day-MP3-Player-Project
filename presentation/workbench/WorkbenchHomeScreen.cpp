@@ -9,6 +9,7 @@
 #include "workbench/WorkbenchGaussianBlur.hpp"
 #include "workbench/WorkbenchImageBuffer.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchScrollHelper.hpp"
 #include "workbench/WorkbenchSlotPickerOverlay.hpp"
 #include "workbench/WorkbenchWallpapers.hpp"
@@ -382,13 +383,21 @@ void WorkbenchHomeScreen::EnterSlotControls(std::size_t slotIndex) {
     }
     const std::size_t defIdx = std::min(entry.instance->DefaultControlIndex(), ctrls.size() - 1U);
     lv_group_focus_obj(ctrls[defIdx]);
+    if (entry.outerBtn != nullptr) {
+        motion::SlideInX(entry.outerBtn, 4, motion::kMicroNudgeMs);
+    }
 }
 
 void WorkbenchHomeScreen::ExitSlotControls() {
+    lv_obj_t* prevOuter = nullptr;
     if (activeControlSlot_ < mountedSlots_.size()) {
+        prevOuter = mountedSlots_[activeControlSlot_].outerBtn;
         SetSlotControlsClickable(mountedSlots_[activeControlSlot_], false);
     }
     RestoreTopGroupFocus(savedFocusIndex_);
+    if (prevOuter != nullptr) {
+        motion::SlideInX(prevOuter, -4, motion::kMicroNudgeMs);
+    }
 }
 
 void WorkbenchHomeScreen::OpenSlotPicker(std::size_t slotIndex) {
