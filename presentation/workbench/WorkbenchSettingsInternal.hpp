@@ -68,6 +68,8 @@ enum SettingsActionId {
     kActWorkoutExportCsv = 56,
     kActWorkoutOpenImport = 57,
     kActToggleReduceMotion = 58,
+    kActCycleStatusBarStyle = 59,
+    kActCycleStatusBarTint = 60,
 };
 
 struct SettingsBinding {

@@ -194,6 +194,20 @@ bool ApplySettingField(const std::string& key, const std::string& value, UserSet
         return true;
     }
 
+    if (key == "status_bar_style") {
+        StatusBarStyle parsed = StatusBarStyle::Solid;
+        out.status_bar_style = ParseStatusBarStyle(value, parsed) ? parsed : StatusBarStyle::Solid;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
+    if (key == "status_bar_tint") {
+        StatusBarTint parsed = StatusBarTint::Blue;
+        out.status_bar_tint = ParseStatusBarTint(value, parsed) ? parsed : StatusBarTint::Blue;
+        ctx.saw_any_setting = true;
+        return true;
+    }
+
     if (key == "now_playing_layout") {
         NowPlayingLayout parsed = NowPlayingLayout::BottomDock;
         out.now_playing_layout =
@@ -517,6 +531,8 @@ std::vector<uint8_t> SerializeSettings(const UserSettings& s) {
         << "show_status_battery_pct=" << (s.show_status_battery_pct ? "true" : "false") << "\n"
         << "show_status_sd=" << (s.show_status_sd ? "true" : "false") << "\n"
         << "show_status_volume=" << (s.show_status_volume ? "true" : "false") << "\n"
+        << "status_bar_style=" << ToString(s.status_bar_style) << "\n"
+        << "status_bar_tint=" << ToString(s.status_bar_tint) << "\n"
         << "max_volume_cap=" << static_cast<unsigned>(s.max_volume_cap) << "\n"
         << "volume_step=" << static_cast<unsigned>(s.volume_step) << "\n"
         << "eq_preset=" << ToString(s.eq_preset) << "\n"

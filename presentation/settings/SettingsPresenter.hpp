@@ -42,6 +42,8 @@ public:
     void OnCycleHomeWallpaper();
     void OnToggleSurfaceStyle();
     void OnToggleColorMode();
+    void OnCycleStatusBarStyle();
+    void OnCycleStatusBarTint();
     void OnCycleNowPlayingLayout();
     void OnToggleExperimentalGaussianBlur();
     void OnToggleExperimentalListThumbnails();

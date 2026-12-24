@@ -32,6 +32,8 @@ struct SettingsViewState {
     core::HomeWallpaper homeWallpaper = core::HomeWallpaper::None;
     core::SurfaceStyle surfaceStyle = core::SurfaceStyle::Solid;
     core::ColorMode colorMode = core::ColorMode::Dark;
+    core::StatusBarStyle statusBarStyle = core::StatusBarStyle::Solid;
+    core::StatusBarTint statusBarTint = core::StatusBarTint::Blue;
     core::NowPlayingLayout nowPlayingLayout = core::NowPlayingLayout::BottomDock;
     bool experimentalGaussianBlur = false;
     bool experimentalListThumbnails = false;
@@ -123,6 +125,10 @@ struct SettingsViewState {
     const char* SurfaceStyleText() const;
     void ToggleColorMode();
     const char* ColorModeText() const;
+    void CycleStatusBarStyle();
+    const char* StatusBarStyleText() const;
+    void CycleStatusBarTint();
+    const char* StatusBarTintText() const;
     void CycleNowPlayingLayout();
     const char* NowPlayingLayoutText() const;
     void ToggleExperimentalGaussianBlur();

@@ -350,6 +350,10 @@ void WorkbenchSettingsScreen::BuildAppearancePane() {
     AddKvActionRow("Player Layout", settings_.NowPlayingLayoutText(), kActCyclePlayerLayout);
     AddKvActionRow(settings_.experimentalGaussianBlur ? "Surface (3-State)" : "Surface Style",
                    settings_.SurfaceStyleText(), kActToggleSurface);
+    AddKvActionRow("Status Bar Style", settings_.StatusBarStyleText(), kActCycleStatusBarStyle);
+    if (settings_.statusBarStyle == core::StatusBarStyle::Tinted) {
+        AddKvActionRow("Status Bar Tint", settings_.StatusBarTintText(), kActCycleStatusBarTint);
+    }
 
     lv_obj_t* slotHint = lv_label_create(detailHost_);
     lv_label_set_text(slotHint, "Tip: Hold Enter on any Home widget or pill to customize it.");

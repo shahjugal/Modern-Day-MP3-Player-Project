@@ -6,6 +6,7 @@
 #include <string>
 
 #include "common/components/IStatusBar.hpp"
+#include "domain/settings/UserSettings.hpp"
 #include "workbench/WorkbenchTheme.hpp"
 
 typedef struct _lv_obj_t lv_obj_t;
@@ -13,8 +14,8 @@ typedef struct _lv_timer_t lv_timer_t;
 
 namespace player::presentation {
 
-// Slim 26px (20px QVGA) OLED status bar matching modern_ipod_player_ui_mockup_workbench.html:
-// Breadcrumb title | animated 3-bar EQ | SD icon | Volume % | Battery % + green fill bar.
+// Slim 26px (20px QVGA) OLED status bar supporting Solid, Glass, Transparent (edge-to-edge),
+// and Tinted (Blue / Accent / Neutral) styles with full contrast-adaptive ink & SDF icons.
 class WorkbenchStatusBar final : public IStatusBar {
 public:
     WorkbenchStatusBar(lv_obj_t* parent, WorkbenchTheme& theme,
@@ -32,22 +33,58 @@ public:
     void SetVolumePercent(uint8_t percent) override;
     void SetRestTimerText(const std::string& text, bool paused) override;
     void SetStatusVisibility(bool showBatteryPct, bool showSd, bool showVolume);
+    void SetAppearance(core::StatusBarStyle style, core::StatusBarTint tint);
+    void SetScreenBackdropContext(bool transparentEligible, bool darkStage);
     void SetVisible(bool visible);
     void RefreshThemeColors();
     void SetEqClickCallback(std::function<void()> cb) { onEqClick_ = std::move(cb); }
 
     lv_obj_t* Root() const { return root_; }
+    bool IsFloatingTransparent() const {
+        return style_ == core::StatusBarStyle::Transparent && transparentEligible_;
+    }
 
 private:
+    struct Palette {
+        uint32_t bgHex = 0x070A11U;
+        lv_opa_t bgOpa = LV_OPA_COVER;
+        bool useGradScrim = false;
+        uint32_t borderHex = 0xFFFFFFU;
+        lv_opa_t borderOpa = 24U;
+        uint32_t primaryHex = 0xF4F7FCU;
+        uint32_t mutedHex = 0x8C96A8U;
+        uint32_t eqHex = 0x22D3EEU;
+        uint32_t okHex = 0x22C55EU;
+        uint32_t warnHex = 0xFBBF24U;
+        uint32_t dangerHex = 0xEF4444U;
+        uint32_t restBgHex = 0x1E293BU;
+        uint32_t restFgHex = 0xF8FAFCU;
+        uint32_t restBorderHex = 0x22D3EEU;
+        lv_opa_t restBorderOpa = LV_OPA_COVER;
+        uint32_t restPausedBg = 0x1E293BU;
+        uint32_t restPausedFg = 0x94A3B8U;
+    };
+
+    Palette ResolvePalette() const;
     void BuildWidgets();
-    void BuildHeadphonesIcon();
+    void RefreshTitleLayout();
     void RefreshBatteryVisual();
+    void RefreshVolumeVisual();
     void RefreshVolVisibility();
     void RefreshRestPillStyle();
     static void EqTimerCb(lv_timer_t* timer);
     static void EqClickCb(lv_event_t* e);
 
     WorkbenchTheme& theme_;
+    core::StatusBarStyle style_ = core::StatusBarStyle::Solid;
+    core::StatusBarTint tint_ = core::StatusBarTint::Blue;
+    bool transparentEligible_ = false;
+    bool darkStage_ = false;
+    bool isQvga_ = false;
+    bool isCenteredTitle_ = false;
+    uint16_t profileWidth_ = 480U;
+    Palette pal_{};
+
     lv_obj_t* root_ = nullptr;
     lv_obj_t* clockLabel_ = nullptr;
     lv_obj_t* titleLabel_ = nullptr;
@@ -56,8 +93,10 @@ private:
     lv_obj_t* restLabel_ = nullptr;
     lv_obj_t* eqWrap_ = nullptr;
     std::array<lv_obj_t*, 3> eqBars_{};
-    lv_obj_t* hpWrap_ = nullptr;
+    lv_obj_t* hpIcon_ = nullptr;
     lv_obj_t* sdIcon_ = nullptr;
+    lv_obj_t* volWrap_ = nullptr;
+    lv_obj_t* muteIcon_ = nullptr;
     lv_obj_t* volLabel_ = nullptr;
     lv_obj_t* chargeIcon_ = nullptr;
     lv_obj_t* batLabel_ = nullptr;
@@ -68,7 +107,7 @@ private:
     uint8_t eqPhase_ = 0;
     bool isPlaying_ = false;
     bool hasPlayingState_ = false;
-    uint32_t lastEqAccentHex_ = 0;
+    uint32_t lastEqHex_ = 0;
     bool lastSdMounted_ = true;
     bool hasSdState_ = false;
     bool headphonesConnected_ = false;

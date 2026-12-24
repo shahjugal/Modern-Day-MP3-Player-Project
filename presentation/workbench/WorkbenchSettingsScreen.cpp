@@ -823,6 +823,10 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
         presenter_.OnToggleColorMode();
         theme_.SetColorMode(settings_.colorMode);
         UpdateCategoryStyles();
+    } else if (actionId == kActCycleStatusBarStyle) {
+        presenter_.OnCycleStatusBarStyle();
+    } else if (actionId == kActCycleStatusBarTint) {
+        presenter_.OnCycleStatusBarTint();
     } else if (actionId == kActMusicSeekStep) {
         presenter_.OnCycleMusicSeekStep();
     } else if (actionId == kActMusicAutoPlay) {

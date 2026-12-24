@@ -37,11 +37,13 @@ public:
     void SetAccent(AccentColor accent);
     void SetSurfaceStyle(core::SurfaceStyle style);
     void SetColorMode(core::ColorMode mode);
+    void SetStatusBarStyle(core::StatusBarStyle style) { statusBarStyle_ = style; }
     void SetLargeText(bool enabled);
 
     AccentColor Accent() const { return accent_; }
     core::SurfaceStyle GetSurfaceStyle() const { return surfaceStyle_; }
     core::ColorMode GetColorMode() const { return colorMode_; }
+    core::StatusBarStyle GetStatusBarStyle() const { return statusBarStyle_; }
     bool IsLightMode() const { return colorMode_ == core::ColorMode::Light; }
     bool IsLargeText() const { return largeText_; }
     const lv_font_t* ScaleFont(const lv_font_t* base) const;
@@ -105,6 +107,7 @@ private:
     AccentColor accent_;
     core::SurfaceStyle surfaceStyle_ = core::SurfaceStyle::Solid;
     core::ColorMode colorMode_ = core::ColorMode::Dark;
+    core::StatusBarStyle statusBarStyle_ = core::StatusBarStyle::Solid;
     bool largeText_ = false;
     Impl* impl_ = nullptr;
 };

@@ -1118,6 +1118,9 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
                                                 ? uiCtx.settingsState.colorMode
                                                 : player::core::ColorMode::Dark);
             uiCtx.classicTheme.SetLargeText(uiCtx.settingsState.largeText);
+            uiCtx.wbTheme.SetStatusBarStyle(settingsManager.Get().status_bar_style);
+            wbBar.SetAppearance(settingsManager.Get().status_bar_style,
+                                settingsManager.Get().status_bar_tint);
             wbBar.RefreshThemeColors();
             activeBar = &ActivateUiChrome(uiCtx.style, classicBar, wbBar, navigator);
             activeBar->ApplyProfile(app.State().displayProfile);
@@ -1220,6 +1223,28 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
         activeBar->SetHeadphonesConnected(simDevice.headphonesConnected);
         activeBar->SetBatteryCharging(simDevice.batteryCharging);
         activeBar->SetBatteryPercent(simDevice.batteryPercent);
+        if (uiCtx.style == player::core::UiStyle::Modern) {
+            const std::string curTitle =
+                navigator.Current() != nullptr ? navigator.Current()->Title() : "";
+            const bool isHome = (navigator.Depth() == 1U || curTitle == "Home");
+            const bool isNp = (curTitle == "Now Playing");
+            wbBar.SetScreenBackdropContext(isHome || isNp, isNp);
+            static bool s_lastFloating = false;
+            const bool wantFloating = wbBar.IsFloatingTransparent();
+            if (wantFloating != s_lastFloating) {
+                s_lastFloating = wantFloating;
+                if (wantFloating) {
+                    lv_obj_set_ignore_layout(wbBar.Root(), true);
+                    lv_obj_align(wbBar.Root(), LV_ALIGN_TOP_MID, 0, 0);
+                    lv_obj_move_foreground(wbBar.Root());
+                } else {
+                    lv_obj_set_ignore_layout(wbBar.Root(), false);
+                    lv_obj_move_to_index(wbBar.Root(), 1);
+                }
+            } else if (wantFloating) {
+                lv_obj_move_foreground(wbBar.Root());
+            }
+        }
         activeBar->SetVolumePercent(app.State().volumePercent);
         activeBar->SetRestTimerText(workoutService.RestTimerBarText(),
                                     workoutService.IsRestPaused());
@@ -1390,6 +1415,8 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         }
         void OnStatusOptionsChanged() override {
             const auto& cfg = settingsManager.Get();
+            wbTheme.SetStatusBarStyle(cfg.status_bar_style);
+            wbBar.SetAppearance(cfg.status_bar_style, cfg.status_bar_tint);
             wbBar.SetStatusVisibility(cfg.show_status_battery_pct, cfg.show_status_sd,
                                       cfg.show_status_volume);
             classicBar.SetStatusVisibility(cfg.show_status_sd);
@@ -1424,6 +1451,9 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     classicTheme.SetColorMode(settingsManager.Get().ui_style == player::core::UiStyle::Modern
                                   ? settingsManager.Get().color_mode
                                   : player::core::ColorMode::Dark);
+    wbTheme.SetStatusBarStyle(settingsManager.Get().status_bar_style);
+    wbBar.SetAppearance(settingsManager.Get().status_bar_style,
+                        settingsManager.Get().status_bar_tint);
     wbBar.RefreshThemeColors();
     pending.requestedStyle = settingsManager.Get().ui_style;
     pending.styleSwitch = false;

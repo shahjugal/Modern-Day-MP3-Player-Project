@@ -2384,6 +2384,37 @@ TEST(WorkbenchFlowTest, StatusBarRestPillHidesVolumeOnNarrowPresetsOnly) {
     bar.SetRestTimerText("", false);
     EXPECT_TRUE(lv_obj_is_hidden(restPill));
     EXPECT_FALSE(lv_obj_is_hidden(volLabel));
+
+    // Exercise all 4 status bar styles x 3 tints x Dark/Light x dark-stage Now Playing override.
+    for (core::ColorMode mode : {core::ColorMode::Dark, core::ColorMode::Light}) {
+        h.wbTheme.SetColorMode(mode);
+        for (core::StatusBarStyle st : {core::StatusBarStyle::Solid, core::StatusBarStyle::Glass,
+                                        core::StatusBarStyle::Transparent,
+                                        core::StatusBarStyle::Tinted}) {
+            for (core::StatusBarTint tint : {core::StatusBarTint::Blue, core::StatusBarTint::Accent,
+                                             core::StatusBarTint::Neutral}) {
+                bar.SetAppearance(st, tint);
+                bar.SetScreenBackdropContext(st == core::StatusBarStyle::Transparent,
+                                             st == core::StatusBarStyle::Transparent);
+                bar.SetPlaying(true);
+                bar.SetBatteryCharging(true);
+                bar.SetBatteryPercent(15);
+                bar.SetVolumePercent(0);
+                bar.SetSdMounted(false);
+                bar.SetHeadphonesConnected(true);
+                bar.RefreshThemeColors();
+                h.display.ForceRefresh();
+            }
+        }
+    }
+    EXPECT_TRUE(bar.IsFloatingTransparent() == false);
+    bar.SetAppearance(core::StatusBarStyle::Transparent, core::StatusBarTint::Blue);
+    bar.SetScreenBackdropContext(true, true);
+    EXPECT_TRUE(bar.IsFloatingTransparent());
+    bar.SetScreenBackdropContext(false, false);
+    EXPECT_FALSE(bar.IsFloatingTransparent());
+    bar.SetAppearance(core::StatusBarStyle::Solid, core::StatusBarTint::Blue);
+    h.wbTheme.SetColorMode(core::ColorMode::Dark);
 }
 
 TEST(WorkbenchFlowTest, NavigatorAnimationsLaunchZoomCancelSafetyAndReduceMotion) {

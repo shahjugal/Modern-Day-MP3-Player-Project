@@ -990,6 +990,9 @@ void WorkbenchHomeScreen::BuildQvgaLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 10, LV_PART_MAIN);
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+        lv_obj_set_style_pad_top(root, 26, LV_PART_MAIN);
+    }
     lv_obj_set_style_pad_row(root, 10, LV_PART_MAIN);
 
     headerTitleLabel_ = lv_label_create(root);
@@ -1037,6 +1040,9 @@ void WorkbenchHomeScreen::BuildCompactLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 16, LV_PART_MAIN);
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+        lv_obj_set_style_pad_top(root, 38, LV_PART_MAIN);
+    }
     lv_obj_set_style_pad_row(root, 12, LV_PART_MAIN);
 
     lv_obj_t* hdr = MakeFlexColumn(root, 2, LV_FLEX_ALIGN_START);
@@ -1082,6 +1088,9 @@ void WorkbenchHomeScreen::BuildStandardLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 18, LV_PART_MAIN);
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+        lv_obj_set_style_pad_top(root, 40, LV_PART_MAIN);
+    }
     lv_obj_set_style_pad_row(root, 14, LV_PART_MAIN);
 
     lv_obj_t* hdr = MakeFlexColumn(root, 2, LV_FLEX_ALIGN_START);
@@ -1135,6 +1144,9 @@ void WorkbenchHomeScreen::BuildWideLayout(lv_obj_t* root) {
     lv_obj_set_flex_align(root, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_all(root, 24, LV_PART_MAIN);
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+        lv_obj_set_style_pad_top(root, 46, LV_PART_MAIN);
+    }
     lv_obj_set_style_pad_column(root, 22, LV_PART_MAIN);
 
     lv_obj_t* leftCol = MakeFlexColumn(root, 14, LV_FLEX_ALIGN_SPACE_BETWEEN);

@@ -38,6 +38,8 @@ void SettingsPresenter::ApplyLoadedSettings() {
     viewState_.homeWallpaper = s.home_wallpaper;
     viewState_.surfaceStyle = s.surface_style;
     viewState_.colorMode = s.color_mode;
+    viewState_.statusBarStyle = s.status_bar_style;
+    viewState_.statusBarTint = s.status_bar_tint;
     viewState_.nowPlayingLayout = s.now_playing_layout;
     viewState_.experimentalGaussianBlur = s.experimental_gaussian_blur;
     viewState_.experimentalListThumbnails = s.experimental_list_thumbnails;
@@ -233,6 +235,28 @@ void SettingsPresenter::OnToggleColorMode() {
     PersistAndRecordToast();
     if (observer_ != nullptr) {
         observer_->OnColorModeChanged(next.color_mode);
+    }
+}
+
+void SettingsPresenter::OnCycleStatusBarStyle() {
+    viewState_.CycleStatusBarStyle();
+    core::UserSettings next = manager_.Get();
+    next.status_bar_style = viewState_.statusBarStyle;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnStatusOptionsChanged();
+    }
+}
+
+void SettingsPresenter::OnCycleStatusBarTint() {
+    viewState_.CycleStatusBarTint();
+    core::UserSettings next = manager_.Get();
+    next.status_bar_tint = viewState_.statusBarTint;
+    manager_.Update(next);
+    PersistAndRecordToast();
+    if (observer_ != nullptr) {
+        observer_->OnStatusOptionsChanged();
     }
 }
 

@@ -194,6 +194,49 @@ const char* SettingsViewState::ColorModeText() const {
     return core::ToString(colorMode);
 }
 
+void SettingsViewState::CycleStatusBarStyle() {
+    using core::StatusBarStyle;
+    switch (statusBarStyle) {
+        case StatusBarStyle::Solid:
+            statusBarStyle = StatusBarStyle::Glass;
+            return;
+        case StatusBarStyle::Glass:
+            statusBarStyle = StatusBarStyle::Transparent;
+            return;
+        case StatusBarStyle::Transparent:
+            statusBarStyle = StatusBarStyle::Tinted;
+            return;
+        case StatusBarStyle::Tinted:
+            statusBarStyle = StatusBarStyle::Solid;
+            return;
+    }
+    statusBarStyle = StatusBarStyle::Solid;
+}
+
+const char* SettingsViewState::StatusBarStyleText() const {
+    return core::ToString(statusBarStyle);
+}
+
+void SettingsViewState::CycleStatusBarTint() {
+    using core::StatusBarTint;
+    switch (statusBarTint) {
+        case StatusBarTint::Blue:
+            statusBarTint = StatusBarTint::Accent;
+            return;
+        case StatusBarTint::Accent:
+            statusBarTint = StatusBarTint::Neutral;
+            return;
+        case StatusBarTint::Neutral:
+            statusBarTint = StatusBarTint::Blue;
+            return;
+    }
+    statusBarTint = StatusBarTint::Blue;
+}
+
+const char* SettingsViewState::StatusBarTintText() const {
+    return core::ToString(statusBarTint);
+}
+
 void SettingsViewState::CycleNowPlayingLayout() {
     using core::NowPlayingLayout;
     switch (nowPlayingLayout) {

@@ -163,6 +163,9 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
     lv_obj_t* fg = MakeTransparentBox(root, LV_FLEX_FLOW_COLUMN, isQvga ? 6 : (isWide ? 10 : 8));
     lv_obj_set_size(fg, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_pad_all(fg, pad, LV_PART_MAIN);
+    if (theme_.GetStatusBarStyle() == core::StatusBarStyle::Transparent) {
+        lv_obj_set_style_pad_top(fg, pad + (isQvga ? 20 : 26), LV_PART_MAIN);
+    }
 
     // Option 5 (Vinyl Split) hides duplicate top-right Queue; Playlist Picker has its own Cancel.
     const bool showTopQueue =

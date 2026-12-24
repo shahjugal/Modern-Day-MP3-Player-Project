@@ -286,6 +286,8 @@ TEST(SettingsManagerTest, BackwardCompatibleLoadFillsDefaultsForMissingNewKeys) 
     EXPECT_EQ(manager.Get().now_playing_layout, NowPlayingLayout::BottomDock);
     EXPECT_FALSE(manager.Get().experimental_gaussian_blur);
     EXPECT_FALSE(manager.Get().reduce_motion);
+    EXPECT_EQ(manager.Get().status_bar_style, StatusBarStyle::Solid);
+    EXPECT_EQ(manager.Get().status_bar_tint, StatusBarTint::Blue);
     EXPECT_TRUE(manager.Get().clock_24h);
     EXPECT_EQ(manager.Get().clock_timezone, ClockTimezone::Local);
     EXPECT_EQ(manager.Get().music_seek_step_seconds, 5u);
@@ -311,19 +313,27 @@ TEST(SettingsManagerTest, ClampsInvalidPerAppSeekAndRestValues) {
     UserSettings u = manager.Get();
     u.workout_rest_adjust_step_sec = 15u;
     u.reduce_motion = true;
+    u.status_bar_style = StatusBarStyle::Tinted;
+    u.status_bar_tint = StatusBarTint::Accent;
     manager.Update(u);
     ASSERT_EQ(manager.Save(), platform::StorageError::Ok);
     SettingsManager reloaded(storage);
     ASSERT_EQ(reloaded.Load(), SettingsLoadStatus::Loaded);
     EXPECT_EQ(reloaded.Get().workout_rest_adjust_step_sec, 15u);
     EXPECT_TRUE(reloaded.Get().reduce_motion);
+    EXPECT_EQ(reloaded.Get().status_bar_style, StatusBarStyle::Tinted);
+    EXPECT_EQ(reloaded.Get().status_bar_tint, StatusBarTint::Accent);
 
     u.reduce_motion = false;
+    u.status_bar_style = StatusBarStyle::Transparent;
+    u.status_bar_tint = StatusBarTint::Neutral;
     reloaded.Update(u);
     ASSERT_EQ(reloaded.Save(), platform::StorageError::Ok);
     SettingsManager reloadedOff(storage);
     ASSERT_EQ(reloadedOff.Load(), SettingsLoadStatus::Loaded);
     EXPECT_FALSE(reloadedOff.Get().reduce_motion);
+    EXPECT_EQ(reloadedOff.Get().status_bar_style, StatusBarStyle::Transparent);
+    EXPECT_EQ(reloadedOff.Get().status_bar_tint, StatusBarTint::Neutral);
 }
 
 TEST(SettingsManagerTest, GaussianDemotesToGlassWhenExperimentalFlagDisabled) {

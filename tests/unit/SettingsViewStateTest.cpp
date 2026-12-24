@@ -121,6 +121,23 @@ TEST(SettingsViewStateTest, CyclesWallpaperSurfaceLogLevelAndPerAppControls) {
     state.ToggleColorMode();
     EXPECT_EQ(state.colorMode, core::ColorMode::Dark);
 
+    EXPECT_EQ(state.statusBarStyle, core::StatusBarStyle::Solid);
+    state.CycleStatusBarStyle();
+    EXPECT_EQ(state.statusBarStyle, core::StatusBarStyle::Glass);
+    state.CycleStatusBarStyle();
+    EXPECT_EQ(state.statusBarStyle, core::StatusBarStyle::Transparent);
+    state.CycleStatusBarStyle();
+    EXPECT_EQ(state.statusBarStyle, core::StatusBarStyle::Tinted);
+    state.CycleStatusBarStyle();
+    EXPECT_EQ(state.statusBarStyle, core::StatusBarStyle::Solid);
+    EXPECT_EQ(state.statusBarTint, core::StatusBarTint::Blue);
+    state.CycleStatusBarTint();
+    EXPECT_EQ(state.statusBarTint, core::StatusBarTint::Accent);
+    state.CycleStatusBarTint();
+    EXPECT_EQ(state.statusBarTint, core::StatusBarTint::Neutral);
+    state.CycleStatusBarTint();
+    EXPECT_EQ(state.statusBarTint, core::StatusBarTint::Blue);
+
     EXPECT_EQ(state.logCaptureLevel, core::LogCaptureLevel::Info);
     state.CycleLogCaptureLevel();
     EXPECT_EQ(state.logCaptureLevel, core::LogCaptureLevel::None);

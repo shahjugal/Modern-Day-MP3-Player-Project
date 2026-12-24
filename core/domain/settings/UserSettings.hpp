@@ -64,6 +64,19 @@ enum class ColorMode {
     Light,
 };
 
+enum class StatusBarStyle {
+    Solid,
+    Glass,
+    Transparent,
+    Tinted,
+};
+
+enum class StatusBarTint {
+    Blue,
+    Accent,
+    Neutral,
+};
+
 enum class WorkoutExportFormat {
     Json,
     Csv,
@@ -140,6 +153,68 @@ inline bool ParseUiStyle(const std::string& raw, UiStyle& out) {
     }
     if (raw == "Modern" || raw == "modern") {
         out = UiStyle::Modern;
+        return true;
+    }
+    return false;
+}
+
+inline const char* ToString(StatusBarStyle style) {
+    switch (style) {
+        case StatusBarStyle::Solid:
+            return "Solid";
+        case StatusBarStyle::Glass:
+            return "Glass";
+        case StatusBarStyle::Transparent:
+            return "Transparent";
+        case StatusBarStyle::Tinted:
+            return "Tinted";
+    }
+    return "Solid";
+}
+
+inline bool ParseStatusBarStyle(const std::string& raw, StatusBarStyle& out) {
+    if (raw == "Solid" || raw == "solid") {
+        out = StatusBarStyle::Solid;
+        return true;
+    }
+    if (raw == "Glass" || raw == "glass") {
+        out = StatusBarStyle::Glass;
+        return true;
+    }
+    if (raw == "Transparent" || raw == "transparent") {
+        out = StatusBarStyle::Transparent;
+        return true;
+    }
+    if (raw == "Tinted" || raw == "tinted") {
+        out = StatusBarStyle::Tinted;
+        return true;
+    }
+    return false;
+}
+
+inline const char* ToString(StatusBarTint tint) {
+    switch (tint) {
+        case StatusBarTint::Blue:
+            return "Blue";
+        case StatusBarTint::Accent:
+            return "Accent";
+        case StatusBarTint::Neutral:
+            return "Neutral";
+    }
+    return "Blue";
+}
+
+inline bool ParseStatusBarTint(const std::string& raw, StatusBarTint& out) {
+    if (raw == "Blue" || raw == "blue") {
+        out = StatusBarTint::Blue;
+        return true;
+    }
+    if (raw == "Accent" || raw == "accent") {
+        out = StatusBarTint::Accent;
+        return true;
+    }
+    if (raw == "Neutral" || raw == "neutral") {
+        out = StatusBarTint::Neutral;
         return true;
     }
     return false;
@@ -611,6 +686,8 @@ struct UserSettings {
     HomeWallpaper home_wallpaper = HomeWallpaper::None;
     SurfaceStyle surface_style = SurfaceStyle::Solid;
     ColorMode color_mode = ColorMode::Dark;
+    StatusBarStyle status_bar_style = StatusBarStyle::Solid;
+    StatusBarTint status_bar_tint = StatusBarTint::Blue;
     NowPlayingLayout now_playing_layout = NowPlayingLayout::BottomDock;
     bool experimental_gaussian_blur = false;
     bool experimental_list_thumbnails = false;
@@ -778,6 +855,8 @@ struct UserSettings {
                home_wallpaper == other.home_wallpaper &&
                surface_style == other.surface_style &&
                color_mode == other.color_mode &&
+               status_bar_style == other.status_bar_style &&
+               status_bar_tint == other.status_bar_tint &&
                now_playing_layout == other.now_playing_layout &&
                experimental_gaussian_blur == other.experimental_gaussian_blur &&
                experimental_list_thumbnails == other.experimental_list_thumbnails &&
