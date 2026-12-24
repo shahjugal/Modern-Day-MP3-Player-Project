@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
 namespace player::presentation {
@@ -188,6 +189,9 @@ private:
                     (ex.restSeconds > 0U ? ("  " + std::to_string(ex.restSeconds) + "s") : "");
                 lv_obj_t* card = lv_obj_create(root_);
                 lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
+                theme_.ApplyFocusable(card);
+                lv_obj_set_click_focusable(card, true);
+                lv_obj_set_scroll_on_focus(card, true);
                 lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
                 lv_obj_set_style_pad_hor(card, 10, LV_PART_MAIN);
                 lv_obj_set_style_pad_ver(card, 6, LV_PART_MAIN);
@@ -195,18 +199,18 @@ private:
                 lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                                       LV_FLEX_ALIGN_CENTER);
                 lv_obj_set_scrollable(card, false);
-                lv_obj_set_clickable(card, false);
                 lv_obj_t* n = MakeLabel(card, ex.titleSnapshot.c_str(), theme_.LabelPrimary(),
                                         theme_.ScaleFont(&lv_font_montserrat_12));
                 lv_obj_set_flex_grow(n, 1);
                 MakeLabel(card, right.c_str(), theme_.LabelMuted(), &lv_font_montserrat_10);
+                focusables_.push_back(card);
             }
 
             ReplaceGroup(group_, focusables_);
             return;
         }
 
-        MakePillBtn(root_, theme_, "+ New Routine", true, false, [this]() {
+        MakeIconPillBtn(root_, theme_, MediaIcon::Plus, "New Routine", true, false, [this]() {
             pendingRoute_ = WorkoutRoute::CreateRoutine;
             pendingNav_ = true;
         }, focusables_, isQvga);
@@ -230,7 +234,7 @@ private:
                                                     confirmDelete_ = false;
                                                     pendingRebuild_ = true;
                                                 },
-                                                focusables_, false);
+                                                focusables_, false, MediaIcon::Count, true);
                     lv_obj_set_width(b, 0);
                     lv_obj_set_flex_grow(b, 1);
                 }
@@ -246,7 +250,7 @@ private:
                                   confirmDelete_ = false;
                                   pendingRebuild_ = true;
                               },
-                              focusables_, isQvga);
+                              focusables_, isQvga, MediaIcon::Count, true);
             }
         }
 

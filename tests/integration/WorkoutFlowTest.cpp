@@ -303,7 +303,24 @@ TEST(WorkoutFlowTest, RealCompositionEndToEndSfxCoexistenceAndChunkedTransfer) {
     h.Pump();
     EXPECT_TRUE(HasText(h.host, "Finish"));
     EXPECT_TRUE(HasText(h.host, "Pause"));
-    EXPECT_TRUE(HasText(h.host, "+ Add New Set"));
+    EXPECT_TRUE(HasText(h.host, "Add New Set"));
+    // Verify Active set list container actually has LV_OBJ_FLAG_SCROLLABLE enabled!
+    {
+        bool foundScrollableList = false;
+        std::function<void(lv_obj_t*)> walk = [&](lv_obj_t* o) {
+            if (o == nullptr || foundScrollableList) return;
+            if (lv_obj_is_scrollable(o) &&
+                lv_obj_get_scroll_dir(o) == LV_DIR_VER) {
+                foundScrollableList = true;
+                return;
+            }
+            for (uint32_t i = 0; i < lv_obj_get_child_count(o); ++i) {
+                walk(lv_obj_get_child(o, i));
+            }
+        };
+        walk(h.host);
+        EXPECT_TRUE(foundScrollableList);
+    }
 
     // Focus first set row (after +, > buttons) and reveal Trash via HandleSelectLong().
     lv_obj_t* setRow = nullptr;
@@ -389,6 +406,83 @@ TEST(WorkoutFlowTest, RealCompositionEndToEndSfxCoexistenceAndChunkedTransfer) {
     nav.ResetToRoot(std::move(hist));
     h.Pump();
     EXPECT_TRUE(HasText(h.host, "Push"));
+
+    // 5b. Exercise Library: boundary page-flip (Triceps -> Core -> Triceps) + PR Detail scrolling!
+    auto lib = MakeWorkbenchWorkoutExercisesScreen(h.uiCtx(), h.workout, false, {});
+    IScreen* libPtr = lib.get();
+    nav.ResetToRoot(std::move(lib));
+    h.Pump();
+    ASSERT_TRUE(HasText(h.host, "Chest"));
+    ASSERT_TRUE(HasText(h.host, "Triceps"));
+    ASSERT_TRUE(HasText(h.host, "1/2"));
+    ASSERT_EQ(lv_group_get_obj_count(libPtr->Group()), 7U);  // 6 tiles + nextPageSentinel
+    // Left on Chest (tile 0 on Page 1) stays clamped on Page 1!
+    lv_group_focus_prev(libPtr->Group());
+    nav.SyncActive();
+    h.Pump();
+    EXPECT_TRUE(HasText(h.host, "1/2"));
+    EXPECT_TRUE(HasText(h.host, "Chest"));
+    // Right from Triceps (tile 5) auto-flips to Page 2 and focuses Core!
+    libPtr->SetFocusIndex(5U);
+    lv_group_focus_next(libPtr->Group());
+    nav.SyncActive();
+    h.Pump();
+    ASSERT_TRUE(HasText(h.host, "2/2"));
+    ASSERT_TRUE(HasText(h.host, "Core"));
+    EXPECT_EQ(libPtr->FocusIndex(), 0U);
+    // Left from Core (tile 0 on Page 2) auto-flips back to Page 1 and focuses Triceps (index 5)!
+    lv_group_focus_prev(libPtr->Group());
+    nav.SyncActive();
+    h.Pump();
+    ASSERT_TRUE(HasText(h.host, "1/2"));
+    ASSERT_TRUE(HasText(h.host, "Triceps"));
+    EXPECT_EQ(libPtr->FocusIndex(), 5U);
+
+    // Open Chest -> Bench Press PR Detail -> assert root is scrollable & has 3 focusables (PR, Last, Back)!
+    lv_obj_send_event(lv_group_get_obj_by_index(libPtr->Group(), 0), LV_EVENT_CLICKED, nullptr);
+    nav.SyncActive();
+    h.Pump();
+    ASSERT_TRUE(HasText(h.host, "Groups"));
+    lv_obj_t* exRoot = lv_obj_get_child(h.host, 0);
+    ASSERT_NE(exRoot, nullptr);
+    EXPECT_TRUE(lv_obj_is_scrollable(exRoot));
+    // First focusable is "< Groups"; click Bench Press row!
+    lv_obj_t* benchRow = nullptr;
+    for (uint32_t i = 0; i < lv_group_get_obj_count(libPtr->Group()); ++i) {
+        lv_obj_t* obj = lv_group_get_obj_by_index(libPtr->Group(), i);
+        if (HasText(obj, "Bench Press (Barbell)")) {
+            benchRow = obj;
+            break;
+        }
+    }
+    ASSERT_NE(benchRow, nullptr);
+    lv_obj_send_event(benchRow, LV_EVENT_CLICKED, nullptr);
+    nav.SyncActive();
+    h.Pump();
+    ASSERT_TRUE(HasText(h.host, "PERSONAL RECORDS"));
+    ASSERT_TRUE(HasText(h.host, "Best Weight"));
+    ASSERT_TRUE(HasText(h.host, "Est. 1RM"));
+    ASSERT_TRUE(HasText(h.host, "Best Set Vol"));
+    ASSERT_TRUE(HasText(h.host, "Best Reps"));
+    EXPECT_FALSE(HasText(h.host, "Back"));  // Removed: Esc/Back key unwinds detail view.
+    EXPECT_TRUE(lv_obj_is_scrollable(exRoot));
+    EXPECT_EQ(lv_group_get_obj_count(libPtr->Group()), 5U);  // 4 PR rows + 1 Last Session set row
+
+    // 5c. History Detail (6 exercises from r_push) must be scrollable with all 6 cards + 2 action btns!
+    auto histDetail = MakeWorkbenchWorkoutHistoryScreen(h.uiCtx(), h.workout, {});
+    IScreen* histDetailPtr = histDetail.get();
+    nav.ResetToRoot(std::move(histDetail));
+    h.Pump();
+    lv_obj_t* histRoot = lv_obj_get_child(h.host, 0);
+    ASSERT_NE(histRoot, nullptr);
+    lv_obj_send_event(lv_group_get_focused(histDetailPtr->Group()), LV_EVENT_CLICKED, nullptr);
+    nav.SyncActive();
+    h.Pump();
+    ASSERT_TRUE(HasText(h.host, "Save as Routine"));
+    ASSERT_TRUE(HasText(h.host, "Delete Workout"));
+    EXPECT_TRUE(lv_obj_is_scrollable(histRoot));
+    // 6 exercise cards + Save as Routine + Delete Workout = 8 focusables!
+    EXPECT_EQ(lv_group_get_obj_count(histDetailPtr->Group()), 8U);
 
     // 6. Import-only SD screen aborts any active streaming export cleanly on DestroyView.
     auto xfer = MakeWorkbenchWorkoutTransferScreen(h.uiCtx(), h.workout, h.transfer, {});
@@ -529,11 +623,16 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
     h.musicState.isPlaying = true;
     h.bar->SetPlaying(true);
 
-    // Seed 1 completed workout for History Detail & PRs.
+    // Seed 1 completed workout (with 6 sets on Bench Press!) for PR Detail & History Detail checks.
     ASSERT_TRUE(h.workout.StartFromRoutine("r_push"));
-    h.workout.StepSetWeight(0U, 0U, 24, false);  // 60 kg
-    h.workout.StepSetReps(0U, 0U, 8);
-    h.workout.ToggleSetComplete(0U, 0U);
+    while (h.workout.Active().session.exercises[0].sets.size() < 6U) {
+        ASSERT_TRUE(h.workout.AddSet(0U));
+    }
+    for (std::size_t si = 0; si < 6U; ++si) {
+        h.workout.StepSetWeight(0U, si, 24, false);  // 60 kg
+        h.workout.StepSetReps(0U, si, 8);
+        h.workout.ToggleSetComplete(0U, si);
+    }
     h.workout.Tick(125000);
     core::WorkoutSession saved{};
     std::vector<std::string> prs;
@@ -544,7 +643,8 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
     h.workout.StepSetWeight(0U, 0U, 25, false);  // 62.5 kg PR!
     h.workout.StepSetReps(0U, 0U, 8);
     h.workout.ToggleSetComplete(0U, 0U);
-    h.workout.StartRest(45U);
+    h.workout.StartRest(60U);
+    h.workout.Tick(15000);  // 0:45 left out of 1:00 -> renders both accent and grey ring tracks.
     h.bar->SetRestTimerText(h.workout.RestTimerBarText(), false);
 
     // Hub + Active across all 4 presets
@@ -565,7 +665,7 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         active->DestroyView();
     }
 
-    // Light mode spot-check on QVGA Active Workout
+    // Light mode spot-checks on QVGA Active Workout, Hub, and PR Detail
     h.Resize(320, 240);
     h.wbTheme.SetColorMode(core::ColorMode::Light);
     h.bar->RefreshThemeColors();
@@ -576,6 +676,14 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         h.bar->SetTitle("Active Workout");
         h.Capture("workout_active_qvga_light.bmp");
         activeLight->DestroyView();
+    }
+    lv_obj_clean(h.host);
+    {
+        auto hubLight = MakeWorkbenchWorkoutHubScreen(h.uiCtx(), h.workout, {});
+        hubLight->BuildView(h.host, h.app.State().displayProfile);
+        h.bar->SetTitle("Workout");
+        h.Capture("workout_hub_qvga_light.bmp");
+        hubLight->DestroyView();
     }
     h.wbTheme.SetColorMode(core::ColorMode::Dark);
     h.bar->RefreshThemeColors();
@@ -597,6 +705,55 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         s->BuildView(h.host, h.app.State().displayProfile);
         h.bar->SetTitle("Exercise Library");
         h.Capture("workout_bodyparts_qvga.bmp");
+        // Flip right from Triceps -> Page 2 (Core focused) and capture!
+        s->SetFocusIndex(5U);
+        lv_group_focus_next(s->Group());
+        s->SyncFromState();
+        h.Capture("workout_bodyparts_page2_qvga.bmp");
+        // Flip back left -> Page 1 -> enter Chest list -> capture!
+        lv_group_focus_prev(s->Group());
+        s->SyncFromState();
+        lv_obj_send_event(lv_group_get_obj_by_index(s->Group(), 0), LV_EVENT_CLICKED, nullptr);
+        s->SyncFromState();
+        h.bar->SetTitle("Chest");
+        h.Capture("workout_exercise_list_qvga.bmp");
+        // Open Bench Press PR Detail (6 last-session sets!) top & scrolled to bottom!
+        lv_obj_t* benchBtn = nullptr;
+        for (uint32_t i = 0; i < lv_group_get_obj_count(s->Group()); ++i) {
+            lv_obj_t* o = lv_group_get_obj_by_index(s->Group(), i);
+            if (HasText(o, "Bench Press (Barbell)")) {
+                benchBtn = o;
+                break;
+            }
+        }
+        ASSERT_NE(benchBtn, nullptr);
+        lv_obj_send_event(benchBtn, LV_EVENT_CLICKED, nullptr);
+        s->SyncFromState();
+        h.bar->SetTitle("Exercise PRs");
+        h.Capture("workout_pr_detail_qvga.bmp");
+        // Scroll to bottom by focusing last Last Session set row & letting animation settle!
+        const uint32_t cnt = lv_group_get_obj_count(s->Group());
+        ASSERT_EQ(cnt, 10U);  // 4 PR rows + 6 Last Session set rows
+        lv_group_focus_obj(lv_group_get_obj_by_index(s->Group(), cnt - 1U));
+        h.Pump(25);
+        h.Capture("workout_pr_detail_qvga_scrolled.bmp");
+        s->DestroyView();
+    }
+    // History Detail QVGA (6 exercises) top & scrolled to Save as Routine / Delete Workout!
+    {
+        lv_obj_clean(h.host);
+        auto s = MakeWorkbenchWorkoutHistoryScreen(h.uiCtx(), h.workout, {});
+        s->BuildView(h.host, h.app.State().displayProfile);
+        h.Pump(2);
+        lv_obj_send_event(lv_group_get_focused(s->Group()), LV_EVENT_CLICKED, nullptr);
+        s->SyncFromState();
+        h.bar->SetTitle("Session Detail");
+        h.Capture("workout_history_detail_qvga.bmp");
+        const uint32_t cnt = lv_group_get_obj_count(s->Group());
+        ASSERT_EQ(cnt, 8U);
+        lv_group_focus_obj(lv_group_get_obj_by_index(s->Group(), cnt - 1U));
+        h.Pump(25);
+        h.Capture("workout_history_detail_qvga_scrolled.bmp");
         s->DestroyView();
     }
     h.Resize(480, 320);
@@ -697,7 +854,7 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         h.Capture("workout_hero_rest_wide.bmp");
         home.DestroyView();
     }
-    // Wide Active Hero Widget
+    // Wide Active Hero Widget (Dark + Light mode set-chip contrast check)
     h.workout.SkipRest();
     h.bar->SetRestTimerText("", false);
     lv_obj_clean(h.host);
@@ -709,6 +866,19 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         h.Capture("workout_hero_active_wide.bmp");
         home.DestroyView();
     }
+    h.wbTheme.SetColorMode(core::ColorMode::Light);
+    h.bar->RefreshThemeColors();
+    lv_obj_clean(h.host);
+    {
+        WorkbenchHomeScreen home(h.app, h.wbTheme, h.musicState, h.workoutState, h.settingsState,
+                                 &h.musicPresenter, homeCbs, &reg);
+        home.BuildView(h.host, h.app.State().displayProfile);
+        h.bar->SetTitle("Home");
+        h.Capture("workout_hero_active_wide_light.bmp");
+        home.DestroyView();
+    }
+    h.wbTheme.SetColorMode(core::ColorMode::Dark);
+    h.bar->RefreshThemeColors();
     // Standard Active live_pill
     h.Resize(480, 320);
     lv_obj_clean(h.host);
@@ -720,7 +890,7 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         h.Capture("workout_livepill_active_standard.bmp");
         home.DestroyView();
     }
-    // Wide Idle live_pill
+    // Wide Idle live_pill (Dark + Light mode flame streak contrast check)
     h.workout.DiscardSession();
     h.Resize(800, 480);
     lv_obj_clean(h.host);
@@ -732,6 +902,98 @@ TEST(WorkoutFlowTest, RenderFourPresetWorkoutScreenshots) {
         h.Capture("workout_livepill_idle_wide.bmp");
         home.DestroyView();
     }
+    h.wbTheme.SetColorMode(core::ColorMode::Light);
+    h.bar->RefreshThemeColors();
+    lv_obj_clean(h.host);
+    {
+        WorkbenchHomeScreen home(h.app, h.wbTheme, h.musicState, h.workoutState, h.settingsState,
+                                 &h.musicPresenter, homeCbs, &reg);
+        home.BuildView(h.host, h.app.State().displayProfile);
+        h.bar->SetTitle("Home");
+        h.Capture("workout_hero_idle_wide_light.bmp");
+        home.DestroyView();
+    }
+    h.wbTheme.SetColorMode(core::ColorMode::Dark);
+    h.bar->RefreshThemeColors();
+}
+
+TEST(WorkoutFlowTest, HistoryListFitsStandardWithoutBottomCutoff) {
+    FlowHarness h(480, 320);
+    for (int i = 0; i < 8; ++i) {
+        h.nowEpoch += 3600ULL;
+        ASSERT_TRUE(h.workout.StartFromRoutine("r_push"));
+        h.workout.ToggleSetComplete(0U, 0U);
+        core::WorkoutSession saved{};
+        std::vector<std::string> prs;
+        ASSERT_TRUE(h.workout.FinishSession(saved, prs));
+    }
+    ASSERT_EQ(h.workout.History().size(), 8U);
+
+    Navigator nav(h.app, h.input, h.classicTheme, *h.bar, h.host);
+    nav.ResetToRoot(MakeWorkbenchWorkoutHistoryScreen(h.uiCtx(), h.workout, {}));
+    h.Pump(4);
+    lv_obj_update_layout(h.host);
+
+    lv_area_t hostArea{};
+    lv_obj_get_coords(h.host, &hostArea);
+    lv_obj_t* histRoot = lv_obj_get_child(h.host, 0);
+    ASSERT_NE(histRoot, nullptr);
+    lv_obj_t* listCol = lv_obj_get_child(histRoot, 0);
+    ASSERT_NE(listCol, nullptr);
+    const uint32_t rowCount = lv_obj_get_child_count(listCol);
+    ASSERT_GT(rowCount, 0U);
+    ASSERT_LE(rowCount, 5U);
+    lv_area_t lastRowArea{};
+    lv_obj_get_coords(lv_obj_get_child(listCol, rowCount - 1U), &lastRowArea);
+    EXPECT_LE(lastRowArea.y2, hostArea.y2);
+
+    h.bar->SetTitle("History");
+    h.Capture("workout_history_list_standard.bmp");
+}
+
+TEST(WorkoutFlowTest, HubCalendarNavigatesTwelveMonthWindowWithProperFading) {
+    FlowHarness h(320, 240);  // nowEpoch = Dec 23, 2025 -> window is Jan 2025 .. Dec 2025.
+    Navigator nav(h.app, h.input, h.classicTheme, *h.bar, h.host);
+    auto hub = MakeWorkbenchWorkoutHubScreen(h.uiCtx(), h.workout, {});
+    IScreen* hubPtr = hub.get();
+    nav.ResetToRoot(std::move(hub));
+    h.Pump(4);
+
+    // Current month (Dec 2025): only '<' is focusable (index 4 after 4 left-col buttons); '>' faded.
+    ASSERT_TRUE(HasText(h.host, "Dec 2025"));
+    ASSERT_EQ(lv_group_get_obj_count(hubPtr->Group()), 6U);  // 4 left btns + '<' + History
+    lv_obj_t* prevBtn = lv_group_get_obj_by_index(hubPtr->Group(), 4);
+    lv_obj_send_event(prevBtn, LV_EVENT_CLICKED, nullptr);
+    nav.SyncActive();
+    h.Pump(4);
+
+    // Nov 2025: both '<' (idx 4) and '>' (idx 5) active!
+    ASSERT_TRUE(HasText(h.host, "Nov 2025"));
+    ASSERT_EQ(lv_group_get_obj_count(hubPtr->Group()), 7U);  // 4 left + '<' + '>' + History
+    h.bar->SetTitle("Workout");
+    h.Capture("workout_hub_prev_month_qvga.bmp");
+
+    // Step back 10 more months -> Jan 2025 (oldest allowed; '<' faded, only '>' active).
+    for (int i = 0; i < 10; ++i) {
+        ASSERT_EQ(lv_group_get_obj_count(hubPtr->Group()), 7U);
+        lv_obj_send_event(lv_group_get_obj_by_index(hubPtr->Group(), 4), LV_EVENT_CLICKED, nullptr);
+        nav.SyncActive();
+    }
+    h.Pump(4);
+    ASSERT_TRUE(HasText(h.host, "Jan 2025"));
+    ASSERT_EQ(lv_group_get_obj_count(hubPtr->Group()), 6U);  // 4 left + '>' + History
+    h.Capture("workout_hub_oldest_month_qvga.bmp");
+
+    // Step forward 11 months -> back at Dec 2025 ('>' faded again).
+    for (int i = 0; i < 11; ++i) {
+        lv_obj_t* nextBtn = lv_group_get_obj_by_index(
+            hubPtr->Group(), (i == 0) ? 4 : 5);
+        lv_obj_send_event(nextBtn, LV_EVENT_CLICKED, nullptr);
+        nav.SyncActive();
+    }
+    h.Pump(4);
+    ASSERT_TRUE(HasText(h.host, "Dec 2025"));
+    ASSERT_EQ(lv_group_get_obj_count(hubPtr->Group()), 6U);
 }
 
 }  // namespace

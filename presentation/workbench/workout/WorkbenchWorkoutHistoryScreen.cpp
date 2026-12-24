@@ -6,6 +6,7 @@
 
 #include "common/components/SentinelRing.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
+#include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
 
 namespace player::presentation {
@@ -90,6 +91,12 @@ public:
         }
         pendingRebuild_ = false;
         Populate();
+        if (showingDetail_ && detailRestoreFocus_ > 0U && !detailFocusables_.empty() &&
+            group_ != nullptr) {
+            lv_group_focus_obj(
+                detailFocusables_[std::min(detailRestoreFocus_, detailFocusables_.size() - 1U)]);
+        }
+        detailRestoreFocus_ = 0U;
     }
 
 private:
@@ -235,6 +242,8 @@ private:
                 }
             }
             lv_obj_t* actionRow = MakeRow(root_, 6, LV_FLEX_ALIGN_START);
+            lv_obj_set_flex_flow(actionRow, LV_FLEX_FLOW_ROW_WRAP);
+            lv_obj_set_style_pad_row(actionRow, 6, LV_PART_MAIN);
             MakePillBtn(actionRow, theme_, "Save as Routine", true, false, [this]() {
                 const std::string rid = service_.SaveSessionAsRoutine(detail_);
                 if (!rid.empty()) {
@@ -245,12 +254,16 @@ private:
                     detailBanner_ = "Cannot save empty session (or routine limit reached).";
                     detailBannerHex_ = theme_.DangerTextHex();
                 }
+                detailRestoreFocus_ = 0U;
                 pendingRebuild_ = true;
             }, detailFocusables_, isQvga);
             MakePillBtn(actionRow, theme_, confirmDelete_ ? "Confirm Delete?" : "Delete Workout",
                         false, true, [this]() {
                             if (!confirmDelete_) {
                                 confirmDelete_ = true;
+                                detailRestoreFocus_ = detailFocusables_.empty()
+                                                          ? 0U
+                                                          : detailFocusables_.size() - 1U;
                                 pendingRebuild_ = true;
                                 return;
                             }
@@ -265,20 +278,25 @@ private:
                                 detailBanner_ = "Delete failed (storage error).";
                                 detailBannerHex_ = theme_.DangerTextHex();
                             }
+                            detailRestoreFocus_ = 0U;
                             pendingRebuild_ = true;
                         }, detailFocusables_, isQvga);
             ReplaceGroup(group_, detailFocusables_);
             return;
         }
 
-        // Windowed History list (fixed pool of 5..9 row widgets even for 500 sessions).
+        // Windowed History list (dynamically sized to measured root height so rows never clip).
         lv_obj_add_style(root_, theme_.ScreenRoot(), LV_PART_MAIN);
-        lv_obj_set_style_pad_all(root_, isQvga ? 6 : 10, LV_PART_MAIN);
+        const int32_t listPad = isQvga ? 6 : 10;
+        const int32_t listGap = isQvga ? 4 : 6;
+        const int32_t rowH = isQvga ? 44 : 46;
+        lv_obj_set_style_pad_all(root_, listPad, LV_PART_MAIN);
         lv_obj_set_style_pad_column(root_, 4, LV_PART_MAIN);
         lv_obj_set_flex_flow(root_, LV_FLEX_FLOW_ROW);
         lv_obj_set_scrollable(root_, false);
+        lv_obj_update_layout(root_);
 
-        lv_obj_t* col = MakeCol(root_, isQvga ? 4 : 6);
+        lv_obj_t* col = MakeCol(root_, listGap);
         lv_obj_set_height(col, LV_PCT(100));
         lv_obj_set_flex_grow(col, 1);
 
@@ -288,25 +306,35 @@ private:
             return;
         }
 
-        const std::size_t poolSize = isQvga ? 4U : (profile_.height >= 460U ? 8U : 6U);
+        int32_t availH = lv_obj_get_height(root_) - listPad * 2;
+        if (availH <= 0) {
+            availH = static_cast<int32_t>(profile_.height) - 36 - listPad * 2;
+        }
+        const int32_t fitRows = (availH + listGap) / (rowH + listGap);
+        const std::size_t poolSize = static_cast<std::size_t>(std::clamp<int32_t>(fitRows, 3, 9));
         rows_.reserve(poolSize);
         for (std::size_t i = 0; i < poolSize; ++i) {
             RowSlot slot{};
             slot.card = lv_obj_create(col);
             lv_obj_add_style(slot.card, theme_.ContentCard(), LV_PART_MAIN);
-            lv_obj_set_size(slot.card, LV_PCT(100), isQvga ? 44 : 46);
-            lv_obj_set_style_pad_hor(slot.card, 8, LV_PART_MAIN);
+            lv_obj_set_size(slot.card, LV_PCT(100), rowH);
+            lv_obj_set_style_pad_hor(slot.card, 10, LV_PART_MAIN);
             lv_obj_set_style_pad_ver(slot.card, 4, LV_PART_MAIN);
-            lv_obj_set_style_pad_row(slot.card, 1, LV_PART_MAIN);
-            lv_obj_set_flex_flow(slot.card, LV_FLEX_FLOW_COLUMN);
-            lv_obj_set_flex_align(slot.card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START,
-                                  LV_FLEX_ALIGN_START);
+            lv_obj_set_style_pad_column(slot.card, 6, LV_PART_MAIN);
+            lv_obj_set_flex_flow(slot.card, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(slot.card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                                  LV_FLEX_ALIGN_CENTER);
             lv_obj_set_scrollable(slot.card, false);
             lv_obj_set_clickable(slot.card, false);
-            slot.titleLbl = MakeLabel(slot.card, "", theme_.LabelPrimary(),
+            lv_obj_t* textCol = MakeCol(slot.card, 1, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+            lv_obj_set_size(textCol, 0, LV_SIZE_CONTENT);
+            lv_obj_set_flex_grow(textCol, 1);
+            slot.titleLbl = MakeLabel(textCol, "", theme_.LabelPrimary(),
                                       theme_.ScaleFont(&lv_font_montserrat_12));
-            slot.metaLbl = MakeLabel(slot.card, "", theme_.LabelMuted(),
+            slot.metaLbl = MakeLabel(textCol, "", theme_.LabelMuted(),
                                      theme_.ScaleFont(&lv_font_montserrat_10));
+            CreateMediaIcon(slot.card, MediaIcon::ChevronRight, theme_.MutedHex(),
+                            isQvga ? 10 : 12);
             rows_.push_back(slot);
         }
 
@@ -356,6 +384,7 @@ private:
     lv_obj_t* scrollThumb_ = nullptr;
     std::size_t selectedRow_ = 0U;
     std::size_t topRow_ = 0U;
+    std::size_t detailRestoreFocus_ = 0U;
     bool showingDetail_ = false;
     bool confirmDelete_ = false;
     bool pendingRebuild_ = false;

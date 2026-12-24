@@ -148,6 +148,10 @@ float SdChevronLeft(Vec2 p) {
                     DistToSegment(p, {0.34f, 0.50f}, {0.64f, 0.80f}) - hw);
 }
 
+float SdChevronRight(Vec2 p) {
+    return SdChevronLeft({1.0f - p.x, p.y});
+}
+
 float SdPlus(Vec2 p) {
     const float hw = 0.052f;
     return std::min(DistToSegment(p, {0.22f, 0.50f}, {0.78f, 0.50f}) - hw,
@@ -355,6 +359,8 @@ float EvalIcon(MediaIcon icon, Vec2 p) {
             return SdBook(p);
         case MediaIcon::History:
             return SdHistory(p);
+        case MediaIcon::ChevronRight:
+            return SdChevronRight(p);
         case MediaIcon::Count:
             return 1.0f;
     }

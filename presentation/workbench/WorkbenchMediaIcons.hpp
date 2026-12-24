@@ -35,10 +35,11 @@ enum class MediaIcon {
     Trash,
     Book,
     History,
+    ChevronRight,
     Count,
 };
 
-// Zero-asset 4x4 supersampled anti-aliased A8 icon atlas (~16.1 KB total RAM).
+// Zero-asset 4x4 supersampled anti-aliased A8 icon atlas (~16.7 KB total RAM).
 // Renders crisp rounded vector shapes at any recolor tint on both desktop and ESP32-S3.
 const lv_image_dsc_t* GetMediaIconDsc(MediaIcon icon);
 

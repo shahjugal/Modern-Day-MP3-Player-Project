@@ -430,7 +430,7 @@ public:
             lv_obj_set_style_arc_width(restArc_, 9, LV_PART_INDICATOR);
             lv_obj_set_style_arc_color(
                 restArc_,
-                lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : WorkbenchColors::kSurfaceAlt),
+                lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : 0x334155U),
                 LV_PART_MAIN);
             lv_obj_set_style_arc_color(restArc_, lv_color_hex(theme_.AccentHex()),
                                        LV_PART_INDICATOR);
@@ -691,8 +691,9 @@ public:
             lv_obj_t* badge = lv_obj_create(top);
             lv_obj_set_size(badge, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
             lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(badge, lv_color_hex(0xFF7A1AU), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(badge, 40U, LV_PART_MAIN);
+            const uint32_t flameHex = theme_.IsLightMode() ? 0xEA580CU : 0xFF7A1AU;
+            lv_obj_set_style_bg_color(badge, lv_color_hex(flameHex), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(badge, theme_.IsLightMode() ? 32U : 40U, LV_PART_MAIN);
             lv_obj_set_style_border_width(badge, 0, LV_PART_MAIN);
             lv_obj_set_style_pad_hor(badge, 8, LV_PART_MAIN);
             lv_obj_set_style_pad_ver(badge, 3, LV_PART_MAIN);
@@ -701,9 +702,11 @@ public:
             lv_obj_set_flex_align(badge, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_scrollable(badge, false);
-            CreateMediaIcon(badge, MediaIcon::Flame, 0xFF7A1AU, 12);
+            CreateMediaIcon(badge, MediaIcon::Flame, flameHex, 12);
             heroStreakLbl_ = lv_label_create(badge);
-            lv_obj_set_style_text_color(heroStreakLbl_, lv_color_hex(0xFF944DU), LV_PART_MAIN);
+            lv_obj_set_style_text_color(
+                heroStreakLbl_,
+                lv_color_hex(theme_.IsLightMode() ? 0xC2410CU : 0xFF944DU), LV_PART_MAIN);
             lv_obj_set_style_text_font(heroStreakLbl_, &lv_font_montserrat_10, LV_PART_MAIN);
 
             heroCalHost_ = lv_obj_create(idleRow_);
@@ -762,7 +765,8 @@ public:
             lv_obj_set_flex_align(rowBtn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             theme_.ApplyInsetFocusRing(rowBtn, ringHex);
-            CreateMediaIcon(rowBtn, MediaIcon::Flame, 0xFF7A1AU, 16);
+            CreateMediaIcon(rowBtn, MediaIcon::Flame,
+                            theme_.IsLightMode() ? 0xEA580CU : 0xFF7A1AU, 16);
 
             lv_obj_t* col = lv_obj_create(rowBtn);
             lv_obj_set_height(col, LV_SIZE_CONTENT);
@@ -782,10 +786,7 @@ public:
                 lv_obj_add_style(sub, theme_.LabelMuted(), LV_PART_MAIN);
                 SetLine(sub, &lv_font_montserrat_10);
             }
-            lv_obj_t* chev = lv_label_create(rowBtn);
-            lv_label_set_text(chev, LV_SYMBOL_RIGHT);
-            lv_obj_add_style(chev, theme_.LabelMuted(), LV_PART_MAIN);
-            lv_obj_set_style_text_font(chev, &lv_font_montserrat_10, LV_PART_MAIN);
+            CreateMediaIcon(rowBtn, MediaIcon::ChevronRight, theme_.MutedHex(), 12);
             lv_obj_set_clickable(rowBtn, false);
             if (!previewMode_) {
                 auto* b = new PillActionBinding{[navTo]() { navTo(WorkoutRoute::Hub); }};
@@ -900,8 +901,10 @@ public:
                         lv_obj_set_style_border_width(chip, 1, LV_PART_MAIN);
                         lv_obj_set_style_bg_color(
                             chip,
-                            lv_color_hex(s.completed ? WorkbenchColors::kSuccess
-                                                     : WorkbenchColors::kSurfaceAlt),
+                            lv_color_hex(s.completed
+                                             ? WorkbenchColors::kSuccess
+                                             : (theme_.IsLightMode() ? 0xE2E8F0U
+                                                                     : WorkbenchColors::kSurfaceAlt)),
                             LV_PART_MAIN);
                         lv_obj_set_style_bg_opa(chip, s.completed ? 46U : LV_OPA_COVER,
                                                 LV_PART_MAIN);
@@ -1018,7 +1021,10 @@ public:
                                 continue;
                             }
                             const bool gym = (mask & (1U << static_cast<unsigned>(day - 1))) != 0U;
-                            lv_obj_set_style_bg_color(dot, lv_color_hex(0x0A84FFU), LV_PART_MAIN);
+                            lv_obj_set_style_bg_color(
+                                dot,
+                                lv_color_hex(theme_.IsLightMode() ? 0x0066CCU : 0x0A84FFU),
+                                LV_PART_MAIN);
                             lv_obj_set_style_bg_opa(
                                 dot, static_cast<lv_opa_t>(gym ? LV_OPA_COVER : LV_OPA_TRANSP),
                                 LV_PART_MAIN);

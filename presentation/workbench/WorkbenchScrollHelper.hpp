@@ -42,6 +42,8 @@ inline void EnableAutoFadeScrollbar(lv_obj_t* obj, bool lightMode = false) {
     if (obj == nullptr) {
         return;
     }
+    // Re-enable scrolling explicitly: Navigator::MountActiveView and MakeCol clear it.
+    lv_obj_set_scrollable(obj, true);
     lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_style_width(obj, 4, LV_PART_SCROLLBAR);
     lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, LV_PART_SCROLLBAR);

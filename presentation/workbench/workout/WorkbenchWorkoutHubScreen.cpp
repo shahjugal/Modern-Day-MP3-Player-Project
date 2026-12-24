@@ -38,6 +38,8 @@ public:
     void BuildView(lv_obj_t* root, const core::DisplayProfile& profile) override {
         root_ = root;
         profile_ = profile;
+        monthsBack_ = 0;
+        pendingCalFocus_ = CalFocus::None;
         pendingRebuild_ = false;
         pendingNav_ = false;
         group_ = lv_group_create();
@@ -49,6 +51,8 @@ public:
     void DestroyView() override {
         focusables_.clear();
         resumeSubLbl_ = nullptr;
+        calPrevBtn_ = nullptr;
+        calNextBtn_ = nullptr;
         root_ = nullptr;
         if (group_ != nullptr && lv_is_initialized()) {
             lv_group_delete(group_);
@@ -103,10 +107,28 @@ public:
             lastUnsaved_ != service_.SaveFailed() ||
             lastHistoryCount_ != service_.History().size() ||
             lastCorrupt_ != curCorrupt || lastFlash_ != curFlash || lastLocalDay_ != curDay) {
+            if (lastLocalDay_ != curDay) {
+                monthsBack_ = 0;
+            }
             pendingRebuild_ = false;
             const std::size_t f = FocusIndex();
             Populate();
-            SetFocusIndex(f);
+            if (pendingCalFocus_ == CalFocus::Prev) {
+                if (calPrevBtn_ != nullptr && group_ != nullptr) {
+                    lv_group_focus_obj(calPrevBtn_);
+                } else if (calNextBtn_ != nullptr && group_ != nullptr) {
+                    lv_group_focus_obj(calNextBtn_);
+                }
+            } else if (pendingCalFocus_ == CalFocus::Next) {
+                if (calNextBtn_ != nullptr && group_ != nullptr) {
+                    lv_group_focus_obj(calNextBtn_);
+                } else if (calPrevBtn_ != nullptr && group_ != nullptr) {
+                    lv_group_focus_obj(calPrevBtn_);
+                }
+            } else {
+                SetFocusIndex(f);
+            }
+            pendingCalFocus_ = CalFocus::None;
             return;
         }
         if (resumeSubLbl_ != nullptr && service_.HasActiveSession()) {
@@ -190,6 +212,8 @@ private:
     void Populate() {
         focusables_.clear();
         resumeSubLbl_ = nullptr;
+        calPrevBtn_ = nullptr;
+        calNextBtn_ = nullptr;
         lv_obj_clean(root_);
 
         const bool hasActive = service_.HasActiveSession();
@@ -305,15 +329,24 @@ private:
         lv_obj_set_size(rightCol, 0, LV_PCT(100));
         lv_obj_set_flex_grow(rightCol, 1);
 
-        // Calendar Card (top ~65%)
-        int calYear = 2026;
-        unsigned calMonth = 12U;
+        // Calendar Card (top ~65%) — browse current month back up to 11 prior months (12 total).
+        static constexpr int kMaxMonthsBack = 11;
+        monthsBack_ = std::clamp(monthsBack_, 0, kMaxMonthsBack);
+        int curYear = 2026;
+        unsigned curMonth = 12U;
         unsigned todayDay = 0U;
         if (now.hasWallClock && now.epochSecUtc > 0U) {
             unsigned d = 1U;
-            core::CivilFromDays(core::LocalEpochDay(now.epochSecUtc, tzOff), calYear, calMonth, d);
+            core::CivilFromDays(core::LocalEpochDay(now.epochSecUtc, tzOff), curYear, curMonth, d);
             todayDay = d;
         }
+        int calYear = curYear;
+        unsigned calMonth = curMonth;
+        ShiftMonthBack(curYear, curMonth, monthsBack_, calYear, calMonth);
+        const bool canPrev = (monthsBack_ < kMaxMonthsBack);
+        const bool canNext = (monthsBack_ > 0);
+        const unsigned visibleToday = (monthsBack_ == 0) ? todayDay : 0U;
+
         const unsigned daysInMo = core::DaysInMonth(calYear, calMonth);
         const uint8_t firstWd =
             core::IsoWeekdayFromEpochDay(core::DaysFromCivil(calYear, calMonth, 1U));
@@ -336,10 +369,43 @@ private:
         lv_obj_set_scrollable(calCard, false);
 
         lv_obj_t* calHdr = MakeRow(calCard, 4, LV_FLEX_ALIGN_SPACE_BETWEEN);
+        lv_obj_t* navCluster = MakeRow(calHdr, isQvga ? 3 : 5, LV_FLEX_ALIGN_START);
+        lv_obj_set_width(navCluster, LV_SIZE_CONTENT);
+
+        auto makeCalNavBtn = [&](MediaIcon icon, bool enabled, bool isPrev) -> lv_obj_t* {
+            lv_obj_t* btn = lv_button_create(navCluster);
+            const int32_t sz = isQvga ? 18 : (isWide ? 24 : 20);
+            lv_obj_set_size(btn, sz, isQvga ? 16 : (isWide ? 22 : 18));
+            lv_obj_set_style_radius(btn, 4, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(btn, 0, LV_PART_MAIN);
+            lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
+            lv_obj_add_style(btn, theme_.ContentCard(), LV_PART_MAIN);
+            lv_obj_t* ic = CreateMediaIcon(
+                btn, icon, enabled ? theme_.TextHex() : theme_.MutedHex(),
+                isQvga ? 9 : (isWide ? 12 : 10));
+            lv_obj_center(ic);
+            if (enabled) {
+                theme_.ApplyFocusable(btn);
+                BindClick(btn, [this, isPrev]() {
+                    monthsBack_ = std::clamp(monthsBack_ + (isPrev ? 1 : -1), 0, kMaxMonthsBack);
+                    pendingCalFocus_ = isPrev ? CalFocus::Prev : CalFocus::Next;
+                    pendingRebuild_ = true;
+                });
+                focusables_.push_back(btn);
+                return btn;
+            }
+            lv_obj_set_clickable(btn, false);
+            lv_obj_set_style_opa(btn, 90U, LV_PART_MAIN);
+            return nullptr;
+        };
+
+        calPrevBtn_ = makeCalNavBtn(MediaIcon::ChevronLeft, canPrev, true);
         const std::string moTitle =
             std::string(MonthShortName(calMonth)) + " " + std::to_string(calYear);
-        MakeLabel(calHdr, moTitle.c_str(), theme_.LabelPrimary(),
+        MakeLabel(navCluster, moTitle.c_str(), theme_.LabelPrimary(),
                   isWide ? &lv_font_montserrat_12 : &lv_font_montserrat_10);
+        calNextBtn_ = makeCalNavBtn(MediaIcon::ChevronRight, canNext, false);
+
         const std::string gymTxt = std::to_string(gymCount) + (gymCount == 1U ? " day" : " days");
         MakeLabel(calHdr, gymTxt.c_str(), theme_.LabelMuted(), &lv_font_montserrat_10);
 
@@ -377,8 +443,11 @@ private:
                 }
                 const bool isGym =
                     (gymMask & (1U << static_cast<unsigned>(dayNum - 1))) != 0U;
-                const bool isToday = (todayDay > 0U && dayNum == static_cast<int>(todayDay));
-                lv_obj_set_style_bg_color(cell, lv_color_hex(0x0A84FFU), LV_PART_MAIN);
+                const bool isToday =
+                    (visibleToday > 0U && dayNum == static_cast<int>(visibleToday));
+                lv_obj_set_style_bg_color(
+                    cell, lv_color_hex(theme_.IsLightMode() ? 0x0066CCU : 0x0A84FFU),
+                    LV_PART_MAIN);
                 lv_obj_set_style_bg_opa(
                     cell, static_cast<lv_opa_t>(isGym ? LV_OPA_COVER : LV_OPA_TRANSP),
                     LV_PART_MAIN);
@@ -418,7 +487,8 @@ private:
 
         lv_obj_t* sLeft = MakeRow(streakCard, 5, LV_FLEX_ALIGN_START);
         lv_obj_set_width(sLeft, LV_SIZE_CONTENT);
-        CreateMediaIcon(sLeft, MediaIcon::Flame, 0xFF7A1AU, isQvga ? 12 : 16);
+        CreateMediaIcon(sLeft, MediaIcon::Flame,
+                        theme_.IsLightMode() ? 0xEA580CU : 0xFF7A1AU, isQvga ? 12 : 16);
         const std::string streakTxt =
             std::to_string(streakWks) + (streakWks == 1U ? " wk streak" : " wk streak");
         MakeLabel(sLeft, streakTxt.c_str(), theme_.LabelPrimary(),
@@ -451,6 +521,15 @@ private:
         SetFocusIndex(savedFocus_);
     }
 
+    enum class CalFocus : uint8_t { None, Prev, Next };
+
+    static void ShiftMonthBack(int curYear, unsigned curMonth, int back,
+                               int& outYear, unsigned& outMonth) {
+        const int total = curYear * 12 + static_cast<int>(curMonth - 1U) - back;
+        outYear = (total >= 0) ? (total / 12) : ((total - 11) / 12);
+        outMonth = static_cast<unsigned>(total - outYear * 12) + 1U;
+    }
+
     WorkbenchTheme& theme_;
     const SettingsViewState& settings_;
     std::function<int16_t()> getLocalTzOffset_;
@@ -460,8 +539,12 @@ private:
     lv_obj_t* root_ = nullptr;
     lv_group_t* group_ = nullptr;
     lv_obj_t* resumeSubLbl_ = nullptr;
+    lv_obj_t* calPrevBtn_ = nullptr;
+    lv_obj_t* calNextBtn_ = nullptr;
     std::vector<lv_obj_t*> focusables_;
     std::size_t savedFocus_ = 0U;
+    int monthsBack_ = 0;
+    CalFocus pendingCalFocus_ = CalFocus::None;
     bool pendingRebuild_ = false;
     bool pendingNav_ = false;
     WorkoutRoute pendingRoute_ = WorkoutRoute::Hub;

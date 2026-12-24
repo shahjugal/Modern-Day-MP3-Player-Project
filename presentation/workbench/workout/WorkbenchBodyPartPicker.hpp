@@ -9,6 +9,7 @@
 
 #include "application/workout/WorkoutService.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
+#include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/WorkbenchTheme.hpp"
 #include "workbench/workout/WorkbenchBodyPartIcons.hpp"
 #include "workbench/workout/WorkbenchWorkoutUiHelpers.hpp"
@@ -28,7 +29,38 @@ struct BodyPartPickerState {
     bool selectedAll = false;
     core::BodyPart selectedPart = core::BodyPart::Chest;
     std::size_t savedGridFocus = 0U;
+    bool suppressPageFlip = false;
 };
+
+struct PageFlipBinding {
+    BodyPartPickerState* state = nullptr;
+    uint8_t targetPage = 0U;
+    std::size_t targetFocus = 0U;
+    std::function<void()> onNeedRebuild;
+};
+
+inline void PageFlipFocusCb(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_FOCUSED) {
+        return;
+    }
+    auto* b = static_cast<PageFlipBinding*>(lv_event_get_user_data(e));
+    if (b == nullptr || b->state == nullptr || b->state->suppressPageFlip) {
+        return;
+    }
+    b->state->suppressPageFlip = true;
+    b->state->page = b->targetPage;
+    b->state->savedGridFocus = b->targetFocus;
+    if (b->onNeedRebuild) {
+        b->onNeedRebuild();
+    }
+}
+
+inline void PageFlipDeleteCb(lv_event_t* e) {
+    if (lv_event_get_code(e) != LV_EVENT_DELETE) {
+        return;
+    }
+    delete static_cast<PageFlipBinding*>(lv_event_get_user_data(e));
+}
 
 inline std::vector<BodyPartTileSpec> BuildBodyPartTiles(const core::WorkoutService& service) {
     std::vector<BodyPartTileSpec> tiles;
@@ -54,7 +86,8 @@ inline std::vector<BodyPartTileSpec> BuildBodyPartTiles(const core::WorkoutServi
 inline void PopulateBodyPartPicker(
     lv_obj_t* host, const WorkbenchTheme& theme, const core::DisplayProfile& profile,
     const core::WorkoutService& service, BodyPartPickerState& st,
-    const char* actionTag,
+    const char* actionTag, MediaIcon actionIcon,
+    lv_group_t* group,
     std::function<void()> onNeedRebuild,
     std::function<void(const std::string& exId)> onPickExercise,
     std::function<void()> onCancel,
@@ -79,45 +112,41 @@ inline void PopulateBodyPartPicker(
         lv_obj_t* hdr = MakeRow(host, 6, LV_FLEX_ALIGN_SPACE_BETWEEN);
         lv_obj_t* title = MakeLabel(hdr, "Select Body Part", theme.LabelPrimary(),
                                     theme.ScaleFont(isWide ? &lv_font_montserrat_16
-                                                            : &lv_font_montserrat_12));
+                                                           : &lv_font_montserrat_12));
         lv_obj_set_flex_grow(title, 1);
 
-        // Clean pager controls (< 1/2 >) — registered AFTER tiles so focus lands on Chest first.
+        // Crisp SDF chevron pager indicator (touch/mouse clickable; rotary auto-flips at page edges).
         lv_obj_t* pager = MakeRow(hdr, 4, LV_FLEX_ALIGN_END);
         lv_obj_set_width(pager, LV_SIZE_CONTENT);
-        std::vector<lv_obj_t*> pagerBtns;
-        auto makePgBtn = [&](const char* txt, uint8_t targetPage, bool enabled) {
+        auto makePgBtn = [&](MediaIcon icon, uint8_t targetPage, bool enabled) {
             lv_obj_t* btn = lv_button_create(pager);
             lv_obj_set_size(btn, isQvga ? 22 : 28, isQvga ? 20 : 24);
             lv_obj_set_style_radius(btn, 6, LV_PART_MAIN);
             lv_obj_set_style_pad_all(btn, 0, LV_PART_MAIN);
             lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
             lv_obj_add_style(btn, theme.ContentCard(), LV_PART_MAIN);
-            theme.ApplyFocusable(btn);
-            lv_obj_t* l = lv_label_create(btn);
-            lv_label_set_text(l, txt);
-            lv_obj_set_style_text_color(
-                l, lv_color_hex(enabled ? theme.TextHex() : theme.MutedHex()), LV_PART_MAIN);
-            lv_obj_set_style_text_font(l, &lv_font_montserrat_10, LV_PART_MAIN);
-            lv_obj_center(l);
+            lv_obj_t* ic = CreateMediaIcon(
+                btn, icon, enabled ? theme.TextHex() : theme.MutedHex(), isQvga ? 11 : 13);
+            lv_obj_center(ic);
             if (enabled) {
                 BindClick(btn, [&st, targetPage, onNeedRebuild]() {
+                    st.suppressPageFlip = true;
                     st.page = targetPage;
                     st.savedGridFocus = 0U;
                     if (onNeedRebuild) onNeedRebuild();
                 });
-                pagerBtns.push_back(btn);
             } else {
                 lv_obj_set_clickable(btn, false);
                 lv_obj_set_style_opa(btn, 110U, LV_PART_MAIN);
             }
         };
         if (pageCount > 1U) {
-            makePgBtn("<", st.page > 0U ? static_cast<uint8_t>(st.page - 1U) : 0U, st.page > 0U);
+            makePgBtn(MediaIcon::ChevronLeft,
+                      st.page > 0U ? static_cast<uint8_t>(st.page - 1U) : 0U, st.page > 0U);
             const std::string pgTxt =
                 std::to_string(st.page + 1U) + "/" + std::to_string(pageCount);
             MakeLabel(pager, pgTxt.c_str(), theme.LabelMuted(), &lv_font_montserrat_10);
-            makePgBtn(">",
+            makePgBtn(MediaIcon::ChevronRight,
                       st.page + 1U < pageCount ? static_cast<uint8_t>(st.page + 1U) : st.page,
                       st.page + 1U < pageCount);
         }
@@ -184,20 +213,60 @@ inline void PopulateBodyPartPicker(
                 outFocusables.push_back(tile);
             }
         }
-        for (lv_obj_t* pb : pagerBtns) {
-            outFocusables.push_back(pb);
+
+        if (group != nullptr) {
+            auto makeSentinel = [&](uint8_t targetPage, std::size_t targetFocus) {
+                lv_obj_t* s = lv_obj_create(host);
+                lv_obj_set_ignore_layout(s, true);
+                lv_obj_set_pos(s, -200, -200);
+                lv_obj_set_size(s, 1, 1);
+                lv_obj_set_style_bg_opa(s, LV_OPA_TRANSP, LV_PART_MAIN);
+                lv_obj_set_style_border_width(s, 0, LV_PART_MAIN);
+                lv_obj_set_clickable(s, false);
+                auto* b = new PageFlipBinding{&st, targetPage, targetFocus, onNeedRebuild};
+                lv_obj_add_event_cb(s, &PageFlipFocusCb, LV_EVENT_FOCUSED, b);
+                lv_obj_add_event_cb(s, &PageFlipDeleteCb, LV_EVENT_DELETE, b);
+                return s;
+            };
+
+            // Suppress sentinel callbacks while rebuilding group (LVGL auto-focuses first added obj).
+            st.suppressPageFlip = true;
+            lv_group_remove_all_objs(group);
+            lv_group_set_wrap(group, pageCount <= 1U);
+            if (pageCount > 1U && st.page > 0U) {
+                const std::size_t prevStart = static_cast<std::size_t>(st.page - 1U) * 6U;
+                const std::size_t prevEnd = std::min(prevStart + 6U, tiles.size());
+                const std::size_t prevLastIdx = (prevEnd > prevStart) ? (prevEnd - prevStart - 1U) : 0U;
+                lv_group_add_obj(group,
+                                 makeSentinel(static_cast<uint8_t>(st.page - 1U), prevLastIdx));
+            }
+            for (lv_obj_t* t : outFocusables) {
+                lv_group_add_obj(group, t);
+            }
+            if (pageCount > 1U && st.page + 1U < pageCount) {
+                lv_group_add_obj(group, makeSentinel(static_cast<uint8_t>(st.page + 1U), 0U));
+            }
+            if (!outFocusables.empty()) {
+                const std::size_t f = std::min(st.savedGridFocus, outFocusables.size() - 1U);
+                st.savedGridFocus = f;
+                lv_group_focus_obj(outFocusables[f]);
+            }
+            st.suppressPageFlip = false;
         }
         (void)onCancel;
         return;
     }
 
     // Exercise list view for selected body part (or All A-Z).
+    st.suppressPageFlip = false;
     MakeScrollBody(host, theme, isQvga ? 6 : (isWide ? 14 : 10), isQvga ? 4 : 6);
     lv_obj_t* hdr = MakeRow(host, 6, LV_FLEX_ALIGN_SPACE_BETWEEN);
-    MakePillBtn(hdr, theme, "< Groups", false, false, [&st, onNeedRebuild]() {
-        st.showingList = false;
-        if (onNeedRebuild) onNeedRebuild();
-    }, outFocusables, isQvga);
+    MakeIconPillBtn(hdr, theme, MediaIcon::ChevronLeft, "Groups", false, false,
+                    [&st, onNeedRebuild]() {
+                        st.showingList = false;
+                        if (onNeedRebuild) onNeedRebuild();
+                    },
+                    outFocusables, isQvga);
 
     const char* titleTxt = st.selectedAll ? "All Exercises" : core::BodyPartLabel(st.selectedPart);
     lv_obj_t* ttl = MakeLabel(hdr, titleTxt, theme.LabelPrimary(),
@@ -210,35 +279,42 @@ inline void PopulateBodyPartPicker(
                                      : service.QueryExercisesByBodyPart(st.selectedPart);
     if (list.empty()) {
         MakeBannerCard(host, theme, "No exercises in this group yet.", theme.MutedHex());
-        return;
+    } else {
+        const bool showMuscleHeaders =
+            !st.selectedAll &&
+            (st.selectedPart == core::BodyPart::Back || st.selectedPart == core::BodyPart::Legs ||
+             st.selectedPart == core::BodyPart::Other);
+        std::string lastMuscle;
+        for (const core::ExerciseDef* ex : list) {
+            if (ex == nullptr) continue;
+            if (showMuscleHeaders && ex->primaryMuscle != lastMuscle) {
+                lastMuscle = ex->primaryMuscle;
+                MakeLabel(host, FormatMuscleName(lastMuscle).c_str(), theme.LabelAccent(),
+                          &lv_font_montserrat_10);
+            }
+            const char* badge = core::ExerciseTypeBadge(ex->type);
+            std::string right = (badge[0] != '\0') ? std::string(badge) : "";
+            const bool hasTag = (actionTag != nullptr && actionTag[0] != '\0');
+            if (hasTag) {
+                right = right.empty() ? std::string(actionTag) : (right + "  " + actionTag);
+            } else if (st.selectedAll && right.empty()) {
+                right = FormatMuscleName(ex->primaryMuscle);
+            }
+            const std::string exId = ex->id;
+            MakeActionRow(host, theme, ex->title.c_str(), right,
+                          hasTag ? theme.AccentTextHex() : theme.MutedHex(),
+                          [exId, onPickExercise]() {
+                              if (onPickExercise) onPickExercise(exId);
+                          },
+                          outFocusables, isQvga, hasTag ? actionIcon : MediaIcon::Count);
+        }
     }
-    const bool showMuscleHeaders =
-        !st.selectedAll &&
-        (st.selectedPart == core::BodyPart::Back || st.selectedPart == core::BodyPart::Legs ||
-         st.selectedPart == core::BodyPart::Other);
-    std::string lastMuscle;
-    for (const core::ExerciseDef* ex : list) {
-        if (ex == nullptr) continue;
-        if (showMuscleHeaders && ex->primaryMuscle != lastMuscle) {
-            lastMuscle = ex->primaryMuscle;
-            MakeLabel(host, FormatMuscleName(lastMuscle).c_str(), theme.LabelAccent(),
-                      &lv_font_montserrat_10);
+    if (group != nullptr) {
+        lv_group_set_wrap(group, true);
+        ReplaceGroup(group, outFocusables);
+        if (!outFocusables.empty()) {
+            lv_group_focus_obj(outFocusables.front());
         }
-        const char* badge = core::ExerciseTypeBadge(ex->type);
-        std::string right = (badge[0] != '\0') ? std::string(badge) : "";
-        if (actionTag != nullptr && actionTag[0] != '\0') {
-            right = right.empty() ? std::string(actionTag) : (right + "  " + actionTag);
-        } else if (st.selectedAll && right.empty()) {
-            right = FormatMuscleName(ex->primaryMuscle);
-        }
-        const std::string exId = ex->id;
-        MakeActionRow(host, theme, ex->title.c_str(), right,
-                      (actionTag != nullptr && actionTag[0] != '\0') ? theme.AccentTextHex()
-                                                                     : theme.MutedHex(),
-                      [exId, onPickExercise]() {
-                          if (onPickExercise) onPickExercise(exId);
-                      },
-                      outFocusables, isQvga);
     }
 }
 

@@ -133,6 +133,7 @@ public:
     }
 
     void DestroyView() override {
+        picker_.suppressPageFlip = true;
         ClearWidgetPtrs();
         root_ = nullptr;
         if (group_ != nullptr && lv_is_initialized()) {
@@ -313,6 +314,7 @@ private:
         editAnchor_ = nullptr;
         elapsedLbl_ = nullptr;
         restTimeLbl_ = nullptr;
+        restArc_ = nullptr;
         stepHintLbl_ = nullptr;
     }
 
@@ -455,6 +457,14 @@ private:
                 restTimeLbl_,
                 lv_color_hex(active ? theme_.AccentTextHex() : theme_.MutedHex()),
                 LV_PART_MAIN);
+        }
+        if (restArc_ != nullptr) {
+            const bool active = service_.IsRestActive();
+            const uint32_t dur = std::max<uint32_t>(1U, service_.RestDurationMs());
+            const uint32_t rem = active ? std::min(service_.RestRemainingMs(), dur) : 0U;
+            const int32_t val =
+                static_cast<int32_t>((static_cast<uint64_t>(rem) * 1000ULL) / dur);
+            lv_arc_set_value(restArc_, val);
         }
         if (editTarget_ != EditTarget::None && editAnchor_ != nullptr) {
             const auto& cp = service_.Active();
@@ -653,8 +663,9 @@ private:
             return;
         }
         if (showPicker_) {
+            // PopulateBodyPartPicker manages group_ directly (including page-edge sentinels).
             PopulateBodyPartPicker(
-                root_, theme_, profile_, service_, picker_, "+ Insert",
+                root_, theme_, profile_, service_, picker_, "Insert", MediaIcon::Plus, group_,
                 [this]() { RequestRebuild(FocusToken::Picker, 0, 0); },
                 [this](const std::string& exId) { PickExerciseFromPopup(exId); },
                 [this]() {
@@ -662,8 +673,6 @@ private:
                     RequestRebuild(FocusToken::PlusBtn, 0, 0);
                 },
                 focusables_);
-            ReplaceGroup(group_, focusables_);
-            SetFocusIndex(picker_.showingList ? 0U : picker_.savedGridFocus);
             return;
         }
 
@@ -689,9 +698,10 @@ private:
         lv_obj_set_flex_align(root_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         lv_obj_set_scrollable(root_, false);
 
+        const bool isNarrow = (profile_.width <= 340U);
         lv_obj_t* leftPane = MakeCol(root_, isQvga ? 3 : 6);
         lv_obj_set_size(leftPane, LV_PCT(72), LV_PCT(100));
-        lv_obj_set_style_pad_all(leftPane, isQvga ? 4 : (isWide ? 10 : 6), LV_PART_MAIN);
+        lv_obj_set_style_pad_all(leftPane, isNarrow ? 4 : (isWide ? 10 : 6), LV_PART_MAIN);
         lv_obj_set_style_border_width(leftPane, 1, LV_PART_MAIN);
         lv_obj_set_style_border_side(leftPane, LV_BORDER_SIDE_RIGHT, LV_PART_MAIN);
         lv_obj_set_style_border_color(leftPane, lv_color_hex(theme_.BorderHex()), LV_PART_MAIN);
@@ -699,21 +709,22 @@ private:
 
         lv_obj_t* rightPane = MakeCol(root_, isQvga ? 3 : 8);
         lv_obj_set_size(rightPane, LV_PCT(28), LV_PCT(100));
-        lv_obj_set_style_pad_hor(rightPane, isQvga ? 3 : (isWide ? 10 : 5), LV_PART_MAIN);
-        lv_obj_set_style_pad_ver(rightPane, isQvga ? 4 : (isWide ? 12 : 6), LV_PART_MAIN);
+        lv_obj_set_style_pad_hor(rightPane, isNarrow ? 3 : (isWide ? 10 : 5), LV_PART_MAIN);
+        lv_obj_set_style_pad_ver(rightPane, isQvga ? 8 : (isWide ? 14 : 8), LV_PART_MAIN);
         lv_obj_set_flex_align(rightPane, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
 
         // ---- Left Top (~20%): <  Exercise Name  +  > ----
-        lv_obj_t* exHdr = MakeRow(leftPane, isQvga ? 2 : 5, LV_FLEX_ALIGN_SPACE_BETWEEN);
+        lv_obj_t* exHdr = MakeRow(leftPane, isNarrow ? 2 : 5, LV_FLEX_ALIGN_SPACE_BETWEEN);
         lv_obj_set_height(exHdr, isQvga ? 26 : (isWide ? 36 : 30));
 
         const bool hasPrev = (lastExCount_ > 0U && lastExIdx_ > 0U);
         const bool hasNext = (lastExCount_ > 0U && lastExIdx_ + 1U < lastExCount_);
-        auto makeNavBtn = [&](const char* txt, bool visible, bool isPlus,
+        auto makeNavBtn = [&](MediaIcon icon, bool visible, bool isPlus,
                               std::function<void()> onClick, bool recordPlus = false) {
             lv_obj_t* b = lv_button_create(exHdr);
-            lv_obj_set_size(b, isQvga ? 20 : (isWide ? 30 : 24), isQvga ? 22 : (isWide ? 30 : 26));
+            lv_obj_set_size(b, isNarrow ? 21 : (isWide ? 30 : 24),
+                            isQvga ? 22 : (isWide ? 30 : 26));
             lv_obj_set_style_radius(b, isPlus ? LV_RADIUS_CIRCLE : 5, LV_PART_MAIN);
             lv_obj_set_style_pad_all(b, 0, LV_PART_MAIN);
             lv_obj_set_style_shadow_width(b, 0, LV_PART_MAIN);
@@ -730,13 +741,10 @@ private:
                 lv_obj_add_style(b, theme_.ContentCard(), LV_PART_MAIN);
                 theme_.ApplyFocusable(b);
             }
-            lv_obj_t* l = lv_label_create(b);
-            lv_label_set_text(l, txt);
-            lv_obj_set_style_text_color(
-                l, lv_color_hex(isPlus ? theme_.OnAccentTextHex() : theme_.TextHex()),
-                LV_PART_MAIN);
-            lv_obj_set_style_text_font(l, &lv_font_montserrat_12, LV_PART_MAIN);
-            lv_obj_center(l);
+            lv_obj_t* ic = CreateMediaIcon(
+                b, icon, isPlus ? theme_.OnAccentTextHex() : theme_.TextHex(),
+                isQvga ? 11 : (isWide ? 15 : 13));
+            lv_obj_center(ic);
             BindClick(b, std::move(onClick));
             if (recordPlus && focusToken_ == FocusToken::PlusBtn) {
                 rowFocusObj_ = b;
@@ -745,7 +753,7 @@ private:
             return b;
         };
 
-        makeNavBtn("<", hasPrev, false, [this]() {
+        makeNavBtn(MediaIcon::ChevronLeft, hasPrev, false, [this]() {
             trashRowIdx_ = -1;
             cellMode_ = false;
             if (templateMode_) {
@@ -767,13 +775,13 @@ private:
         lv_obj_set_flex_grow(titleLbl, 1);
         lv_obj_set_style_text_align(titleLbl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
 
-        makeNavBtn("+", true, true, [this]() {
+        makeNavBtn(MediaIcon::Plus, true, true, [this]() {
             showPicker_ = true;
             picker_.showingList = false;
             RequestRebuild(FocusToken::Picker, 0, 0);
         }, true);
 
-        makeNavBtn(">", hasNext, false, [this]() {
+        makeNavBtn(MediaIcon::ChevronRight, hasNext, false, [this]() {
             trashRowIdx_ = -1;
             cellMode_ = false;
             if (templateMode_) {
@@ -799,10 +807,10 @@ private:
             lv_obj_add_style(h, theme_.LabelMuted(), LV_PART_MAIN);
             lv_obj_set_style_text_font(h, &lv_font_montserrat_10, LV_PART_MAIN);
         };
-        const int32_t colNumW = isQvga ? 16 : 24;
-        const int32_t colTypeW = isQvga ? 28 : (isWide ? 56 : 36);
-        const int32_t colRepsW = isQvga ? 32 : (isWide ? 58 : 42);
-        const int32_t colChkW = isQvga ? 24 : 34;
+        const int32_t colNumW = isNarrow ? 16 : 24;
+        const int32_t colTypeW = isNarrow ? 28 : (isWide ? 56 : 36);
+        const int32_t colRepsW = isNarrow ? 32 : (isWide ? 58 : 42);
+        const int32_t colChkW = isNarrow ? 24 : 34;
         addHdr("#", colNumW, false);
         if (isWide && !templateMode_) addHdr("PREV", 64, false);
         addHdr("TYP", colTypeW, false);
@@ -857,7 +865,7 @@ private:
 
                 lv_obj_t* rowBtn = lv_button_create(list);
                 lv_obj_set_size(rowBtn, LV_PCT(100), isQvga ? 28 : 34);
-                lv_obj_set_style_radius(rowBtn, 6, LV_PART_MAIN);
+                lv_obj_set_style_radius(rowBtn, isQvga ? 7 : 10, LV_PART_MAIN);
                 lv_obj_set_style_pad_hor(rowBtn, 4, LV_PART_MAIN);
                 lv_obj_set_style_pad_ver(rowBtn, 2, LV_PART_MAIN);
                 lv_obj_set_style_pad_column(rowBtn, 2, LV_PART_MAIN);
@@ -926,17 +934,28 @@ private:
 
                 const uint32_t dimTxt = isDone ? theme_.MutedHex() : theme_.TextHex();
                 const uint32_t typeBg =
-                    (stType == core::SetType::Warmup)
-                        ? 0x452A0AU
-                        : (stType == core::SetType::Dropset ? 0x2E2249U
-                                                            : (stType == core::SetType::Failure
-                                                                   ? 0x471B1EU
-                                                                   : theme_.AccentSoftHex()));
+                    theme_.IsLightMode()
+                        ? ((stType == core::SetType::Warmup)
+                               ? 0xFEF3C7U
+                               : (stType == core::SetType::Dropset
+                                      ? 0xEDE9FEU
+                                      : (stType == core::SetType::Failure
+                                             ? 0xFEE2E2U
+                                             : theme_.AccentSoftHex())))
+                        : ((stType == core::SetType::Warmup)
+                               ? 0x452A0AU
+                               : (stType == core::SetType::Dropset
+                                      ? 0x2E2249U
+                                      : (stType == core::SetType::Failure
+                                             ? 0x471B1EU
+                                             : theme_.AccentSoftHex())));
                 const uint32_t typeTxt =
                     (stType == core::SetType::Warmup)
                         ? theme_.WarningTextHex()
-                        : (stType == core::SetType::Failure ? theme_.DangerTextHex()
-                                                            : theme_.AccentTextHex());
+                        : (stType == core::SetType::Dropset
+                               ? (theme_.IsLightMode() ? 0x6D28D9U : 0xC4B5FDU)
+                               : (stType == core::SetType::Failure ? theme_.DangerTextHex()
+                                                                   : theme_.AccentTextHex()));
                 const char* tStr = isWide ? SetTypeWideLabel(stType) : SetTypeShort(stType);
                 const std::string wtStr = FormatWeightCompact(weightG, metric, exType, isWide);
                 const std::string repStr = std::to_string(reps);
@@ -944,8 +963,7 @@ private:
                 // Col 0: Type
                 lv_obj_t* typeBtn = MakeCellButton(
                     rowBtn, tStr, colTypeW, false, isDone, isQvga,
-                    isDone ? theme_.MutedHex() : typeTxt,
-                    theme_.IsLightMode() ? 0xE2E8F0U : typeBg, !isDone, thisCellMode,
+                    isDone ? theme_.MutedHex() : typeTxt, typeBg, !isDone, thisCellMode,
                     [this, si]() {
                         if (templateMode_) {
                             auto& s = draft_.exercises[draftExIdx_].sets[si];
@@ -1068,11 +1086,16 @@ private:
                 lv_obj_set_style_shadow_width(addSet, 0, LV_PART_MAIN);
                 lv_obj_set_scroll_on_focus(addSet, true);
                 theme_.ApplyFocusable(addSet);
+                lv_obj_set_flex_flow(addSet, LV_FLEX_FLOW_ROW);
+                lv_obj_set_flex_align(addSet, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                                      LV_FLEX_ALIGN_CENTER);
+                lv_obj_set_style_pad_column(addSet, 4, LV_PART_MAIN);
+                CreateMediaIcon(addSet, MediaIcon::Plus, theme_.AccentTextHex(),
+                                isQvga ? 10 : 12);
                 lv_obj_t* al = lv_label_create(addSet);
-                lv_label_set_text(al, "+ Add New Set");
+                lv_label_set_text(al, "Add New Set");
                 lv_obj_set_style_text_color(al, lv_color_hex(theme_.AccentTextHex()), LV_PART_MAIN);
                 lv_obj_set_style_text_font(al, &lv_font_montserrat_10, LV_PART_MAIN);
-                lv_obj_center(al);
                 BindClick(addSet, [this]() {
                     trashRowIdx_ = -1;
                     cellMode_ = false;
@@ -1218,9 +1241,44 @@ private:
             BindClick(cancelBtn, [this]() { pendingExit_ = true; });
             focusables_.push_back(cancelBtn);
         } else {
-            // Active Mode Right Pane: Rest countdown, -step | Skip | +step, Pause, Finish, HH:MM:SS
-            lv_obj_t* restBox = MakeCol(rightPane, 1, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_width(restBox, LV_PCT(100));
+            // Active Mode Right Pane: circular grey-accent rest ring, -step | Skip | +step, Pause, Finish, HH:MM:SS
+            const int32_t ringSz = isQvga ? 70 : (isWide ? 132 : (isNarrow ? 74 : 96));
+            const int32_t arcW = isQvga ? 5 : (isWide ? 8 : (isNarrow ? 5 : 6));
+            lv_obj_t* ringWrap = lv_obj_create(rightPane);
+            lv_obj_set_size(ringWrap, ringSz, ringSz);
+            lv_obj_set_style_bg_opa(ringWrap, LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_obj_set_style_border_width(ringWrap, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(ringWrap, 0, LV_PART_MAIN);
+            lv_obj_set_scrollable(ringWrap, false);
+            lv_obj_set_clickable(ringWrap, false);
+
+            restArc_ = lv_arc_create(ringWrap);
+            lv_obj_set_size(restArc_, ringSz, ringSz);
+            lv_obj_center(restArc_);
+            lv_arc_set_rotation(restArc_, 270);
+            lv_arc_set_bg_angles(restArc_, 0, 360);
+            lv_arc_set_range(restArc_, 0, 1000);
+            lv_obj_remove_style(restArc_, nullptr, LV_PART_KNOB);
+            lv_obj_set_clickable(restArc_, false);
+            lv_obj_set_style_arc_width(restArc_, arcW, LV_PART_MAIN);
+            lv_obj_set_style_arc_width(restArc_, arcW, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(
+                restArc_, lv_color_hex(theme_.IsLightMode() ? 0xCBD5E1U : 0x334155U),
+                LV_PART_MAIN);
+            lv_obj_set_style_arc_color(restArc_, lv_color_hex(theme_.AccentHex()),
+                                       LV_PART_INDICATOR);
+            lv_obj_set_style_arc_rounded(restArc_, true, LV_PART_INDICATOR);
+            {
+                const uint32_t dur = std::max<uint32_t>(1U, service_.RestDurationMs());
+                const uint32_t rem =
+                    lastRestActive_ ? std::min(service_.RestRemainingMs(), dur) : 0U;
+                lv_arc_set_value(
+                    restArc_, static_cast<int32_t>((static_cast<uint64_t>(rem) * 1000ULL) / dur));
+            }
+
+            lv_obj_t* restBox = MakeCol(ringWrap, 0, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_size(restBox, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_center(restBox);
             MakeLabel(restBox, "REST", theme_.LabelMuted(), &lv_font_montserrat_10);
             restTimeLbl_ = lv_label_create(restBox);
             lv_label_set_text(restTimeLbl_,
@@ -1230,7 +1288,9 @@ private:
                 lv_color_hex(lastRestActive_ ? theme_.AccentTextHex() : theme_.MutedHex()),
                 LV_PART_MAIN);
             lv_obj_set_style_text_font(
-                restTimeLbl_, isWide ? &lv_font_montserrat_28 : &lv_font_montserrat_18,
+                restTimeLbl_,
+                isWide ? &lv_font_montserrat_24
+                       : (isNarrow ? &lv_font_montserrat_14 : &lv_font_montserrat_18),
                 LV_PART_MAIN);
             if (isWide) {
                 stepHintLbl_ = MakeLabel(restBox, fineStep_ ? "FINE" : "STD",
@@ -1278,7 +1338,7 @@ private:
 
             lv_obj_t* pauseBtn = lv_button_create(rightPane);
             lv_obj_set_size(pauseBtn, LV_PCT(100), isQvga ? 24 : 32);
-            lv_obj_set_style_radius(pauseBtn, 6, LV_PART_MAIN);
+            lv_obj_set_style_radius(pauseBtn, isQvga ? 7 : 10, LV_PART_MAIN);
             lv_obj_add_style(pauseBtn, theme_.ContentCard(), LV_PART_MAIN);
             theme_.ApplyFocusable(pauseBtn);
             lv_obj_t* pl = lv_label_create(pauseBtn);
@@ -1298,7 +1358,7 @@ private:
 
             lv_obj_t* finBtn = lv_button_create(rightPane);
             lv_obj_set_size(finBtn, LV_PCT(100), isQvga ? 24 : 34);
-            lv_obj_set_style_radius(finBtn, 6, LV_PART_MAIN);
+            lv_obj_set_style_radius(finBtn, isQvga ? 7 : 10, LV_PART_MAIN);
             lv_obj_set_style_bg_color(finBtn, lv_color_hex(WorkbenchColors::kSuccess),
                                       LV_PART_MAIN);
             lv_obj_set_style_bg_opa(finBtn, LV_OPA_COVER, LV_PART_MAIN);
@@ -1342,8 +1402,10 @@ private:
 
         if (cellMode_ && !cellFocusables_.empty()) {
             // Option A Drill-In: lock rotary wheel strictly inside the drilled-in row's cells.
+            lv_group_set_wrap(group_, true);
             ReplaceGroup(group_, cellFocusables_);
         } else {
+            lv_group_set_wrap(group_, true);
             ReplaceGroup(group_, focusables_);
         }
         if (rowFocusObj_ != nullptr && group_ != nullptr) {
@@ -1373,6 +1435,7 @@ private:
     lv_obj_t* editAnchor_ = nullptr;
     lv_obj_t* elapsedLbl_ = nullptr;
     lv_obj_t* restTimeLbl_ = nullptr;
+    lv_obj_t* restArc_ = nullptr;
     lv_obj_t* stepHintLbl_ = nullptr;
 
     SubMode subMode_ = SubMode::Log;
