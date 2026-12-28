@@ -1,5 +1,6 @@
 add_executable(modern_player_sim
     main.cpp
+    DesktopInputPolicy.cpp
 )
 
 target_link_libraries(modern_player_sim

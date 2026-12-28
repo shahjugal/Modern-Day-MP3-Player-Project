@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 
+#include "DesktopInputPolicy.hpp"
 #include "WindowsAudio.hpp"
 #include "WindowsClock.hpp"
 #include "WindowsDisplay.hpp"
@@ -62,27 +63,13 @@
 
 namespace {
 
+using namespace player::desktop;
 using namespace player::presentation;
 
 struct LiveStates {
     MusicViewState music{};
     WorkoutViewState workout = WorkoutViewState::CreateSeeded();
     SettingsViewState settings{};
-};
-
-struct PendingUiTasks {
-    bool styleSwitch = false;
-    player::core::UiStyle requestedStyle = player::core::UiStyle::Classic;
-    bool rebuildCache = false;
-    bool clearCache = false;
-    bool exportLogs = false;
-    bool clearLogs = false;
-    bool exportWorkoutJson = false;
-    bool exportWorkoutCsv = false;
-    bool cancelWorkoutExport = false;
-    bool powerOff = false;
-    bool powerOn = false;
-    std::string wakeToast;
 };
 
 int16_t GetLocalUtcOffsetMinutes() {
@@ -515,73 +502,6 @@ IStatusBar& ActivateUiChrome(player::core::UiStyle style, StatusBar& classicBar,
                                 : static_cast<IStatusBar&>(classicBar);
     navigator.SetStatusBar(active);
     return active;
-}
-
-bool IsWakeNavigationKey(player::platform::InputEvent event) {
-    using player::platform::InputEvent;
-    return event == InputEvent::RotateCW || event == InputEvent::RotateCCW ||
-           event == InputEvent::Select || event == InputEvent::SelectLong ||
-           event == InputEvent::Back || event == InputEvent::BackLong;
-}
-
-bool IsTransportOrVolumeEvent(player::platform::InputEvent event) {
-    using player::platform::InputEvent;
-    return event == InputEvent::PlayPause || event == InputEvent::Next ||
-           event == InputEvent::Prev || event == InputEvent::NextLong ||
-           event == InputEvent::PrevLong || event == InputEvent::VolUp ||
-           event == InputEvent::VolUpLong || event == InputEvent::VolDown ||
-           event == InputEvent::VolDownLong;
-}
-
-bool IsVolumeEvent(player::platform::InputEvent event) {
-    using player::platform::InputEvent;
-    return event == InputEvent::VolUp || event == InputEvent::VolUpLong ||
-           event == InputEvent::VolDown || event == InputEvent::VolDownLong;
-}
-
-bool InterceptPowerAndWake(player::platform::InputEvent event,
-                           player::platform::WindowsPowerManager& power, player::core::App& app,
-                           bool pocketKeyLock, PendingUiTasks& pending) {
-    using player::platform::InputEvent;
-    using player::platform::PowerState;
-    if (power.State() == PowerState::Off) {
-        if (event == InputEvent::PowerLong) {
-            pending.powerOn = true;
-        }
-        // Ignore PowerShort and every other key while powered off.
-        return true;
-    }
-    if (event == InputEvent::PowerShort) {
-        power.ToggleDisplay();
-        app.SetDisplayOn(power.IsDisplayOn());
-        return true;
-    }
-    if (event == InputEvent::PowerLong) {
-        power.RequestShutdown();
-        app.SetDisplayOn(false);
-        pending.powerOff = true;
-        return true;
-    }
-    if (!IsWakeNavigationKey(event)) {
-        return false;
-    }
-    const bool wasAsleep = !power.IsDisplayOn();
-    if (wasAsleep && pocketKeyLock) {
-        return true;
-    }
-    power.NotifyUserActivity();
-    app.SetDisplayOn(power.IsDisplayOn());
-    return wasAsleep;
-}
-
-void HandleGlobalTransport(player::platform::InputEvent event, MediaSessionRouter& mediaRouter,
-                           const player::core::SettingsManager& settingsManager,
-                           IStatusBar& activeBar) {
-    const int64_t seekMs =
-        static_cast<int64_t>(settingsManager.Get().music_seek_step_seconds) * 1000;
-    mediaRouter.Dispatch(event, seekMs);
-    const IMediaSession* session = mediaRouter.ActiveSession();
-    activeBar.SetPlaying(session != nullptr && session->IsPlaying());
 }
 
 std::string FormatHudTitle(const player::core::App& app,

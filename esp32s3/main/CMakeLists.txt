@@ -136,6 +136,7 @@ endif()
 idf_component_register(
     SRCS
         "app_main.cpp"
+        "QemuDebugBridge.cpp"
         ${CORE_SRCS}
         ${PRES_SRCS}
         ${ESP32_PLATFORM_SRCS}
