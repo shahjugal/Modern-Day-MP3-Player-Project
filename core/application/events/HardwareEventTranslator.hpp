@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "application/events/RawHwEvent.hpp"
@@ -59,10 +60,14 @@ private:
         uint64_t rawChangedMs = 0U;
     };
 
-    static int ButtonIndex(RawHwSource src);
-    void UpdateDetect(DetectState& st, bool rawActive, uint64_t nowMs);
+    static int ButtonIndex(RawHwSource source);
+    static bool DebounceDetectTransition(DetectState& detectState, uint64_t nowMs,
+                                         uint64_t debounceMs, bool& outNewStable);
+    static void TickSingleButton(ButtonState& button, uint64_t nowMs, uint64_t debounceMs,
+                                 uint64_t longPressMs, SystemBus& bus);
+    void UpdateDetect(DetectState& detectState, bool rawActive, uint64_t nowMs);
 
-    ButtonState buttons_[8]{};
+    std::array<ButtonState, 8> buttons_{};
     DetectState hpDetect_{};
     DetectState chargeDetect_{};
     DetectState sdDetect_{};

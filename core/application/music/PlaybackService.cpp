@@ -65,7 +65,6 @@ void PlaybackService::WakeWorker() {
 
 void PlaybackService::WorkerLoop() {
     while (true) {
-        bool should_pump = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             if (stop_worker_) {
@@ -77,35 +76,32 @@ void PlaybackService::WorkerLoop() {
                 });
                 continue;
             }
-            should_pump = true;
         }
-        if (should_pump) {
 #if defined(__cpp_exceptions)
-            try {
-                if (!PumpOnce()) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                }
-            } catch (const std::exception& ex) {
-                std::lock_guard<std::mutex> lock(mutex_);
-                CloseDecoderAndStreamLocked();
-                audio_output_.Stop();
-                audio_output_.ClearBuffer();
-                state_ = PlaybackState::Stopped;
-                last_error_ = std::string("Audio fault: ") + ex.what();
-            } catch (...) {
-                std::lock_guard<std::mutex> lock(mutex_);
-                CloseDecoderAndStreamLocked();
-                audio_output_.Stop();
-                audio_output_.ClearBuffer();
-                state_ = PlaybackState::Stopped;
-                last_error_ = "Audio fault: unknown error";
-            }
-#else
+        try {
             if (!PumpOnce()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
-#endif
+        } catch (const std::exception& ex) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            CloseDecoderAndStreamLocked();
+            audio_output_.Stop();
+            audio_output_.ClearBuffer();
+            state_ = PlaybackState::Stopped;
+            last_error_ = std::string("Audio fault: ") + ex.what();
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            CloseDecoderAndStreamLocked();
+            audio_output_.Stop();
+            audio_output_.ClearBuffer();
+            state_ = PlaybackState::Stopped;
+            last_error_ = "Audio fault: unknown error";
         }
+#else
+        if (!PumpOnce()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+#endif
     }
 }
 
@@ -141,28 +137,26 @@ bool PlaybackService::PlayQueue(const std::vector<uint32_t>& track_ids, std::siz
 }
 
 bool PlaybackService::ShuffleAll() {
-    std::vector<uint32_t> ids;
+    std::vector<uint32_t> trackIds;
     if (library_.IsUsingPagedIndex()) {
-        const uint32_t total = library_.GetIndexedTrackCount();
-        if (total == 0U) {
+        const uint32_t totalTracks = library_.GetIndexedTrackCount();
+        if (totalTracks == 0U) {
             std::lock_guard<std::mutex> lock(mutex_);
             last_error_ = "No tracks in library";
             return false;
         }
-        const uint32_t pick = std::min<uint32_t>(total, 500U);
-        ids.reserve(pick);
-        for (uint32_t i = 0; i < pick; ++i) {
-            const uint32_t idx = static_cast<uint32_t>(rng_() % total);
-            Track t{};
-            if (library_.ReadIndexedTrackAt(idx, t) &&
-                std::find(ids.begin(), ids.end(), t.id) == ids.end()) {
-                ids.push_back(t.id);
+        const uint32_t pickCount = std::min<uint32_t>(totalTracks, 500U);
+        trackIds.reserve(pickCount);
+        for (uint32_t pickIdx = 0U; pickIdx < pickCount; ++pickIdx) {
+            const uint32_t randomIdx = static_cast<uint32_t>(rng_() % totalTracks);
+            Track sampledTrack{};
+            const bool readOk = library_.ReadIndexedTrackAt(randomIdx, sampledTrack);
+            if (readOk &&
+                std::find(trackIds.begin(), trackIds.end(), sampledTrack.id) == trackIds.end()) {
+                trackIds.push_back(sampledTrack.id);
             }
         }
-        if (ids.empty()) {
-            return false;
-        }
-        return PlayQueue(ids, 0U, true);
+        return !trackIds.empty() && PlayQueue(trackIds, 0U, true);
     }
     const auto& songs = library_.ListAllSongs();
     if (songs.empty()) {
@@ -170,12 +164,12 @@ bool PlaybackService::ShuffleAll() {
         last_error_ = "No tracks in library";
         return false;
     }
-    ids.reserve(songs.size());
-    for (const Track& t : songs) {
-        ids.push_back(t.id);
+    trackIds.reserve(songs.size());
+    for (const Track& song : songs) {
+        trackIds.push_back(song.id);
     }
-    const std::size_t start = static_cast<std::size_t>(rng_() % ids.size());
-    return PlayQueue(ids, start, true);
+    const std::size_t startIndex = static_cast<std::size_t>(rng_() % trackIds.size());
+    return PlayQueue(trackIds, startIndex, true);
 }
 
 bool PlaybackService::JumpToQueueIndex(std::size_t index) {

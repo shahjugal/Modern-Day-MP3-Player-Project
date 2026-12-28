@@ -55,8 +55,9 @@ private:
         void* userCtx = nullptr;
     };
 
-    void UpdateStateFromEvent(const SystemEvent& ev);
-    void DispatchOne(const SystemEvent& ev);
+    void UpdateStateFromEvent(const SystemEvent& event);
+    void DispatchOne(const SystemEvent& event);
+    bool TryCoalesceBatteryEvent(const SystemEvent& event);
     bool EvictNewestNonCritical();
 
     std::array<ListenerEntry, kMaxListeners> listeners_{};

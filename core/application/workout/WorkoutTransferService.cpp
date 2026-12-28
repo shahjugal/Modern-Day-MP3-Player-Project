@@ -315,18 +315,22 @@ ExportStepResult WorkoutTransferService::StepExport() {
     }
 
     if (exportCursor_ < exportQueue_.size()) {
-        WorkoutSession s{};
-        if (store_.LoadSessionByFileName(exportQueue_[exportCursor_].fileName, s) ==
-            platform::StorageError::Ok) {
+        WorkoutSession session{};
+        const bool loaded =
+            store_.LoadSessionByFileName(exportQueue_[exportCursor_].fileName, session) ==
+            platform::StorageError::Ok;
+        if (loaded) {
             std::string chunk;
             if (exportKind_ == ExportKind::Json) {
-                if (!exportFirstItem_) chunk.push_back(',');
+                chunk = exportFirstItem_ ? std::string{} : std::string(",");
                 exportFirstItem_ = false;
-                WorkoutStore::SerializeWorkoutJson(chunk, s);
+                WorkoutStore::SerializeWorkoutJson(chunk, session);
             } else {
-                chunk = FormatSessionCsvRows(s, exportMetric_);
+                chunk = FormatSessionCsvRows(session, exportMetric_);
             }
-            if (!WriteChunk(chunk, res)) return res;
+            if (!WriteChunk(chunk, res)) {
+                return res;
+            }
         }
         ++exportCursor_;
         const uint32_t pct =
@@ -336,8 +340,8 @@ ExportStepResult WorkoutTransferService::StepExport() {
         return res;
     }
 
-    if (exportKind_ == ExportKind::Json) {
-        if (!WriteChunk("]}", res)) return res;
+    if (exportKind_ == ExportKind::Json && !WriteChunk("]}", res)) {
+        return res;
     }
     const auto commitErr = exportStream_->Commit();
     exportStream_.reset();

@@ -129,4 +129,51 @@ std::string FormatShortDate(uint64_t epochSecUtc) {
     return buf;
 }
 
+void AppendJsonEscapedString(std::string& outJson, const std::string& input) {
+    outJson.push_back('"');
+    for (const unsigned char ch : input) {
+        switch (ch) {
+            case '"': outJson += "\\\""; break;
+            case '\\': outJson += "\\\\"; break;
+            case '\b': outJson += "\\b"; break;
+            case '\f': outJson += "\\f"; break;
+            case '\n': outJson += "\\n"; break;
+            case '\r': outJson += "\\r"; break;
+            case '\t': outJson += "\\t"; break;
+            default:
+                if (ch < 0x20U) {
+                    char escapeBuf[7]{};
+                    std::snprintf(escapeBuf, sizeof(escapeBuf), "\\u%04x",
+                                  static_cast<unsigned>(ch));
+                    outJson += escapeBuf;
+                } else {
+                    outJson.push_back(static_cast<char>(ch));
+                }
+                break;
+        }
+    }
+    outJson.push_back('"');
+}
+
+std::string CsvEscapeField(const std::string& field) {
+    const bool needsQuote = std::any_of(field.begin(), field.end(), [](const char ch) {
+        return ch == ',' || ch == '"' || ch == '\r' || ch == '\n';
+    });
+    if (!needsQuote) {
+        return field;
+    }
+    std::string escaped;
+    escaped.reserve(field.size() + 4U);
+    escaped.push_back('"');
+    for (const char ch : field) {
+        if (ch == '"') {
+            escaped += "\"\"";
+        } else {
+            escaped.push_back(ch);
+        }
+    }
+    escaped.push_back('"');
+    return escaped;
+}
+
 }  // namespace player::core

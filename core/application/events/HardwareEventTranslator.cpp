@@ -5,6 +5,21 @@
 #include "application/events/SystemBus.hpp"
 
 namespace player::core::events {
+bool HardwareEventTranslator::DebounceDetectTransition(DetectState& state,
+                                                       const uint64_t nowMs,
+                                                       const uint64_t debounceMs,
+                                                       bool& outNewStable) {
+    if (!state.pending || (nowMs - state.rawChangedMs) < debounceMs) {
+        return false;
+    }
+    state.pending = false;
+    if (state.lastRaw == state.lastStable) {
+        return false;
+    }
+    state.lastStable = state.lastRaw;
+    outNewStable = state.lastStable;
+    return true;
+}
 
 HardwareEventTranslator::HardwareEventTranslator() {
     buttons_[0] = {platform::InputEvent::Select, platform::InputEvent::SelectLong, true};
@@ -17,8 +32,8 @@ HardwareEventTranslator::HardwareEventTranslator() {
     buttons_[7] = {platform::InputEvent::PowerShort, platform::InputEvent::PowerLong, true};
 }
 
-int HardwareEventTranslator::ButtonIndex(RawHwSource src) {
-    switch (src) {
+int HardwareEventTranslator::ButtonIndex(const RawHwSource source) {
+    switch (source) {
         case RawHwSource::BtnSelect: return 0;
         case RawHwSource::BtnBack: return 1;
         case RawHwSource::BtnPlayPause: return 2;
@@ -31,14 +46,14 @@ int HardwareEventTranslator::ButtonIndex(RawHwSource src) {
     }
 }
 
-void HardwareEventTranslator::SeedPowerHeldAtBoot(bool held) {
+void HardwareEventTranslator::SeedPowerHeldAtBoot(const bool held) {
     buttons_[7].ignoreUntilRelease = held;
     buttons_[7].lastRaw = held;
     buttons_[7].lastStable = held;
 }
 
-void HardwareEventTranslator::SeedDetectStates(bool sdMounted, bool headphonesConnected,
-                                               bool charging, uint8_t batteryPercent) {
+void HardwareEventTranslator::SeedDetectStates(const bool sdMounted, const bool headphonesConnected,
+                                               const bool charging, const uint8_t batteryPercent) {
     sdDetect_.lastStable = sdMounted;
     sdDetect_.lastRaw = sdMounted;
     sdDetect_.pending = false;
@@ -57,74 +72,77 @@ void HardwareEventTranslator::SeedDetectStates(bool sdMounted, bool headphonesCo
     lowBatteryFired_ = (lastReportedBatteryPct_ <= kLowBatteryThresholdPct && !charging);
 }
 
-void HardwareEventTranslator::UpdateDetect(DetectState& st, bool rawActive, uint64_t nowMs) {
-    if (rawActive != st.lastRaw) {
-        st.lastRaw = rawActive;
-        st.rawChangedMs = nowMs;
-        st.pending = (st.lastRaw != st.lastStable);
+void HardwareEventTranslator::UpdateDetect(DetectState& detectState, const bool rawActive,
+                                           const uint64_t nowMs) {
+    if (rawActive == detectState.lastRaw) {
+        return;
     }
+    detectState.lastRaw = rawActive;
+    detectState.rawChangedMs = nowMs;
+    detectState.pending = (detectState.lastRaw != detectState.lastStable);
 }
 
-void HardwareEventTranslator::Ingest(const RawHwEvent& raw, SystemBus& bus) {
-    const int btnIdx = ButtonIndex(raw.source);
-    if (btnIdx >= 0) {
-        ButtonState& b = buttons_[btnIdx];
-        const bool pressed = (raw.value != 0);
-        if (pressed != b.lastRaw) {
-            b.lastRaw = pressed;
-            b.rawChangedMs = raw.timestampMs;
+void HardwareEventTranslator::Ingest(const RawHwEvent& rawEvent, SystemBus& bus) {
+    const int buttonIdx = ButtonIndex(rawEvent.source);
+    if (buttonIdx >= 0) {
+        ButtonState& button = buttons_[buttonIdx];
+        const bool isPressed = (rawEvent.value != 0);
+        if (isPressed != button.lastRaw) {
+            button.lastRaw = isPressed;
+            button.rawChangedMs = rawEvent.timestampMs;
         }
         return;
     }
 
-    switch (raw.source) {
+    switch (rawEvent.source) {
         case RawHwSource::RotaryDelta:
-            rotaryAccum_ += raw.value;
+            rotaryAccum_ += rawEvent.value;
             while (rotaryAccum_ >= rotaryCountsPerStep_) {
-                bus.Publish(SystemEvent::MakeInput(platform::InputEvent::RotateCW,
-                                                   raw.timestampMs));
+                bus.Publish(
+                    SystemEvent::MakeInput(platform::InputEvent::RotateCW, rawEvent.timestampMs));
                 rotaryAccum_ -= rotaryCountsPerStep_;
             }
             while (rotaryAccum_ <= -rotaryCountsPerStep_) {
-                bus.Publish(SystemEvent::MakeInput(platform::InputEvent::RotateCCW,
-                                                   raw.timestampMs));
+                bus.Publish(
+                    SystemEvent::MakeInput(platform::InputEvent::RotateCCW, rawEvent.timestampMs));
                 rotaryAccum_ += rotaryCountsPerStep_;
             }
             break;
 
         case RawHwSource::HeadphoneDetect:
-            UpdateDetect(hpDetect_, raw.value != 0, raw.timestampMs);
+            UpdateDetect(hpDetect_, rawEvent.value != 0, rawEvent.timestampMs);
             break;
 
         case RawHwSource::ChargeDetect:
-            UpdateDetect(chargeDetect_, raw.value != 0, raw.timestampMs);
+            UpdateDetect(chargeDetect_, rawEvent.value != 0, rawEvent.timestampMs);
             break;
 
         case RawHwSource::SdCardDetect:
-            UpdateDetect(sdDetect_, raw.value != 0, raw.timestampMs);
+            UpdateDetect(sdDetect_, rawEvent.value != 0, rawEvent.timestampMs);
             break;
 
         case RawHwSource::BatteryPercent:
-            pendingBatteryPct_ =
-                static_cast<uint8_t>(std::clamp<int32_t>(raw.value, 0, 100));
-            pendingBatteryMs_ = raw.timestampMs;
+            pendingBatteryPct_ = static_cast<uint8_t>(std::clamp<int32_t>(rawEvent.value, 0, 100));
+            pendingBatteryMs_ = rawEvent.timestampMs;
             hasPendingBattery_ = true;
             break;
 
         case RawHwSource::NormalizedInput:
-            bus.Publish(SystemEvent::MakeInput(static_cast<platform::InputEvent>(raw.value),
-                                               raw.timestampMs));
+            bus.Publish(SystemEvent::MakeInput(static_cast<platform::InputEvent>(rawEvent.value),
+                                               rawEvent.timestampMs));
             break;
 
         case RawHwSource::SdFaultOverride:
-            bus.Publish(SystemEvent::MakeSdStatus((raw.value & 0x01) != 0,
-                                                  (raw.value & 0x02) != 0, raw.timestampMs));
+            bus.Publish(SystemEvent::MakeSdStatus((rawEvent.value & 0x01) != 0,
+                                                  (rawEvent.value & 0x02) != 0,
+                                                  rawEvent.timestampMs));
             break;
 
         case RawHwSource::ClockSync:
             bus.Publish(SystemEvent::MakeClockSync(
-                raw.i64Value, static_cast<int16_t>(std::clamp<int32_t>(raw.aux, -840, 840)),
-                raw.timestampMs));
+                rawEvent.i64Value,
+                static_cast<int16_t>(std::clamp<int32_t>(rawEvent.aux, -840, 840)),
+                rawEvent.timestampMs));
             break;
 
         default:
@@ -132,82 +150,78 @@ void HardwareEventTranslator::Ingest(const RawHwEvent& raw, SystemBus& bus) {
     }
 }
 
-void HardwareEventTranslator::Tick(uint64_t nowMs, SystemBus& bus) {
-    for (ButtonState& b : buttons_) {
-        if (b.lastRaw != b.lastStable && (nowMs - b.rawChangedMs) >= buttonDebounceMs_) {
-            b.lastStable = b.lastRaw;
-            if (b.ignoreUntilRelease) {
-                if (!b.lastStable) {
-                    b.ignoreUntilRelease = false;
-                }
-                continue;
-            }
-            if (b.lastStable) {
-                b.pressedMs = nowMs;
-                b.longFired = false;
-            } else if (!b.longFired) {
-                bus.Publish(SystemEvent::MakeInput(b.shortEv, nowMs));
-            }
+void HardwareEventTranslator::TickSingleButton(ButtonState& button, const uint64_t nowMs,
+                                               const uint64_t debounceMs,
+                                               const uint64_t longPressMs, SystemBus& bus) {
+    const bool debounceElapsed =
+        (button.lastRaw != button.lastStable) && ((nowMs - button.rawChangedMs) >= debounceMs);
+    if (debounceElapsed) {
+        button.lastStable = button.lastRaw;
+        if (button.ignoreUntilRelease) {
+            button.ignoreUntilRelease = button.lastStable;
+            return;
         }
-        if (!b.ignoreUntilRelease && b.lastStable && b.hasLong && !b.longFired &&
-            (nowMs - b.pressedMs) >= static_cast<uint64_t>(longPressMs_)) {
-            b.longFired = true;
-            bus.Publish(SystemEvent::MakeInput(b.longEv, nowMs));
+        if (button.lastStable) {
+            button.pressedMs = nowMs;
+            button.longFired = false;
+        } else if (!button.longFired) {
+            bus.Publish(SystemEvent::MakeInput(button.shortEv, nowMs));
         }
     }
+    const bool shouldFireLong = !button.ignoreUntilRelease && button.lastStable && button.hasLong &&
+                                !button.longFired && ((nowMs - button.pressedMs) >= longPressMs);
+    if (shouldFireLong) {
+        button.longFired = true;
+        bus.Publish(SystemEvent::MakeInput(button.longEv, nowMs));
+    }
+}
 
-    if (hpDetect_.pending && (nowMs - hpDetect_.rawChangedMs) >= detectDebounceMs_) {
-        hpDetect_.pending = false;
-        if (hpDetect_.lastRaw != hpDetect_.lastStable) {
-            hpDetect_.lastStable = hpDetect_.lastRaw;
-            bus.Publish(SystemEvent::MakeSimple(hpDetect_.lastStable
-                                                    ? SystemEventKind::HeadphonesInserted
-                                                    : SystemEventKind::HeadphonesRemoved,
-                                                EventSeverity::Info, nowMs));
-        }
+void HardwareEventTranslator::Tick(const uint64_t nowMs, SystemBus& bus) {
+    for (ButtonState& button : buttons_) {
+        TickSingleButton(button, nowMs, buttonDebounceMs_, longPressMs_, bus);
     }
 
-    if (chargeDetect_.pending && (nowMs - chargeDetect_.rawChangedMs) >= detectDebounceMs_) {
-        chargeDetect_.pending = false;
-        if (chargeDetect_.lastRaw != chargeDetect_.lastStable) {
-            chargeDetect_.lastStable = chargeDetect_.lastRaw;
-            if (chargeDetect_.lastStable) {
-                lowBatteryFired_ = false;
-            }
-            bus.Publish(SystemEvent::MakeSimple(chargeDetect_.lastStable
-                                                    ? SystemEventKind::ChargingStarted
-                                                    : SystemEventKind::ChargingStopped,
-                                                EventSeverity::Info, nowMs));
-        }
+    bool newStable = false;
+    if (DebounceDetectTransition(hpDetect_, nowMs, detectDebounceMs_, newStable)) {
+        const SystemEventKind kind = newStable ? SystemEventKind::HeadphonesInserted
+                                               : SystemEventKind::HeadphonesRemoved;
+        bus.Publish(SystemEvent::MakeSimple(kind, EventSeverity::Info, nowMs));
     }
-
-    if (sdDetect_.pending && (nowMs - sdDetect_.rawChangedMs) >= detectDebounceMs_) {
-        sdDetect_.pending = false;
-        if (sdDetect_.lastRaw != sdDetect_.lastStable) {
-            sdDetect_.lastStable = sdDetect_.lastRaw;
-            bus.Publish(SystemEvent::MakeSimple(
-                sdDetect_.lastStable ? SystemEventKind::SdInserted : SystemEventKind::SdRemoving,
-                sdDetect_.lastStable ? EventSeverity::Info : EventSeverity::Critical, nowMs));
-        }
-    }
-
-    if (hasPendingBattery_) {
-        hasPendingBattery_ = false;
-        if (pendingBatteryPct_ != lastReportedBatteryPct_) {
-            lastReportedBatteryPct_ = pendingBatteryPct_;
-            bus.Publish(SystemEvent::MakeBattery(SystemEventKind::BatteryChanged,
-                                                 lastReportedBatteryPct_, EventSeverity::Info,
-                                                 pendingBatteryMs_));
-        }
-        if (lastReportedBatteryPct_ > kLowBatteryThresholdPct || chargeDetect_.lastStable) {
+    if (DebounceDetectTransition(chargeDetect_, nowMs, detectDebounceMs_, newStable)) {
+        if (newStable) {
             lowBatteryFired_ = false;
-        } else if (!lowBatteryFired_) {
-            lowBatteryFired_ = true;
-            const EventSeverity sev =
-                (lastReportedBatteryPct_ <= 5U) ? EventSeverity::Critical : EventSeverity::Warning;
-            bus.Publish(SystemEvent::MakeBattery(SystemEventKind::LowBattery,
-                                                 lastReportedBatteryPct_, sev, pendingBatteryMs_));
         }
+        const SystemEventKind kind =
+            newStable ? SystemEventKind::ChargingStarted : SystemEventKind::ChargingStopped;
+        bus.Publish(SystemEvent::MakeSimple(kind, EventSeverity::Info, nowMs));
+    }
+    if (DebounceDetectTransition(sdDetect_, nowMs, detectDebounceMs_, newStable)) {
+        const SystemEventKind kind =
+            newStable ? SystemEventKind::SdInserted : SystemEventKind::SdRemoving;
+        const EventSeverity severity = newStable ? EventSeverity::Info : EventSeverity::Critical;
+        bus.Publish(SystemEvent::MakeSimple(kind, severity, nowMs));
+    }
+
+    if (!hasPendingBattery_) {
+        return;
+    }
+    hasPendingBattery_ = false;
+    if (pendingBatteryPct_ != lastReportedBatteryPct_) {
+        lastReportedBatteryPct_ = pendingBatteryPct_;
+        bus.Publish(SystemEvent::MakeBattery(SystemEventKind::BatteryChanged,
+                                             lastReportedBatteryPct_, EventSeverity::Info,
+                                             pendingBatteryMs_));
+    }
+    if (lastReportedBatteryPct_ > kLowBatteryThresholdPct || chargeDetect_.lastStable) {
+        lowBatteryFired_ = false;
+        return;
+    }
+    if (!lowBatteryFired_) {
+        lowBatteryFired_ = true;
+        const EventSeverity severity =
+            (lastReportedBatteryPct_ <= 5U) ? EventSeverity::Critical : EventSeverity::Warning;
+        bus.Publish(SystemEvent::MakeBattery(SystemEventKind::LowBattery, lastReportedBatteryPct_,
+                                             severity, pendingBatteryMs_));
     }
 }
 

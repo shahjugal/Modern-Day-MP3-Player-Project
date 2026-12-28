@@ -178,37 +178,75 @@ bool WorkoutService::StepSetReps(std::size_t exIdx, std::size_t setIdx, int delt
     return true;
 }
 
-bool WorkoutService::ToggleSetComplete(std::size_t exIdx, std::size_t setIdx) {
-    if (!hasActive_ || exIdx >= checkpoint_.session.exercises.size()) return false;
-    LoggedExercise& ex = checkpoint_.session.exercises[exIdx];
-    if (setIdx >= ex.sets.size()) return false;
-    LoggedSet& st = ex.sets[setIdx];
-    st.completed = !st.completed;
-    if (st.completed) {
-        const WallClockTime t = NowUtc();
-        st.completedAtEpochSec = t.hasWallClock ? t.epochSecUtc : 0U;
-        // Evaluate against prior historical PRs + earlier completed sets in THIS session.
-        ExercisePr running{};
-        if (const ExercisePr* hist = FindPr(ex.exerciseId)) {
-            running = *hist;
+namespace {
+
+bool ExerciseHasCompletedPr(const LoggedExercise& exercise) {
+    return std::any_of(exercise.sets.begin(), exercise.sets.end(), [](const LoggedSet& loggedSet) {
+        return loggedSet.completed && loggedSet.type != SetType::Warmup && loggedSet.HasAnyPr();
+    });
+}
+
+void FinalizeCompletedTimestamps(const WallClockTime& now, WorkoutSession& session) {
+    if (now.hasWallClock) {
+        session.endEpochSec = now.epochSecUtc;
+        session.endTimeIso = FormatUtcIso8601(now.epochSecUtc);
+        if (session.startEpochSec == 0U) {
+            session.startEpochSec = (now.epochSecUtc > session.durationSec)
+                                        ? (now.epochSecUtc - session.durationSec)
+                                        : 0U;
+            session.startTimeIso = FormatUtcIso8601(session.startEpochSec);
         }
-        for (std::size_t i = 0; i < ex.sets.size(); ++i) {
-            if (i != setIdx && ex.sets[i].completed) {
-                ApplySetToPr(ex.type, ex.sets[i], running);
-            }
+        return;
+    }
+    if (session.endEpochSec == 0U) {
+        session.endEpochSec = session.startEpochSec + session.durationSec;
+        session.endTimeIso = FormatUtcIso8601(session.endEpochSec);
+    }
+}
+
+void EvaluateCompletedSetPrs(const ExercisePr* historicalPr, LoggedExercise& exercise,
+                             const std::size_t setIndex, LoggedSet& outSet) {
+    ExercisePr running{};
+    if (historicalPr != nullptr) {
+        running = *historicalPr;
+    }
+    for (std::size_t otherIndex = 0U; otherIndex < exercise.sets.size(); ++otherIndex) {
+        if (otherIndex != setIndex && exercise.sets[otherIndex].completed) {
+            ApplySetToPr(exercise.type, exercise.sets[otherIndex], running);
         }
-        EvaluateSetPrs(ex.type, st, running);
-        // Advance selection to next incomplete set if one exists.
-        if (setIdx + 1U < ex.sets.size() && !ex.sets[setIdx + 1U].completed) {
-            checkpoint_.activeSetIdx = setIdx + 1U;
+    }
+    EvaluateSetPrs(exercise.type, outSet, running);
+}
+
+}  // namespace
+
+bool WorkoutService::ToggleSetComplete(const std::size_t exIndex, const std::size_t setIndex) {
+    if (!hasActive_ || exIndex >= checkpoint_.session.exercises.size()) {
+        return false;
+    }
+    LoggedExercise& exercise = checkpoint_.session.exercises[exIndex];
+    if (setIndex >= exercise.sets.size()) {
+        return false;
+    }
+    LoggedSet& targetSet = exercise.sets[setIndex];
+    targetSet.completed = !targetSet.completed;
+    if (!targetSet.completed) {
+        targetSet.isPrWeight = targetSet.isPr1Rm = targetSet.isPrVolume = targetSet.isPrReps = false;
+        SaveCheckpointNow();
+        return true;
+    }
+    const WallClockTime now = NowUtc();
+    targetSet.completedAtEpochSec = now.hasWallClock ? now.epochSecUtc : 0U;
+    EvaluateCompletedSetPrs(FindPr(exercise.exerciseId), exercise, setIndex, targetSet);
+    if (setIndex + 1U < exercise.sets.size() && !exercise.sets[setIndex + 1U].completed) {
+        checkpoint_.activeSetIdx = setIndex + 1U;
+    }
+    if (prefs_.autoStartRest) {
+        const uint32_t restSec =
+            (exercise.restSeconds > 0U) ? exercise.restSeconds : prefs_.defaultRestSec;
+        if (restSec > 0U) {
+            StartRest(restSec);
         }
-        if (prefs_.autoStartRest) {
-            const uint32_t restSec =
-                (ex.restSeconds > 0U) ? ex.restSeconds : prefs_.defaultRestSec;
-            if (restSec > 0U) StartRest(restSec);
-        }
-    } else {
-        st.isPrWeight = st.isPr1Rm = st.isPrVolume = st.isPrReps = false;
     }
     SaveCheckpointNow();
     return true;
@@ -299,31 +337,15 @@ bool WorkoutService::FinishSession(WorkoutSession& outSaved,
     outPrSummaries.clear();
     if (!hasActive_) return false;
 
-    const WallClockTime t = NowUtc();
+    const WallClockTime now = NowUtc();
     WorkoutSession done = checkpoint_.session;
     done.durationSec = static_cast<uint32_t>(checkpoint_.elapsedAccumMs / 1000ULL);
-    if (t.hasWallClock) {
-        done.endEpochSec = t.epochSecUtc;
-        done.endTimeIso = FormatUtcIso8601(t.epochSecUtc);
-        if (done.startEpochSec == 0U) {
-            done.startEpochSec =
-                (t.epochSecUtc > done.durationSec) ? (t.epochSecUtc - done.durationSec) : 0U;
-            done.startTimeIso = FormatUtcIso8601(done.startEpochSec);
-        }
-    } else if (done.endEpochSec == 0U) {
-        done.endEpochSec = done.startEpochSec + done.durationSec;
-        done.endTimeIso = FormatUtcIso8601(done.endEpochSec);
-    }
+    FinalizeCompletedTimestamps(now, done);
 
-    for (const auto& ex : done.exercises) {
-        bool anyPr = false;
-        for (const auto& st : ex.sets) {
-            if (st.completed && st.type != SetType::Warmup && st.HasAnyPr()) {
-                anyPr = true;
-                break;
-            }
+    for (const LoggedExercise& exercise : done.exercises) {
+        if (ExerciseHasCompletedPr(exercise)) {
+            outPrSummaries.push_back(exercise.titleSnapshot);
         }
-        if (anyPr) outPrSummaries.push_back(ex.titleSnapshot);
     }
 
     // Strict crash-safe commit order:

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -58,20 +59,23 @@ public:
     bool BoolValue() const { return boolVal_; }
 
 private:
-    bool PeekChar(char& out);
-    bool NextChar(char& out);
+    bool PeekChar(char& outChar);
+    bool NextChar(char& outChar);
+    bool RefillStreamBuffer();
     bool SkipWhitespace();
     bool ParseString();
-    bool ParseUnicodeEscape(std::string& out);
-    bool ParseNumber(char first);
+    bool ParseUnicodeEscape(std::string& outText);
+    bool ParseExponent(int& outExponent);
+    bool ParseNumber(char firstChar);
     bool ParseLiteral(const char* word);
+    bool ConsumeArrayElementPrefix(char& ioNextChar, bool& outClosedArray);
     void Fail(JsonError err);
 
     const uint8_t* memData_ = nullptr;
     std::size_t memSize_ = 0U;
     std::size_t memPos_ = 0U;
     platform::IByteStream* stream_ = nullptr;
-    uint8_t streamBuf_[2048]{};
+    std::array<uint8_t, 2048> streamBuf_{};
     std::size_t streamBufPos_ = 0U;
     std::size_t streamBufLen_ = 0U;
     bool streamEof_ = false;
@@ -89,7 +93,7 @@ private:
         bool needComma = false;
         uint32_t itemCount = 0U;
     };
-    Frame stack_[WorkoutLimits::kMaxJsonDepth + 1U]{};
+    std::array<Frame, WorkoutLimits::kMaxJsonDepth + 1U> stack_{};
 
     std::string strVal_;
     int64_t intVal_ = 0;
@@ -98,7 +102,7 @@ private:
     bool boolVal_ = false;
 };
 
-void AppendJsonEscapedString(std::string& out, const std::string& s);
+void AppendJsonEscapedString(std::string& outJson, const std::string& input);
 std::string CsvEscapeField(const std::string& field);
 
 // Pure UTC calendar math (never uses localtime_s or locale-dependent strftime("%b")).

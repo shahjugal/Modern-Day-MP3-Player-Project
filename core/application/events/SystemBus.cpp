@@ -2,8 +2,9 @@
 
 namespace player::core::events {
 
-SystemBus::ListenerHandle SystemBus::Subscribe(EventPriority priority, uint32_t eventMask,
-                                               ListenerFn fn, void* userCtx) {
+SystemBus::ListenerHandle SystemBus::Subscribe(const EventPriority priority,
+                                               const uint32_t eventMask, ListenerFn fn,
+                                               void* userCtx) {
     if (fn == nullptr || eventMask == 0U || listenerCount_ >= kMaxListeners) {
         return 0U;
     }
@@ -25,61 +26,79 @@ SystemBus::ListenerHandle SystemBus::Subscribe(EventPriority priority, uint32_t 
     return handle;
 }
 
-void SystemBus::Unsubscribe(ListenerHandle handle) {
+void SystemBus::Unsubscribe(const ListenerHandle handle) {
     if (handle == 0U) {
         return;
     }
-    for (std::size_t i = 0U; i < listenerCount_; ++i) {
-        if (listeners_[i].handle == handle) {
-            for (std::size_t j = i + 1U; j < listenerCount_; ++j) {
-                listeners_[j - 1U] = listeners_[j];
-            }
-            listeners_[listenerCount_ - 1U] = ListenerEntry{};
-            --listenerCount_;
-            return;
+    std::size_t foundIndex = listenerCount_;
+    for (std::size_t listenerIndex = 0U; listenerIndex < listenerCount_; ++listenerIndex) {
+        if (listeners_[listenerIndex].handle == handle) {
+            foundIndex = listenerIndex;
+            break;
         }
     }
+    if (foundIndex >= listenerCount_) {
+        return;
+    }
+    for (std::size_t shiftIndex = foundIndex + 1U; shiftIndex < listenerCount_; ++shiftIndex) {
+        listeners_[shiftIndex - 1U] = listeners_[shiftIndex];
+    }
+    listeners_[listenerCount_ - 1U] = ListenerEntry{};
+    --listenerCount_;
 }
 
 bool SystemBus::EvictNewestNonCritical() {
-    for (std::size_t rev = 0U; rev < count_; ++rev) {
-        const std::size_t logical = (count_ - 1U) - rev;
-        const std::size_t idx = (head_ + logical) % kMaxQueueDepth;
-        if (queue_[idx].severity != EventSeverity::Critical) {
-            // Shift subsequent items left to preserve FIFO order.
-            for (std::size_t k = logical; k + 1U < count_; ++k) {
-                const std::size_t dst = (head_ + k) % kMaxQueueDepth;
-                const std::size_t src = (head_ + k + 1U) % kMaxQueueDepth;
-                queue_[dst] = queue_[src];
-            }
-            tail_ = (tail_ + kMaxQueueDepth - 1U) % kMaxQueueDepth;
-            --count_;
-            ++evictedCount_;
+    std::size_t victimLogical = count_;
+    for (std::size_t reverseOffset = 0U; reverseOffset < count_; ++reverseOffset) {
+        const std::size_t logicalIndex = (count_ - 1U) - reverseOffset;
+        const std::size_t slotIndex = (head_ + logicalIndex) % kMaxQueueDepth;
+        if (queue_[slotIndex].severity != EventSeverity::Critical) {
+            victimLogical = logicalIndex;
+            break;
+        }
+    }
+    if (victimLogical >= count_) {
+        return false;
+    }
+    // Shift subsequent items left to preserve FIFO order.
+    for (std::size_t shiftOffset = victimLogical; shiftOffset + 1U < count_; ++shiftOffset) {
+        const std::size_t dstSlot = (head_ + shiftOffset) % kMaxQueueDepth;
+        const std::size_t srcSlot = (head_ + shiftOffset + 1U) % kMaxQueueDepth;
+        queue_[dstSlot] = queue_[srcSlot];
+    }
+    tail_ = (tail_ + kMaxQueueDepth - 1U) % kMaxQueueDepth;
+    --count_;
+    ++evictedCount_;
+    return true;
+}
+
+bool SystemBus::TryCoalesceBatteryEvent(const SystemEvent& event) {
+    if (event.kind != SystemEventKind::BatteryChanged) {
+        return false;
+    }
+    for (std::size_t queueOffset = 0U; queueOffset < count_; ++queueOffset) {
+        const std::size_t slotIndex = (head_ + queueOffset) % kMaxQueueDepth;
+        if (queue_[slotIndex].kind == SystemEventKind::BatteryChanged) {
+            queue_[slotIndex].data.battery.percent = event.data.battery.percent;
+            queue_[slotIndex].timestampMs = event.timestampMs;
             return true;
         }
     }
     return false;
 }
 
-bool SystemBus::Publish(const SystemEvent& ev) {
-    if (ev.kind == SystemEventKind::BatteryChanged) {
-        for (std::size_t n = 0U; n < count_; ++n) {
-            const std::size_t idx = (head_ + n) % kMaxQueueDepth;
-            if (queue_[idx].kind == SystemEventKind::BatteryChanged) {
-                queue_[idx].data.battery.percent = ev.data.battery.percent;
-                queue_[idx].timestampMs = ev.timestampMs;
-                return true;
-            }
-        }
+bool SystemBus::Publish(const SystemEvent& event) {
+    if (TryCoalesceBatteryEvent(event)) {
+        return true;
     }
-    if (ev.severity == EventSeverity::Critical) {
+    if (event.severity == EventSeverity::Critical) {
         if (count_ >= kMaxQueueDepth && !EvictNewestNonCritical()) {
             ++droppedCount_;
             return false;
         }
         // Push Critical event to the front so storms of Info events never starve it.
         head_ = (head_ + kMaxQueueDepth - 1U) % kMaxQueueDepth;
-        queue_[head_] = ev;
+        queue_[head_] = event;
         ++count_;
         return true;
     }
@@ -87,14 +106,14 @@ bool SystemBus::Publish(const SystemEvent& ev) {
         ++droppedCount_;
         return false;
     }
-    queue_[tail_] = ev;
+    queue_[tail_] = event;
     tail_ = (tail_ + 1U) % kMaxQueueDepth;
     ++count_;
     return true;
 }
 
-void SystemBus::UpdateStateFromEvent(const SystemEvent& ev) {
-    switch (ev.kind) {
+void SystemBus::UpdateStateFromEvent(const SystemEvent& event) {
+    switch (event.kind) {
         case SystemEventKind::HeadphonesInserted:
             state_.headphonesConnected = true;
             break;
@@ -109,7 +128,7 @@ void SystemBus::UpdateStateFromEvent(const SystemEvent& ev) {
             break;
         case SystemEventKind::BatteryChanged:
         case SystemEventKind::LowBattery:
-            state_.batteryPercent = ev.data.battery.percent;
+            state_.batteryPercent = event.data.battery.percent;
             break;
         case SystemEventKind::SdInserted:
             state_.sdMounted = true;
@@ -120,12 +139,12 @@ void SystemBus::UpdateStateFromEvent(const SystemEvent& ev) {
             state_.sdFull = false;
             break;
         case SystemEventKind::SdStatusChanged:
-            state_.sdReadOnly = ev.data.sdStatus.readOnly;
-            state_.sdFull = ev.data.sdStatus.full;
+            state_.sdReadOnly = event.data.sdStatus.readOnly;
+            state_.sdFull = event.data.sdStatus.full;
             break;
         case SystemEventKind::ClockSynced:
-            state_.hasWallClock = (ev.data.clock.epochSecUtc > 1700000000LL);
-            state_.localTzOffsetMin = ev.data.clock.tzOffsetMin;
+            state_.hasWallClock = (event.data.clock.epochSecUtc > 1700000000LL);
+            state_.localTzOffsetMin = event.data.clock.tzOffsetMin;
             break;
         case SystemEventKind::Input:
         case SystemEventKind::SdRemoving:
@@ -133,34 +152,35 @@ void SystemBus::UpdateStateFromEvent(const SystemEvent& ev) {
     }
 }
 
-void SystemBus::DispatchOne(const SystemEvent& ev) {
-    UpdateStateFromEvent(ev);
-    const uint32_t bit = EventBit(ev.kind);
+void SystemBus::DispatchOne(const SystemEvent& event) {
+    UpdateStateFromEvent(event);
+    const uint32_t eventBit = EventBit(event.kind);
     // Snapshot count/entries by copy so a listener calling Unsubscribe inside callback is safe.
-    const std::size_t n = listenerCount_;
-    std::array<ListenerEntry, kMaxListeners> snapshot = listeners_;
-    for (std::size_t i = 0U; i < n; ++i) {
-        if (snapshot[i].fn != nullptr && (snapshot[i].eventMask & bit) != 0U &&
-            snapshot[i].fn(ev, snapshot[i].userCtx)) {
+    const std::size_t snapshotCount = listenerCount_;
+    const std::array<ListenerEntry, kMaxListeners> snapshot = listeners_;
+    for (std::size_t listenerIndex = 0U; listenerIndex < snapshotCount; ++listenerIndex) {
+        const ListenerEntry& entry = snapshot[listenerIndex];
+        if (entry.fn != nullptr && (entry.eventMask & eventBit) != 0U &&
+            entry.fn(event, entry.userCtx)) {
             return;
         }
     }
 }
 
-void SystemBus::PublishImmediate(const SystemEvent& ev) {
-    DispatchOne(ev);
+void SystemBus::PublishImmediate(const SystemEvent& event) {
+    DispatchOne(event);
 }
 
 std::size_t SystemBus::DispatchPending() {
-    std::size_t dispatched = 0U;
+    std::size_t dispatchedCount = 0U;
     while (count_ > 0U) {
-        const SystemEvent ev = queue_[head_];
+        const SystemEvent event = queue_[head_];
         head_ = (head_ + 1U) % kMaxQueueDepth;
         --count_;
-        DispatchOne(ev);
-        ++dispatched;
+        DispatchOne(event);
+        ++dispatchedCount;
     }
-    return dispatched;
+    return dispatchedCount;
 }
 
 }  // namespace player::core::events

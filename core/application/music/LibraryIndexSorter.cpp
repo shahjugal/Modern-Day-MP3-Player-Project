@@ -371,63 +371,69 @@ platform::StorageError BuildSingleGroupIndex(const IndexStorageRef& storage,
     uint32_t flags = 0;
     uint8_t rec[LibraryIndexWriter::kRecordBytes]{};
 
+    auto processEntry = [&](const uint32_t ordPos, const uint32_t recIdx) {
+        uint64_t seekPos = 0U;
+        std::size_t recordGot = 0U;
+        const uint64_t recordOff = static_cast<uint64_t>(recIdx) * LibraryIndexWriter::kRecordBytes;
+        if (recStream.Seek(static_cast<int64_t>(recordOff), platform::SeekOrigin::Set, seekPos) !=
+                platform::StorageError::Ok ||
+            recStream.Read(rec, sizeof(rec), recordGot) != platform::StorageError::Ok ||
+            recordGot != sizeof(rec)) {
+            return platform::StorageError::IoError;
+        }
+        const uint32_t strOff = GetLe32(rec + offField);
+        const uint16_t strLen = GetLe16(rec + lenField);
+        const bool hasCover = GetLe16(rec + 38U) > 0U;
+        const bool hasGif = GetLe16(rec + 44U) > 0U;
+        if (!pool.ReadFullLower(strOff, strLen, curLower)) {
+            return platform::StorageError::IoError;
+        }
+        if (hasGroup && curLower == prevLower) {
+            ++curCount;
+            if ((flags & 1U) == 0U && hasCover) {
+                coverRec = recIdx;
+                flags |= 1U;
+            }
+            if (hasGif) {
+                flags |= 2U;
+            }
+            return platform::StorageError::Ok;
+        }
+        if (hasGroup) {
+            const platform::StorageError emitErr =
+                emitGroup(firstOrd, curCount, repRec, coverRec, flags);
+            if (emitErr != platform::StorageError::Ok) {
+                return emitErr;
+            }
+        }
+        hasGroup = true;
+        prevLower = curLower;
+        firstOrd = ordPos;
+        curCount = 1U;
+        repRec = recIdx;
+        coverRec = recIdx;
+        flags = (hasCover ? 1U : 0U) | (hasGif ? 2U : 0U);
+        return platform::StorageError::Ok;
+    };
+
     static constexpr uint32_t kOrdBatch = LibraryIndexWriter::kFlushChunkBytes / 4U;
     for (uint32_t base = 0; base < trackCount; base += kOrdBatch) {
         const uint32_t batch = std::min(kOrdBatch, trackCount - base);
-        const std::size_t want = static_cast<std::size_t>(batch) * 4U;
-        std::size_t got = 0;
-        if (ordStream->Read(ordChunk.data(), want, got) != platform::StorageError::Ok ||
-            got != want) {
+        const std::size_t wantBytes = static_cast<std::size_t>(batch) * 4U;
+        std::size_t gotBytes = 0U;
+        if (ordStream->Read(ordChunk.data(), wantBytes, gotBytes) != platform::StorageError::Ok ||
+            gotBytes != wantBytes) {
             out->Abort();
             return platform::StorageError::IoError;
         }
-        for (uint32_t i = 0; i < batch; ++i) {
-            const uint32_t ordPos = base + i;
-            const uint32_t recIdx = GetLe32(ordChunk.data() + static_cast<std::size_t>(i) * 4U);
-            uint64_t pos = 0;
-            std::size_t rgot = 0;
-            const uint64_t rOff = static_cast<uint64_t>(recIdx) * LibraryIndexWriter::kRecordBytes;
-            if (recStream.Seek(static_cast<int64_t>(rOff), platform::SeekOrigin::Set, pos) !=
-                    platform::StorageError::Ok ||
-                recStream.Read(rec, sizeof(rec), rgot) != platform::StorageError::Ok ||
-                rgot != sizeof(rec)) {
+        for (uint32_t batchIdx = 0U; batchIdx < batch; ++batchIdx) {
+            const uint32_t recIdx =
+                GetLe32(ordChunk.data() + static_cast<std::size_t>(batchIdx) * 4U);
+            const platform::StorageError entryErr = processEntry(base + batchIdx, recIdx);
+            if (entryErr != platform::StorageError::Ok) {
                 out->Abort();
-                return platform::StorageError::IoError;
+                return entryErr;
             }
-            const uint32_t strOff = GetLe32(rec + offField);
-            const uint16_t strLen = GetLe16(rec + lenField);
-            const bool hasCov = GetLe16(rec + 38U) > 0U;
-            const bool hasGif = GetLe16(rec + 44U) > 0U;
-            if (!pool.ReadFullLower(strOff, strLen, curLower)) {
-                out->Abort();
-                return platform::StorageError::IoError;
-            }
-            if (hasGroup && curLower == prevLower) {
-                ++curCount;
-                if ((flags & 1U) == 0U && hasCov) {
-                    coverRec = recIdx;
-                    flags |= 1U;
-                }
-                if (hasGif) {
-                    flags |= 2U;
-                }
-                continue;
-            }
-            if (hasGroup) {
-                const platform::StorageError eErr =
-                    emitGroup(firstOrd, curCount, repRec, coverRec, flags);
-                if (eErr != platform::StorageError::Ok) {
-                    out->Abort();
-                    return eErr;
-                }
-            }
-            hasGroup = true;
-            prevLower = curLower;
-            firstOrd = ordPos;
-            curCount = 1U;
-            repRec = recIdx;
-            coverRec = recIdx;
-            flags = (hasCov ? 1U : 0U) | (hasGif ? 2U : 0U);
         }
     }
     if (hasGroup) {

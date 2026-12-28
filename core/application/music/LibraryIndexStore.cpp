@@ -499,64 +499,79 @@ bool LibraryIndexStore::ReadGroupTrackAt(SortOrder order, uint32_t groupIndex, u
     return ReadTrackAtLocked(GetLe32(ordRaw), out);
 }
 
-bool LibraryIndexStore::ReadTrackSlice(uint32_t startIndex, uint32_t maxCount,
-                                       std::vector<Track>& out) const {
+bool LibraryIndexStore::ReadTrackSlice(const uint32_t startIndex, const uint32_t maxCount,
+                                       std::vector<Track>& outTracks) const {
     std::lock_guard<std::mutex> lock(ioMutex_);
-    out.clear();
+    outTracks.clear();
     if (!open_ || startIndex >= count_ || maxCount == 0U) {
         return open_ && startIndex >= count_;
     }
-    const uint32_t avail = count_ - startIndex;
-    const uint32_t n = std::min(avail, maxCount);
-    out.reserve(n);
-    for (uint32_t i = 0; i < n; ++i) {
-        Track t{};
-        if (!ReadTrackAtLocked(startIndex + i, t)) {
+    const uint32_t available = count_ - startIndex;
+    const uint32_t readCount = std::min(available, maxCount);
+    outTracks.reserve(readCount);
+    for (uint32_t offset = 0U; offset < readCount; ++offset) {
+        Track track{};
+        if (!ReadTrackAtLocked(startIndex + offset, track)) {
             return false;
         }
-        out.push_back(std::move(t));
+        outTracks.push_back(std::move(track));
     }
     return true;
 }
 
-bool LibraryIndexStore::FindTrackById(uint32_t trackId, Track& out, uint32_t* outIndex) const {
+bool LibraryIndexStore::FindTrackById(const uint32_t trackId, Track& outTrack,
+                                      uint32_t* outIndex) const {
     std::lock_guard<std::mutex> lock(ioMutex_);
     if (!open_ || trackId == 0U) {
         return false;
     }
     for (LruSlot& slot : lru_) {
-        if (slot.track.id == trackId) {
-            slot.lastUseTick = ++lruTick_;
-            out = slot.track;
-            if (outIndex != nullptr) {
-                *outIndex = slot.index;
-            }
-            return true;
+        if (slot.track.id != trackId) {
+            continue;
         }
+        slot.lastUseTick = ++lruTick_;
+        outTrack = slot.track;
+        if (outIndex != nullptr) {
+            *outIndex = slot.index;
+        }
+        return true;
     }
     static constexpr uint32_t kChunkRecs = 64U;
-    std::vector<uint8_t> buf(kChunkRecs * LibraryIndexWriter::kRecordBytes);
-    for (uint32_t base = 0; base < count_; base += kChunkRecs) {
-        const uint32_t batch = std::min(kChunkRecs, count_ - base);
-        const uint64_t off = static_cast<uint64_t>(base) * LibraryIndexWriter::kRecordBytes;
-        const std::size_t bytes = static_cast<std::size_t>(batch) * LibraryIndexWriter::kRecordBytes;
-        if (!ReadBytesAt(LibraryIndexWriter::kRecordsPath, recStream_.get(), off, buf.data(),
-                         bytes)) {
+    std::vector<uint8_t> buffer(kChunkRecs * LibraryIndexWriter::kRecordBytes);
+    auto matchInBatch = [&](const uint32_t baseIndex, const uint32_t batchCount, bool& outFound) {
+        outFound = false;
+        for (uint32_t slotOffset = 0U; slotOffset < batchCount; ++slotOffset) {
+            const uint8_t* recordPtr =
+                buffer.data() + static_cast<std::size_t>(slotOffset) * LibraryIndexWriter::kRecordBytes;
+            if (GetLe32(recordPtr) != trackId) {
+                continue;
+            }
+            if (!DecodeTrackRecord(recordPtr, outTrack)) {
+                return false;
+            }
+            InsertLruLocked(baseIndex + slotOffset, outTrack);
+            if (outIndex != nullptr) {
+                *outIndex = baseIndex + slotOffset;
+            }
+            outFound = true;
+            return true;
+        }
+        return true;
+    };
+    for (uint32_t baseIndex = 0U; baseIndex < count_; baseIndex += kChunkRecs) {
+        const uint32_t batchCount = std::min(kChunkRecs, count_ - baseIndex);
+        const uint64_t byteOffset = static_cast<uint64_t>(baseIndex) * LibraryIndexWriter::kRecordBytes;
+        const std::size_t readBytes = static_cast<std::size_t>(batchCount) * LibraryIndexWriter::kRecordBytes;
+        if (!ReadBytesAt(LibraryIndexWriter::kRecordsPath, recStream_.get(), byteOffset,
+                         buffer.data(), readBytes)) {
             return false;
         }
-        for (uint32_t i = 0; i < batch; ++i) {
-            const uint8_t* rec =
-                buf.data() + static_cast<std::size_t>(i) * LibraryIndexWriter::kRecordBytes;
-            if (GetLe32(rec) == trackId) {
-                if (!DecodeTrackRecord(rec, out)) {
-                    return false;
-                }
-                InsertLruLocked(base + i, out);
-                if (outIndex != nullptr) {
-                    *outIndex = base + i;
-                }
-                return true;
-            }
+        bool foundInBatch = false;
+        if (!matchInBatch(baseIndex, batchCount, foundInBatch)) {
+            return false;
+        }
+        if (foundInBatch) {
+            return true;
         }
     }
     return false;

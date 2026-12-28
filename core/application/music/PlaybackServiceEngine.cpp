@@ -10,7 +10,7 @@
 namespace player::core {
 namespace {
 
-std::string FormatStreamError(platform::StorageError err) {
+std::string FormatStreamError(const platform::StorageError err) {
     if (err == platform::StorageError::NotPresent) {
         return "SD card removed";
     }
@@ -20,10 +20,23 @@ std::string FormatStreamError(platform::StorageError err) {
     return std::string("Audio read error: ") + platform::ToString(err);
 }
 
+void ApplyThreeBandEqFrame(int32_t* samples, int32_t* lpState, const int32_t lowGainQ8,
+                           const int32_t midGainQ8, const int32_t highGainQ8) {
+    for (int channelIdx = 0; channelIdx < 2; ++channelIdx) {
+        lpState[channelIdx] += (samples[channelIdx] - lpState[channelIdx]) / 16;
+        const int32_t lowBand = lpState[channelIdx];
+        const int32_t residual = samples[channelIdx] - lowBand;
+        const int32_t highBand = residual / 3;
+        const int32_t midBand = residual - highBand;
+        samples[channelIdx] =
+            (lowBand * lowGainQ8 + midBand * midGainQ8 + highBand * highGainQ8) >> 8;
+    }
+}
+
 }  // namespace
 
-void PlaybackService::SetVolume(uint8_t volume_percent) {
-    const uint8_t clamped = std::min<uint8_t>(volume_percent, 100U);
+void PlaybackService::SetVolume(const uint8_t volumePercent) {
+    const uint8_t clamped = std::min<uint8_t>(volumePercent, 100U);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         volume_ = clamped;
@@ -32,16 +45,16 @@ void PlaybackService::SetVolume(uint8_t volume_percent) {
     NotifyVolumeChanged(clamped);
 }
 
-void PlaybackService::SetAudioOptions(EqPreset eq_preset, int8_t balance_lr, bool mono_audio,
-                                      uint8_t crossfade_sec) {
+void PlaybackService::SetAudioOptions(const EqPreset eqPreset, const int8_t balanceLr,
+                                      const bool monoAudio, const uint8_t crossfadeSec) {
     std::lock_guard<std::mutex> lock(mutex_);
-    eq_preset_ = eq_preset;
-    balance_lr_ = std::clamp<int8_t>(balance_lr, -100, 100);
-    mono_audio_ = mono_audio;
-    crossfade_sec_ = std::min<uint8_t>(crossfade_sec, 10U);
+    eq_preset_ = eqPreset;
+    balance_lr_ = std::clamp<int8_t>(balanceLr, -100, 100);
+    mono_audio_ = monoAudio;
+    crossfade_sec_ = std::min<uint8_t>(crossfadeSec, 10U);
 }
 
-void PlaybackService::ApplyAudioDspLocked(int16_t* pcm, std::size_t frames) {
+void PlaybackService::ApplyAudioDspLocked(int16_t* pcm, const std::size_t frames) {
     if (eq_preset_ == EqPreset::Flat && balance_lr_ == 0 && !mono_audio_ && crossfade_sec_ == 0U) {
         return;
     }
@@ -67,27 +80,20 @@ void PlaybackService::ApplyAudioDspLocked(int16_t* pcm, std::size_t frames) {
             fadeQ8 = static_cast<int32_t>(((duration_ms_ - position_ms_) * 256ULL) / fadeMs);
         }
     }
-    for (std::size_t i = 0; i < frames; ++i) {
-        int32_t s[2] = {pcm[i * 2U], pcm[i * 2U + 1U]};
+    for (std::size_t frameIdx = 0U; frameIdx < frames; ++frameIdx) {
+        int32_t samples[2] = {pcm[frameIdx * 2U], pcm[frameIdx * 2U + 1U]};
         if (mono_audio_) {
-            const int32_t m = (s[0] + s[1]) / 2;
-            s[0] = m;
-            s[1] = m;
+            const int32_t monoSample = (samples[0] + samples[1]) / 2;
+            samples[0] = monoSample;
+            samples[1] = monoSample;
         }
         if (eq_preset_ != EqPreset::Flat) {
-            for (int c = 0; c < 2; ++c) {
-                lp_state_[c] += (s[c] - lp_state_[c]) / 16;
-                const int32_t low = lp_state_[c];
-                const int32_t rest = s[c] - low;
-                const int32_t high = rest / 3;
-                const int32_t mid = rest - high;
-                s[c] = (low * lowGainQ8 + mid * midGainQ8 + high * highGainQ8) >> 8;
-            }
+            ApplyThreeBandEqFrame(samples, lp_state_, lowGainQ8, midGainQ8, highGainQ8);
         }
-        const int32_t outL = (((s[0] * gainL) >> 8) * fadeQ8) >> 8;
-        const int32_t outR = (((s[1] * gainR) >> 8) * fadeQ8) >> 8;
-        pcm[i * 2U] = static_cast<int16_t>(std::clamp<int32_t>(outL, -32768, 32767));
-        pcm[i * 2U + 1U] = static_cast<int16_t>(std::clamp<int32_t>(outR, -32768, 32767));
+        const int32_t outL = (((samples[0] * gainL) >> 8) * fadeQ8) >> 8;
+        const int32_t outR = (((samples[1] * gainR) >> 8) * fadeQ8) >> 8;
+        pcm[frameIdx * 2U] = static_cast<int16_t>(std::clamp<int32_t>(outL, -32768, 32767));
+        pcm[frameIdx * 2U + 1U] = static_cast<int16_t>(std::clamp<int32_t>(outR, -32768, 32767));
     }
 }
 

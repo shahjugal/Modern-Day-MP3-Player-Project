@@ -217,6 +217,30 @@ bool DeserializeCache(const std::vector<uint8_t>& buf, std::vector<Track>& out_t
     return true;
 }
 
+struct DirScanContents {
+    std::vector<std::string> subdirs;
+    std::vector<platform::StorageEntry> audioFiles;
+    std::unordered_map<std::string, std::string> filesCi;
+};
+
+DirScanContents ClassifyDirectoryEntries(const std::vector<platform::StorageEntry>& entries) {
+    DirScanContents contents;
+    for (const platform::StorageEntry& entry : entries) {
+        if (IsIgnoredEntryName(entry.name)) {
+            continue;
+        }
+        if (entry.is_directory) {
+            contents.subdirs.push_back(entry.relative_path);
+            continue;
+        }
+        contents.filesCi[ToLowerAscii(entry.name)] = entry.relative_path;
+        if (HasExtensionCi(entry.name, ".mp3") || HasExtensionCi(entry.name, ".flac")) {
+            contents.audioFiles.push_back(entry);
+        }
+    }
+    return contents;
+}
+
 }  // namespace
 
 MusicLibraryService::MusicLibraryService(platform::IRemovableStorage& sd_storage,
@@ -340,45 +364,30 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
             continue;
         }
 
-        std::vector<std::string> subdirs;
-        std::vector<platform::StorageEntry> mp3_files;
-        std::unordered_map<std::string, std::string> files_ci;
-        for (const platform::StorageEntry& entry : entries) {
-            if (IsIgnoredEntryName(entry.name)) {
-                continue;
-            }
-            if (entry.is_directory) {
-                subdirs.push_back(entry.relative_path);
-                continue;
-            }
-            files_ci[ToLowerAscii(entry.name)] = entry.relative_path;
-            if (HasExtensionCi(entry.name, ".mp3") || HasExtensionCi(entry.name, ".flac")) {
-                mp3_files.push_back(entry);
-            }
-        }
+        const DirScanContents contents = ClassifyDirectoryEntries(entries);
+        const std::string folderCover =
+            FindFirstMatchingFile(contents.filesCi, kCoverNames.data(), kCoverNames.size());
+        const std::string folderGif =
+            FindFirstMatchingFile(contents.filesCi, kFolderGifNames.data(), kFolderGifNames.size());
 
-        const std::string folder_cover =
-            FindFirstMatchingFile(files_ci, kCoverNames.data(), kCoverNames.size());
-        const std::string folder_gif =
-            FindFirstMatchingFile(files_ci, kFolderGifNames.data(), kFolderGifNames.size());
-
-        for (const platform::StorageEntry& mp3 : mp3_files) {
+        for (const platform::StorageEntry& audioFile : contents.audioFiles) {
             if (out_tracks.size() >= kMaxTracks) {
                 scan_capped_ = true;
                 return;
             }
             ParsedTrackTags tags;
-            const bool is_flac = HasExtensionCi(mp3.name, ".flac");
-            const bool parsed = is_flac ? FlacParser::ParseFile(sd_storage_, mp3.relative_path,
-                                                                mp3.size_bytes, tags)
-                                        : Id3Parser::ParseFile(sd_storage_, mp3.relative_path,
-                                                               mp3.size_bytes, tags);
+            const bool isFlac = HasExtensionCi(audioFile.name, ".flac");
+            const bool parsed =
+                isFlac ? FlacParser::ParseFile(sd_storage_, audioFile.relative_path,
+                                               audioFile.size_bytes, tags)
+                       : Id3Parser::ParseFile(sd_storage_, audioFile.relative_path,
+                                              audioFile.size_bytes, tags);
             if (!parsed) {
                 continue;
             }
             Track track;
-            track.id = ComputeTrackId(mp3.relative_path);
-            track.relative_path = mp3.relative_path;
+            track.id = ComputeTrackId(audioFile.relative_path);
+            track.relative_path = audioFile.relative_path;
             track.title = std::move(tags.title);
             track.artist = std::move(tags.artist);
             track.album_artist =
@@ -388,15 +397,15 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
             track.track_number = tags.track_number;
             track.year = tags.year;
             track.duration_ms = tags.duration_ms;
-            track.file_size_bytes = mp3.size_bytes;
-            track.cover_path = folder_cover;
-            track.gif_path = ResolveTrackGif(mp3.name, files_ci, folder_gif);
+            track.file_size_bytes = audioFile.size_bytes;
+            track.cover_path = folderCover;
+            track.gif_path = ResolveTrackGif(audioFile.name, contents.filesCi, folderGif);
             track.has_embedded_art = tags.has_embedded_art;
             out_tracks.push_back(std::move(track));
         }
 
         // Push in reverse so traversal order matches recursive DFS.
-        for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it) {
+        for (auto it = contents.subdirs.rbegin(); it != contents.subdirs.rend(); ++it) {
             stack.push_back({std::move(*it), cur.depth + 1U});
         }
     }
@@ -481,18 +490,17 @@ LibraryStatus MusicLibraryService::LoadCache() {
     const IndexStatus v2Status = index_store_.Open();
     if (v2Status == IndexStatus::Ok) {
         const uint32_t total = index_store_.TrackCount();
-        if (total <= kPagedThreshold) {
-            tracks_.clear();
-            if (index_store_.ReadTrackSlice(0U, total, tracks_)) {
-                return LibraryStatus::LoadedFromCache;
-            }
-            index_store_.Close();
-            return LibraryStatus::CacheCorrupted;
-        }
-        // Large library (>2000 songs): stay disk-paged with bounded 128-slot LRU.
         tracks_.clear();
-        using_paged_index_ = true;
-        return LibraryStatus::LoadedFromCache;
+        if (total > kPagedThreshold) {
+            // Large library (>2000 songs): stay disk-paged with bounded 128-slot LRU.
+            using_paged_index_ = true;
+            return LibraryStatus::LoadedFromCache;
+        }
+        if (index_store_.ReadTrackSlice(0U, total, tracks_)) {
+            return LibraryStatus::LoadedFromCache;
+        }
+        index_store_.Close();
+        return LibraryStatus::CacheCorrupted;
     }
     if (v2Status == IndexStatus::Corrupted) {
         return LibraryStatus::CacheCorrupted;
