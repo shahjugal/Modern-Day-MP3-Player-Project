@@ -42,6 +42,7 @@
 #include "settings/SettingsPresenter.hpp"
 #include "settings/SettingsViewState.hpp"
 #include "shell/AppRegistry.hpp"
+#include "shell/ShellHostController.hpp"
 #include "shell/SystemSlotProviders.hpp"
 #include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchHomeScreen.hpp"
@@ -166,22 +167,12 @@ player::core::LogTimestamp MakeWallClockTimestamp() {
 
 std::string FormatWallClockText(bool use24h, player::core::ClockTimezone tz,
                                 int16_t manualOffsetMin) {
-    const std::time_t now =
-        std::time(nullptr) + static_cast<std::time_t>(manualOffsetMin) * 60;
-    std::tm tmVal{};
-    bool ok = false;
-    if (tz == player::core::ClockTimezone::Local) {
-        ok = (localtime_s(&tmVal, &now) == 0);
-    } else {
-        const std::time_t shifted =
-            now + static_cast<std::time_t>(player::core::ClockTimezoneOffsetMinutes(tz)) * 60;
-        ok = (gmtime_s(&tmVal, &shifted) == 0);
-    }
-    if (!ok) {
-        return "--:--";
-    }
-    return player::core::FormatClockFromHm(static_cast<uint8_t>(tmVal.tm_hour),
-                                           static_cast<uint8_t>(tmVal.tm_min), use24h);
+    player::core::UserSettings tmp{};
+    tmp.clock_24h = use24h;
+    tmp.clock_timezone = tz;
+    tmp.clock_manual_offset_min = manualOffsetMin;
+    return FormatShellClockText(static_cast<int64_t>(std::time(nullptr)), tmp,
+                                GetLocalUtcOffsetMinutes());
 }
 
 void LvglLogPrintCb(lv_log_level_t level, const char* buf) {
@@ -689,20 +680,6 @@ void ExecutePowerOnSequence(player::platform::WindowsClock& clock,
     LogInfo("Power.State", "Powered ON");
 }
 
-void SyncWorkoutPrefsFromSettings(const player::core::UserSettings& cfg,
-                                  player::core::WorkoutService& workoutService) {
-    player::core::WorkoutPrefs prefs{};
-    prefs.defaultRestSec = cfg.workout_rest_seconds;
-    prefs.restAdjustStepSec = cfg.workout_rest_adjust_step_sec;
-    prefs.useMetricUnits = cfg.workout_unit_metric;
-    prefs.preferCsvExport = (cfg.workout_export_format == player::core::WorkoutExportFormat::Csv);
-    prefs.autoStartRest = cfg.workout_auto_start_rest;
-    prefs.restCuesEnabled = cfg.workout_rest_cues_enabled;
-    prefs.weightStepKgX10 = cfg.workout_weight_step_kg_x10;
-    prefs.weightStepLbX10 = cfg.workout_weight_step_lb_x10;
-    workoutService.SetPrefs(prefs);
-}
-
 player::core::WallClockTime MakeUtcWallClock() {
     const std::time_t now = std::time(nullptr);
     if (now <= 0) {
@@ -848,182 +825,90 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
         sysBus.SeedState(snap);
     }
     struct DesktopBusCtx {
-        SimDeviceState* simDevice = nullptr;
-        player::core::App* app = nullptr;
-        player::platform::WindowsPowerManager* power = nullptr;
-        player::platform::WindowsInternalStorage* internalStorage = nullptr;
-        player::platform::WindowsRemovableStorage* sdStorage = nullptr;
-        player::core::SettingsManager* settingsManager = nullptr;
-        MusicPresenter* musicPresenter = nullptr;
-        MusicViewState* musicState = nullptr;
-        IStatusBar** activeBar = nullptr;
-        IUiFeedback** activeFeedback = nullptr;
-        HomeTelemetryCache* telemetry = nullptr;
-        bool lastPausedOnUnplug = false;
         bool pendingUnmount = false;
         bool pendingMount = false;
-    } desktopBusCtx{&simDevice,      &app,         &power,          &internalStorage,
-                    &sdStorage,      &settingsManager, &uiCtx.musicPresenter, &states.music,
-                    &activeBar,      &activeFeedback,  &telemetryCache, false, false, false};
+    } desktopBusCtx{};
 
-    sysBus.Subscribe(
-        player::core::events::EventPriority::Safety,
-        player::core::events::EventBit(player::core::events::SystemEventKind::SdRemoving),
-        [](const player::core::events::SystemEvent& ev, void* user) -> bool {
-            (void)ev;
-            auto* bc = static_cast<DesktopBusCtx*>(user);
-            bc->pendingUnmount = true;
-            bc->musicPresenter->HandleStorageChanged();
-            return false;
-        },
-        &desktopBusCtx);
-
-    sysBus.Subscribe(
-        player::core::events::EventPriority::Service,
-        player::core::events::kEventMaskSd | player::core::events::kEventMaskHeadphones |
-            player::core::events::kEventMaskPower,
-        [](const player::core::events::SystemEvent& ev, void* user) -> bool {
-            auto* bc = static_cast<DesktopBusCtx*>(user);
-            using player::core::events::SystemEventKind;
-            switch (ev.kind) {
-                case SystemEventKind::SdInserted:
-                    bc->pendingMount = !bc->sdStorage->GetInfo().available;
-                    if (bc->sdStorage->GetInfo().available) {
-                        bc->musicPresenter->HandleStorageChanged();
-                        RefreshHomeStorageCache(*bc->internalStorage, *bc->sdStorage, *bc->telemetry);
-                    }
-                    break;
-                case SystemEventKind::SdRemoved:
-                    bc->musicPresenter->HandleStorageChanged();
-                    RefreshHomeStorageCache(*bc->internalStorage, *bc->sdStorage, *bc->telemetry);
-                    break;
-                case SystemEventKind::SdStatusChanged: {
-                    const auto cur = bc->sdStorage->GetInfo();
-                    if (ev.data.sdStatus.readOnly != cur.read_only) {
-                        bc->sdStorage->SetReadOnly(ev.data.sdStatus.readOnly);
-                    }
-                    if (ev.data.sdStatus.full != cur.simulated_full) {
-                        bc->sdStorage->SetSimulatedFull(ev.data.sdStatus.full);
-                    }
-                    bc->musicPresenter->HandleStorageChanged();
-                    RefreshHomeStorageCache(*bc->internalStorage, *bc->sdStorage, *bc->telemetry);
-                    LogInfo("Storage.ToggleFault",
-                            std::string("SD -> ") +
-                                player::platform::WindowsRemovableStorage::FormatHudStatus(
-                                    bc->sdStorage->GetInfo()));
-                    break;
-                }
-                case SystemEventKind::HeadphonesInserted:
-                    bc->simDevice->headphonesConnected = true;
-                    if (bc->settingsManager->Get().music_autoplay_on_headphones) {
-                        const auto st = bc->musicPresenter->PlaybackState();
-                        if (st == player::core::PlaybackState::Paused) {
-                            bc->musicPresenter->TogglePlayPause();
-                        } else if (st == player::core::PlaybackState::Stopped &&
-                                   bc->musicPresenter->TotalTrackCount() > 0U) {
-                            if (bc->musicState->isPagedLibrary) {
-                                bc->musicPresenter->PlayPagedTrackAt(0U);
-                            } else {
-                                bc->musicPresenter->PlaySubset({0}, 0, /*shuffleNow=*/false);
-                            }
-                        }
-                    }
-                    LogInfo("Device.Headphones", "Inserted");
-                    break;
-                case SystemEventKind::HeadphonesRemoved:
-                    bc->simDevice->headphonesConnected = false;
-                    bc->lastPausedOnUnplug =
-                        bc->settingsManager->Get().music_pause_on_unplug &&
-                        bc->musicPresenter->PlaybackState() == player::core::PlaybackState::Playing;
-                    if (bc->lastPausedOnUnplug) {
-                        bc->musicPresenter->TogglePlayPause();
-                    }
-                    LogInfo("Device.Headphones", "Removed");
-                    break;
-                case SystemEventKind::ChargingStarted:
-                    bc->simDevice->batteryOverride = true;
-                    bc->simDevice->batteryCharging = true;
-                    LogInfo("Device.Charging", "Charging started");
-                    break;
-                case SystemEventKind::ChargingStopped:
-                    bc->simDevice->batteryOverride = true;
-                    bc->simDevice->batteryCharging = false;
-                    LogInfo("Device.Charging", "Charging stopped");
-                    break;
-                case SystemEventKind::BatteryChanged:
-                    bc->simDevice->batteryOverride = true;
-                    bc->simDevice->batteryPercent = ev.data.battery.percent;
-                    LogInfo("Device.Battery", std::to_string(ev.data.battery.percent) + "%");
-                    break;
-                default:
-                    break;
-            }
-            return false;
-        },
-        &desktopBusCtx);
-
-    sysBus.Subscribe(
-        player::core::events::EventPriority::Ui,
-        player::core::events::kEventMaskSd | player::core::events::kEventMaskHeadphones |
-            player::core::events::kEventMaskPower,
-        [](const player::core::events::SystemEvent& ev, void* user) -> bool {
-            auto* bc = static_cast<DesktopBusCtx*>(user);
-            using player::core::events::SystemEventKind;
-            IStatusBar& bar = **bc->activeBar;
-            IUiFeedback& fb = **bc->activeFeedback;
-            const auto& prof = bc->app->State().displayProfile;
-            switch (ev.kind) {
-                case SystemEventKind::SdInserted:
-                    if (bc->sdStorage->GetInfo().available) {
-                        bar.SetSdMounted(true);
-                        fb.ShowSdHud("microSD Mounted", "Library ready", FeedbackKind::Success, prof);
-                        LogInfo("Storage.ToggleFault",
-                                std::string("SD -> ") +
-                                    player::platform::WindowsRemovableStorage::FormatHudStatus(
-                                        bc->sdStorage->GetInfo()));
-                    }
-                    break;
-                case SystemEventKind::SdRemoved:
-                    bar.SetSdMounted(false);
-                    fb.ShowSdHud("microSD Removed", "Media paused", FeedbackKind::Error, prof);
-                    LogInfo("Storage.ToggleFault",
-                            std::string("SD -> ") +
-                                player::platform::WindowsRemovableStorage::FormatHudStatus(
-                                    bc->sdStorage->GetInfo()));
-                    break;
-                case SystemEventKind::HeadphonesInserted:
-                    bar.SetHeadphonesConnected(true);
-                    fb.ShowHeadphonesHud(true, "Audio output switched", prof);
-                    break;
-                case SystemEventKind::HeadphonesRemoved:
-                    bar.SetHeadphonesConnected(false);
-                    fb.ShowHeadphonesHud(
-                        false, bc->lastPausedOnUnplug ? "Playback paused" : "Speaker active", prof);
-                    break;
-                case SystemEventKind::ChargingStarted:
-                    bar.SetBatteryCharging(true);
-                    if (bc->power->IsDisplayOn()) {
-                        fb.ShowChargingHud(bc->simDevice->batteryPercent,
-                                           bc->settingsManager->Get().battery_saver_enabled, prof);
-                    }
-                    break;
-                case SystemEventKind::ChargingStopped:
-                    bar.SetBatteryCharging(false);
-                    break;
-                case SystemEventKind::BatteryChanged:
-                    bar.SetBatteryPercent(ev.data.battery.percent);
-                    break;
-                case SystemEventKind::LowBattery:
-                    if (bc->power->IsDisplayOn()) {
-                        fb.ShowLowBatteryHud(ev.data.battery.percent, prof);
-                    }
-                    break;
-                default:
-                    break;
-            }
-            return false;
-        },
-        &desktopBusCtx);
+    ShellHostController shellHost;
+    ShellHostBindings hostBindings{};
+    hostBindings.bus = &sysBus;
+    hostBindings.app = &app;
+    hostBindings.power = &power;
+    hostBindings.settings = &settingsManager;
+    hostBindings.musicPresenter = &uiCtx.musicPresenter;
+    hostBindings.musicState = &states.music;
+    hostBindings.activeBarPtr = &activeBar;
+    hostBindings.handleInputEvents = false;
+    hostBindings.isSdMounted = [&sdStorage]() { return sdStorage.GetInfo().available; };
+    hostBindings.onBeforeSdUnmount = [&desktopBusCtx, &uiCtx]() {
+        desktopBusCtx.pendingUnmount = true;
+        uiCtx.musicPresenter.HandleStorageChanged();
+    };
+    hostBindings.onRequestSdMount = [&desktopBusCtx]() { desktopBusCtx.pendingMount = true; };
+    hostBindings.onSdMountedUi = [&sdStorage, &internalStorage, &telemetryCache, &activeFeedback,
+                                  &app]() {
+        RefreshHomeStorageCache(internalStorage, sdStorage, telemetryCache);
+        activeFeedback->ShowSdHud("microSD Mounted", "Library ready", FeedbackKind::Success,
+                                  app.State().displayProfile);
+        LogInfo("Storage.ToggleFault",
+                std::string("SD -> ") +
+                    player::platform::WindowsRemovableStorage::FormatHudStatus(sdStorage.GetInfo()));
+    };
+    hostBindings.onSdRemovedUi = [&sdStorage, &internalStorage, &telemetryCache, &activeFeedback,
+                                  &app]() {
+        RefreshHomeStorageCache(internalStorage, sdStorage, telemetryCache);
+        activeFeedback->ShowSdHud("microSD Removed", "Media paused", FeedbackKind::Error,
+                                  app.State().displayProfile);
+        LogInfo("Storage.ToggleFault",
+                std::string("SD -> ") +
+                    player::platform::WindowsRemovableStorage::FormatHudStatus(sdStorage.GetInfo()));
+    };
+    hostBindings.onSdStatusChanged = [&sdStorage, &internalStorage, &telemetryCache, &uiCtx](
+                                         bool readOnly, bool full) {
+        const auto cur = sdStorage.GetInfo();
+        if (readOnly != cur.read_only) {
+            sdStorage.SetReadOnly(readOnly);
+        }
+        if (full != cur.simulated_full) {
+            sdStorage.SetSimulatedFull(full);
+        }
+        uiCtx.musicPresenter.HandleStorageChanged();
+        RefreshHomeStorageCache(internalStorage, sdStorage, telemetryCache);
+        LogInfo("Storage.ToggleFault",
+                std::string("SD -> ") +
+                    player::platform::WindowsRemovableStorage::FormatHudStatus(sdStorage.GetInfo()));
+    };
+    hostBindings.onHeadphonesChanged = [&simDevice, &activeFeedback, &app](bool connected,
+                                                                           bool pausedOnUnplug) {
+        simDevice.headphonesConnected = connected;
+        activeFeedback->ShowHeadphonesHud(
+            connected,
+            connected ? "Audio output switched"
+                      : (pausedOnUnplug ? "Playback paused" : "Speaker active"),
+            app.State().displayProfile);
+        LogInfo("Device.Headphones", connected ? "Inserted" : "Removed");
+    };
+    hostBindings.onChargingChanged = [&simDevice, &power, &settingsManager, &activeFeedback,
+                                      &app](bool charging, uint8_t batPct) {
+        simDevice.batteryOverride = true;
+        simDevice.batteryCharging = charging;
+        if (charging && power.IsDisplayOn()) {
+            activeFeedback->ShowChargingHud(batPct, settingsManager.Get().battery_saver_enabled,
+                                            app.State().displayProfile);
+        }
+        LogInfo("Device.Charging", charging ? "Charging started" : "Charging stopped");
+    };
+    hostBindings.onBatteryChanged = [&simDevice](uint8_t batPct) {
+        simDevice.batteryOverride = true;
+        simDevice.batteryPercent = batPct;
+        LogInfo("Device.Battery", std::to_string(batPct) + "%");
+    };
+    hostBindings.onLowBattery = [&power, &activeFeedback, &app](uint8_t batPct) {
+        if (power.IsDisplayOn()) {
+            activeFeedback->ShowLowBatteryHud(batPct, app.State().displayProfile);
+        }
+    };
+    shellHost.Attach(std::move(hostBindings));
 
     uint64_t lastTickMs = clock.NowMs();
     uint64_t lastClockPollMs = lastTickMs;

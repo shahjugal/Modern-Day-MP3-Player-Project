@@ -52,6 +52,7 @@ add_library(player_presentation STATIC
     common/navigation/Navigator.cpp
     common/theme/Theme.cpp
     shell/AppRegistry.cpp
+    shell/ShellHostController.cpp
     shell/SystemSlotProviders.cpp
     home/HomeScreen.cpp
     home/layouts/HomeQvgaLayout.cpp

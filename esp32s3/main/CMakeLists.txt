@@ -50,6 +50,7 @@ set(PRES_SRCS
     "${ROOT}/presentation/common/navigation/Navigator.cpp"
     "${ROOT}/presentation/common/theme/Theme.cpp"
     "${ROOT}/presentation/shell/AppRegistry.cpp"
+    "${ROOT}/presentation/shell/ShellHostController.cpp"
     "${ROOT}/presentation/shell/SystemSlotProviders.cpp"
     "${ROOT}/presentation/home/HomeScreen.cpp"
     "${ROOT}/presentation/home/layouts/HomeQvgaLayout.cpp"
