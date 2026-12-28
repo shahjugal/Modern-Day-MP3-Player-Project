@@ -1,10 +1,13 @@
 #include <lvgl.h>
 #include <sys/select.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <memory>
 #include <string>
@@ -32,6 +35,9 @@
 #include "apps/SettingsAppModule.hpp"
 #include "apps/WorkoutAppModule.hpp"
 #include "board_config.hpp"
+#if PLAYER_BOARD_PROFILE_QEMU
+#include "driver/uart.h"
+#endif
 #include "soc/uart_reg.h"
 #include "common/components/StatusBar.hpp"
 #include "common/fs/LvglStorageBridge.hpp"
@@ -147,7 +153,18 @@ void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
     workoutService.SetPrefs(prefs);
 }
 
+#if PLAYER_BOARD_PROFILE_QEMU
+std::atomic<bool> g_qemuHasLocalTzOffset{false};
+std::atomic<int16_t> g_qemuLocalTzOffsetMin{0};
+std::atomic<bool> g_qemuClockJustSynced{false};
+#endif
+
 int16_t GetLocalUtcOffsetMinutes() {
+#if PLAYER_BOARD_PROFILE_QEMU
+    if (g_qemuHasLocalTzOffset.load(std::memory_order_acquire)) {
+        return g_qemuLocalTzOffsetMin.load(std::memory_order_relaxed);
+    }
+#endif
     const std::time_t now = std::time(nullptr);
     if (now <= 1700000000) {
         return 0;
@@ -195,16 +212,24 @@ core::LogTimestamp MakeLogTimestamp() {
     return ts;
 }
 
-std::string FormatClockText(bool is24h) {
+std::string FormatClockText(const core::UserSettings& cfg) {
     const std::time_t now = std::time(nullptr);
     if (now <= 1700000000) {
         return "--:--";
     }
-    struct tm lt{};
-    localtime_r(&now, &lt);
+    const int16_t tzOffsetMin =
+        (cfg.clock_timezone == core::ClockTimezone::Local)
+            ? GetLocalUtcOffsetMinutes()
+            : core::ClockTimezoneOffsetMinutes(cfg.clock_timezone);
+    const int64_t adjSec = static_cast<int64_t>(now) +
+                           static_cast<int64_t>(tzOffsetMin + cfg.clock_manual_offset_min) * 60LL;
+    const std::time_t adjTime = static_cast<std::time_t>(adjSec);
+    struct tm dt{};
+    gmtime_r(&adjTime, &dt);
     char buf[16]{};
-    const int hour = is24h ? lt.tm_hour : ((lt.tm_hour % 12 == 0) ? 12 : (lt.tm_hour % 12));
-    std::snprintf(buf, sizeof(buf), is24h ? "%02d:%02d" : "%d:%02d", hour, lt.tm_min);
+    const int hour =
+        cfg.clock_24h ? dt.tm_hour : ((dt.tm_hour % 12 == 0) ? 12 : (dt.tm_hour % 12));
+    std::snprintf(buf, sizeof(buf), cfg.clock_24h ? "%02d:%02d" : "%d:%02d", hour, dt.tm_min);
     return buf;
 }
 
@@ -213,6 +238,71 @@ void RegisterTaskWdt() {
 }
 
 #if PLAYER_BOARD_PROFILE_QEMU
+void InitQemuHostBridge() {
+    uart_config_t ucfg{};
+    ucfg.baud_rate = 2000000;
+    ucfg.data_bits = UART_DATA_8_BITS;
+    ucfg.parity = UART_PARITY_DISABLE;
+    ucfg.stop_bits = UART_STOP_BITS_1;
+    ucfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    ucfg.source_clk = UART_SCLK_DEFAULT;
+    if (uart_param_config(UART_NUM_1, &ucfg) == ESP_OK &&
+        uart_driver_install(UART_NUM_1, 256, 8192, 0, nullptr, 0) == ESP_OK) {
+        ESP_LOGI(kTag, "QEMU UART1 host bridge ready (clock + PCM)");
+    } else {
+        ESP_LOGW(kTag, "QEMU UART1 host bridge init failed");
+    }
+}
+
+void PollQemuHostBridge(FirmwareContext& ctx) {
+    static char s_line[128]{};
+    static std::size_t s_len = 0U;
+    uint8_t chunk[64]{};
+    const int got = uart_read_bytes(UART_NUM_1, chunk, sizeof(chunk), 0);
+    for (int i = 0; i < got; ++i) {
+        const char ch = static_cast<char>(chunk[i]);
+        if (ch == '\r' || ch == '\n') {
+            if (s_len == 0U) {
+                continue;
+            }
+            s_line[s_len] = '\0';
+            s_len = 0U;
+            if (std::strncmp(s_line, "TIME=", 5) == 0) {
+                const long long epoch = std::strtoll(s_line + 5, nullptr, 10);
+                int16_t tzMin = 0;
+                bool hasTz = false;
+                const char* tzPtr = std::strstr(s_line, "TZ=");
+                if (tzPtr != nullptr) {
+                    const long rawTz = std::strtol(tzPtr + 3, nullptr, 10);
+                    tzMin = static_cast<int16_t>(std::clamp<long>(rawTz, -840L, 840L));
+                    hasTz = true;
+                }
+                if (epoch > 1700000000LL) {
+                    struct timeval tv{};
+                    tv.tv_sec = static_cast<time_t>(epoch);
+                    tv.tv_usec = 0;
+                    settimeofday(&tv, nullptr);
+                    if (hasTz) {
+                        g_qemuLocalTzOffsetMin.store(tzMin, std::memory_order_relaxed);
+                        g_qemuHasLocalTzOffset.store(true, std::memory_order_release);
+                    }
+                    g_qemuClockJustSynced.store(true, std::memory_order_release);
+                    ESP_LOGI(kTag, "QEMU_CLOCK: epoch=%lld tzOffsetMin=%d", epoch,
+                             static_cast<int>(tzMin));
+                }
+            } else if (std::strcmp(s_line, "AUD=1") == 0) {
+                ctx.audioOutput.SetQemuPcmStreamEnabled(true);
+                ESP_LOGI(kTag, "QEMU_AUDIO: stream=1");
+            } else if (std::strcmp(s_line, "AUD=0") == 0) {
+                ctx.audioOutput.SetQemuPcmStreamEnabled(false);
+                ESP_LOGI(kTag, "QEMU_AUDIO: stream=0");
+            }
+        } else if (s_len + 1U < sizeof(s_line)) {
+            s_line[s_len++] = ch;
+        }
+    }
+}
+
 void PollQemuConsoleKeys(FirmwareContext& ctx) {
     Esp32Input& input = ctx.input;
     Esp32SystemStats& stats = ctx.sysStats;
@@ -558,7 +648,7 @@ void UiTask(void* arg) {
         }
         void OnAccentChanged(core::AccentColor) override { wbBar.RefreshThemeColors(); }
         void OnClockSettingsChanged() override {
-            const std::string clk = FormatClockText(ctx.settingsManager->Get().clock_24h);
+            const std::string clk = FormatClockText(ctx.settingsManager->Get());
             wbBar.SetClockText(clk);
             classicBar.SetClockText(clk);
         }
@@ -854,6 +944,9 @@ void UiTask(void* arg) {
     uint64_t lastHeartbeatMs = lastTickMs;
     uint64_t idleOffAccumMs = 0ULL;
     uint64_t bootStartMs = lastTickMs;
+#if PLAYER_BOARD_PROFILE_QEMU
+    InitQemuHostBridge();
+#endif
     ESP_LOGI(kTag, "UiTask loop started | FreeSRAM=%uB | MinSRAM=%uB",
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
@@ -866,6 +959,7 @@ void UiTask(void* arg) {
         ctx->input.PollHardware(nowMs);
 #if PLAYER_BOARD_PROFILE_QEMU
         PollQemuConsoleKeys(*ctx);
+        PollQemuHostBridge(*ctx);
 #endif
         ctx->sdStorage.PollCardDetect();
         if (ctx->rebuildCacheRequested.exchange(false, std::memory_order_acq_rel)) {
@@ -971,7 +1065,7 @@ void UiTask(void* arg) {
             activeBar = useModern ? static_cast<IStatusBar*>(&wbBar)
                                   : static_cast<IStatusBar*>(&classicBar);
             navigator.SetStatusBar(*activeBar);
-            const std::string clk = FormatClockText(scfg.clock_24h);
+            const std::string clk = FormatClockText(scfg);
             activeBar->SetClockText(clk);
             activeBar->SetSdMounted(musicState.sdAvailable);
             activeBar->SetPlaying(musicState.isPlaying);
@@ -1036,12 +1130,21 @@ void UiTask(void* arg) {
         }
 #endif
 
+        bool forceClockRefresh = false;
+#if PLAYER_BOARD_PROFILE_QEMU
+        forceClockRefresh = g_qemuClockJustSynced.exchange(false, std::memory_order_acq_rel);
+#endif
         if (!ctx->shutdownRequested.load(std::memory_order_acquire) &&
-            (nowMs - lastTelemetryMs) >= 1000ULL) {
+            (forceClockRefresh || (nowMs - lastTelemetryMs) >= 1000ULL)) {
             lastTelemetryMs = nowMs;
-            const std::string clk = FormatClockText(cfg.clock_24h);
+            const std::string clk = FormatClockText(cfg);
             wbBar.SetClockText(clk);
             classicBar.SetClockText(clk);
+#if PLAYER_BOARD_PROFILE_QEMU
+            if (forceClockRefresh) {
+                ESP_LOGI(kTag, "QEMU_CLOCK_TEXT: %s", clk.c_str());
+            }
+#endif
             settingsPresenter.RefreshLiveTelemetry();
         }
         if (!ctx->shutdownRequested.load(std::memory_order_acquire) &&

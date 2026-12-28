@@ -104,7 +104,7 @@ void WorkbenchSettingsScreen::AddUsageCard(const char* title, const std::string&
                                            uint32_t used, uint32_t total, uint32_t fillHex,
                                            uint32_t rightHex, const char* footer,
                                            lv_obj_t** outRight, lv_obj_t** outBar,
-                                           lv_obj_t** outFooter) {
+                                           lv_obj_t** outFooter, lv_obj_t** outTitle) {
     lv_obj_t* card = lv_obj_create(detailHost_);
     lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
     lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
@@ -125,6 +125,9 @@ void WorkbenchSettingsScreen::AddUsageCard(const char* title, const std::string&
     lv_label_set_long_mode(k, LV_LABEL_LONG_DOT);
     lv_obj_set_height(k, lv_font_get_line_height(isQvga ? &lv_font_montserrat_10
                                                         : &lv_font_montserrat_12));
+    if (outTitle != nullptr) {
+        *outTitle = k;
+    }
 
     lv_obj_t* r = lv_label_create(top);
     lv_label_set_text(r, rightText.c_str());
@@ -370,7 +373,8 @@ void WorkbenchSettingsScreen::BuildStoragePane() {
         if (kb >= 1024U * 1024U) {
             std::snprintf(b, sizeof(b), "%.0f GB", static_cast<double>(kb) / (1024.0 * 1024.0));
         } else {
-            std::snprintf(b, sizeof(b), "%u MB", std::max<unsigned>(1U, kb / 1024U));
+            std::snprintf(b, sizeof(b), "%.0f MB",
+                          std::max(1.0, static_cast<double>(kb) / 1024.0));
         }
         return b;
     };
@@ -404,7 +408,7 @@ void WorkbenchSettingsScreen::BuildStoragePane() {
                  settings_.usingLiveStorage ? settings_.sdTotalKb : settings_.sdTotalGb,
                  sdFillHex, sdTextHex,
                  settings_.usingLiveStorage ? settings_.sdStatusText.c_str() : nullptr,
-                 &live_.sdUsage, &live_.sdBar, &live_.sdStatus);
+                 &live_.sdUsage, &live_.sdBar, &live_.sdStatus, &live_.sdTitle);
 
     AddKvActionRow("Auto-Prune Logs >80%", settings_.logAutoPrune ? "ON" : "OFF",
                    kActToggleLogAutoPrune);

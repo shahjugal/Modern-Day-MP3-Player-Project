@@ -54,6 +54,14 @@ public:
     void ResetUnderrunCount() { underruns_.store(0U, std::memory_order_relaxed); }
     bool IsConfigured() const { return configured_.load(std::memory_order_acquire); }
     uint32_t SampleRateHz() const { return sampleRateHz_.load(std::memory_order_acquire); }
+#if PLAYER_BOARD_PROFILE_QEMU
+    void SetQemuPcmStreamEnabled(bool enabled) {
+        qemuPcmStreamEnabled_.store(enabled, std::memory_order_release);
+    }
+    bool IsQemuPcmStreamEnabled() const {
+        return qemuPcmStreamEnabled_.load(std::memory_order_acquire);
+    }
+#endif
 
 private:
     void SetAmpEnabled(bool enabled);
@@ -71,6 +79,9 @@ private:
     std::atomic<uint32_t> idleMs_{0U};
     std::atomic<bool> musicPaused_{true};
     std::atomic<uint32_t> underruns_{0U};
+#if PLAYER_BOARD_PROFILE_QEMU
+    std::atomic<bool> qemuPcmStreamEnabled_{false};
+#endif
 };
 
 }  // namespace player::platform

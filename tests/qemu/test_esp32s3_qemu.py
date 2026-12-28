@@ -117,12 +117,14 @@ class QemuSession:
         qemu_bin: Path,
         tmp_dir: Path,
         sd_path: Optional[Path] = None,
+        enable_uart1: bool = False,
     ) -> None:
         self.flash_path = flash_path
         self.qemu_bin = qemu_bin
         self.tmp_dir = tmp_dir
         self.sd_path = sd_path
         self.mon_port = pick_free_port()
+        self.uart1_port: Optional[int] = pick_free_port() if enable_uart1 else None
         self.proc: Optional[subprocess.Popen[bytes]] = None
         self._reader: Optional[threading.Thread] = None
         self._lock = threading.Lock()
@@ -142,8 +144,10 @@ class QemuSession:
         cmd += [
             "-display", "sdl",
             "-serial", "stdio",
-            "-monitor", f"tcp:127.0.0.1:{self.mon_port},server,nowait",
         ]
+        if self.uart1_port is not None:
+            cmd += ["-serial", f"tcp:127.0.0.1:{self.uart1_port},server,nowait"]
+        cmd += ["-monitor", f"tcp:127.0.0.1:{self.mon_port},server,nowait"]
         self.proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -850,6 +854,78 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
                 self.assertGreaterEqual(distinct_colors(woke_px), 10)
                 stats = s.query_stats()
                 self.assertEqual(stats["underruns"], 0, f"Underruns during seek/sleep: {stats}")
+                s.assert_no_fatal()
+            finally:
+                s.stop()
+
+    def test_15_uart1_clock_sync_timezone_and_pcm_audio_stream(self) -> None:
+        import struct
+
+        with tempfile.TemporaryDirectory(prefix="qemu_it_bridge_") as td:
+            tmp = Path(td)
+            flash = self._make_flash_copy(tmp)
+            sd = self._make_sd_image(tmp)
+            s = QemuSession(flash, self.qemu_bin, tmp, sd_path=sd, enable_uart1=True)
+            try:
+                s.start()
+                s.wait_boot()
+                s.wait_for("QEMU UART1 host bridge ready", timeout=10.0)
+                s.wait_for("SD_STATE: mounted=1", timeout=10.0)
+                assert s.uart1_port is not None
+
+                with socket.create_connection(("127.0.0.1", s.uart1_port), timeout=5.0) as sock:
+                    sock.settimeout(3.0)
+                    # 1766910000 UTC = 2025-12-28 08:20:00 UTC -> +05:30 (330 min) = 13:50.
+                    mark = s.cursor()
+                    sock.sendall(b"TIME=1766910000 TZ=330\nAUD=1\n")
+                    s.wait_for("QEMU_CLOCK: epoch=1766910000 tzOffsetMin=330", timeout=6.0, start=mark)
+                    s.wait_for("QEMU_CLOCK_TEXT: 13:50", timeout=6.0, start=mark)
+                    s.wait_for("QEMU_AUDIO: stream=1", timeout=6.0, start=mark)
+
+                    s.send_keys(" ", settle_sec=0.2)
+                    s.wait_for("MEDIA: state=Playing", timeout=8.0)
+
+                    buf = bytearray()
+                    deadline = time.monotonic() + 6.0
+                    found_hdr = False
+                    nonzero_samples = 0
+                    sample_rate = 0
+                    channels = 0
+                    while time.monotonic() < deadline and nonzero_samples < 10:
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                        while True:
+                            idx = buf.find(b"PCM1")
+                            if idx < 0:
+                                if len(buf) > 3:
+                                    del buf[:-3]
+                                break
+                            if len(buf) - idx < 12:
+                                break
+                            rate, ch, plen = struct.unpack_from("<IHH", buf, idx + 4)
+                            if len(buf) - idx < 12 + plen:
+                                break
+                            payload = bytes(buf[idx + 12:idx + 12 + plen])
+                            del buf[:idx + 12 + plen]
+                            if rate in (16000, 22050, 44100, 48000) and ch in (1, 2) and plen >= 4:
+                                found_hdr = True
+                                sample_rate = rate
+                                channels = ch
+                                for smp in struct.unpack_from(f"<{len(payload) // 2}h", payload):
+                                    if smp != 0:
+                                        nonzero_samples += 1
+
+                    self.assertTrue(found_hdr, "No valid PCM1 frame received over UART1")
+                    self.assertIn(sample_rate, (16000, 22050, 44100, 48000))
+                    self.assertIn(channels, (1, 2))
+                    self.assertGreaterEqual(nonzero_samples, 10, "PCM stream contained only silence")
+
+                    mark = s.cursor()
+                    sock.sendall(b"AUD=0\n")
+                    s.wait_for("QEMU_AUDIO: stream=0", timeout=6.0, start=mark)
+
                 s.assert_no_fatal()
             finally:
                 s.stop()

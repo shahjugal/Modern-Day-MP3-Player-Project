@@ -586,6 +586,21 @@ void WorkbenchSettingsScreen::RefreshLiveLabelsInPlace() {
             static_cast<int32_t>(std::min(settings_.internalUsedKb, settings_.internalTotalKb)),
             motion::kBarSmoothMs);
     }
+    if (live_.sdTitle != nullptr && settings_.usingLiveStorage) {
+        if (musicState_.sdAvailable) {
+            char capBuf[32]{};
+            if (settings_.sdTotalKb >= 1024U * 1024U) {
+                std::snprintf(capBuf, sizeof(capBuf), "microSD (%.0f GB)",
+                              static_cast<double>(settings_.sdTotalKb) / (1024.0 * 1024.0));
+            } else {
+                std::snprintf(capBuf, sizeof(capBuf), "microSD (%.0f MB)",
+                              std::max(1.0, static_cast<double>(settings_.sdTotalKb) / 1024.0));
+            }
+            lv_label_set_text(live_.sdTitle, capBuf);
+        } else {
+            lv_label_set_text(live_.sdTitle, "microSD Card");
+        }
+    }
     if (live_.sdUsage != nullptr && settings_.usingLiveStorage) {
         lv_label_set_text(live_.sdUsage, settings_.sdUsageText.c_str());
         const bool sdWarn = musicState_.sdAvailable &&

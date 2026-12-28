@@ -281,3 +281,31 @@ def read_fat16_files(img_path: Path) -> Dict[str, bytes]:
     root_off = (rsv + nfats * fat_secs) * bps
     walk(img[root_off:root_off + root_secs * bps], "")
     return out
+
+
+def _main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build an 8 MB FAT16 SD image for QEMU.")
+    parser.add_argument("--out", required=True, help="Output image path")
+    parser.add_argument(
+        "entries",
+        nargs="+",
+        help="Files to embed as DEST_REL=SRC_PATH (e.g. Music/track1.mp3=/path/to/a.mp3)",
+    )
+    args = parser.parse_args()
+    files: Dict[str, bytes] = {}
+    for item in args.entries:
+        if "=" not in item:
+            parser.error(f"Expected DEST_REL=SRC_PATH, got: {item}")
+        dest, src = item.split("=", 1)
+        files[dest] = Path(src).read_bytes()
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    create_fat16_image(out_path, files)
+    print(f"Created FAT16 SD image {out_path} ({len(files)} file(s))")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

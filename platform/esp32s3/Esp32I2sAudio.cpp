@@ -10,6 +10,8 @@
 
 #if !PLAYER_BOARD_PROFILE_QEMU
 #include "driver/i2s_std.h"
+#else
+#include "driver/uart.h"
 #endif
 
 namespace player::platform {
@@ -259,7 +261,31 @@ void Esp32I2sAudio::PumpDmaChunk() {
         }
         SetAmpEnabled(true);
         underrun = mixer_.Render(dmaScratch_, samples, ring_, rate, ch, paused);
-#if !PLAYER_BOARD_PROFILE_QEMU
+#if PLAYER_BOARD_PROFILE_QEMU
+        if (qemuPcmStreamEnabled_.load(std::memory_order_acquire)) {
+            const std::size_t payloadBytes = samples * sizeof(int16_t);
+            size_t freeBytes = 0U;
+            if (uart_get_tx_buffer_free_size(UART_NUM_1, &freeBytes) == ESP_OK &&
+                freeBytes >= 12U + payloadBytes) {
+                uint8_t hdr[12]{};
+                hdr[0] = 'P';
+                hdr[1] = 'C';
+                hdr[2] = 'M';
+                hdr[3] = '1';
+                hdr[4] = static_cast<uint8_t>(rate & 0xFFU);
+                hdr[5] = static_cast<uint8_t>((rate >> 8U) & 0xFFU);
+                hdr[6] = static_cast<uint8_t>((rate >> 16U) & 0xFFU);
+                hdr[7] = static_cast<uint8_t>((rate >> 24U) & 0xFFU);
+                hdr[8] = static_cast<uint8_t>(ch & 0xFFU);
+                hdr[9] = 0U;
+                hdr[10] = static_cast<uint8_t>(payloadBytes & 0xFFU);
+                hdr[11] = static_cast<uint8_t>((payloadBytes >> 8U) & 0xFFU);
+                uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(hdr), sizeof(hdr));
+                uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(dmaScratch_),
+                                 payloadBytes);
+            }
+        }
+#else
         if (txHandle_ != nullptr) {
             size_t bytesWritten = 0U;
             const esp_err_t err = i2s_channel_write(

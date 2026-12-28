@@ -75,7 +75,7 @@ private:
     void AddUsageCard(const char* title, const std::string& rightText, uint32_t used,
                       uint32_t total, uint32_t fillHex, uint32_t rightHex, const char* footer,
                       lv_obj_t** outRight = nullptr, lv_obj_t** outBar = nullptr,
-                      lv_obj_t** outFooter = nullptr);
+                      lv_obj_t** outFooter = nullptr, lv_obj_t** outTitle = nullptr);
     void AddSaveErrorIfPresent();
     void UpdateCategoryStyles();
     void CaptureDetailFocusIndex();
@@ -100,6 +100,7 @@ private:
         lv_obj_t* devResetReason = nullptr;
         lv_obj_t* internalUsage = nullptr;
         lv_obj_t* internalBar = nullptr;
+        lv_obj_t* sdTitle = nullptr;
         lv_obj_t* sdUsage = nullptr;
         lv_obj_t* sdBar = nullptr;
         lv_obj_t* sdStatus = nullptr;
