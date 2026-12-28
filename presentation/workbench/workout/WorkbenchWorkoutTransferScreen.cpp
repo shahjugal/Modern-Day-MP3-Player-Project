@@ -112,6 +112,25 @@ private:
         }
     }
 
+    void RunImportForFile(const std::string& relPath) {
+        const auto rep = service_.ImportBackup(transfer_, relPath);
+        if (!rep.ok) {
+            statusMsg_ = rep.errorMessage;
+            statusHex_ = theme_.DangerTextHex();
+            pendingRebuild_ = true;
+            return;
+        }
+        statusMsg_ = "Imported: " + std::to_string(rep.workoutsImported) + " workouts (" +
+                     std::to_string(rep.workoutsSkippedDup) + " dup), " +
+                     std::to_string(rep.routinesImported) + " new / " +
+                     std::to_string(rep.routinesUpdated) + " upd / " +
+                     std::to_string(rep.routinesSkippedOlder) + " old routines, +" +
+                     std::to_string(rep.exercisesAdded) + " ex, " +
+                     std::to_string(rep.rejectedRows) + " rej";
+        statusHex_ = theme_.SuccessTextHex();
+        pendingRebuild_ = true;
+    }
+
     void Populate() {
         focusables_.clear();
         lv_obj_clean(root_);
@@ -137,29 +156,8 @@ private:
             for (const std::string& rel : importFiles_) {
                 const auto slash = rel.find_last_of('/');
                 const std::string name = (slash == std::string::npos) ? rel : rel.substr(slash + 1);
-                const std::string relCopy = rel;
-                MakeActionRow(root_, theme_, name.c_str(), "Import",
-                              theme_.SuccessTextHex(),
-                              [this, relCopy]() {
-                                  const auto rep = service_.ImportBackup(transfer_, relCopy);
-                                  if (!rep.ok) {
-                                      statusMsg_ = rep.errorMessage;
-                                      statusHex_ = theme_.DangerTextHex();
-                                  } else {
-                                      statusMsg_ =
-                                          "Imported: " + std::to_string(rep.workoutsImported) +
-                                          " workouts (" + std::to_string(rep.workoutsSkippedDup) +
-                                          " dup), " + std::to_string(rep.routinesImported) +
-                                          " new / " + std::to_string(rep.routinesUpdated) +
-                                          " upd / " + std::to_string(rep.routinesSkippedOlder) +
-                                          " old routines, +" +
-                                          std::to_string(rep.exercisesAdded) + " ex, " +
-                                          std::to_string(rep.rejectedRows) + " rej";
-                                      statusHex_ = theme_.SuccessTextHex();
-                                  }
-                                  pendingRebuild_ = true;
-                              },
-                              focusables_, isQvga);
+                MakeActionRow(root_, theme_, name.c_str(), "Import", theme_.SuccessTextHex(),
+                              [this, rel]() { RunImportForFile(rel); }, focusables_, isQvga);
             }
         }
 

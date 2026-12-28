@@ -357,13 +357,14 @@ void WorkbenchHomeScreen::ApplyTextUpdates() {
     if (wideStorageLabel_ != nullptr) {
         lv_label_set_text(wideStorageLabel_, wsText.c_str());
     }
-    for (const TileRef& t : tileRefs_) {
-        if (t.module != nullptr && t.subLabel != nullptr) {
-            const std::string next = t.module->SubtitleForLayout(profile_.layoutClass);
-            const char* cur = lv_label_get_text(t.subLabel);
-            if (cur == nullptr || next != cur) {
-                lv_label_set_text(t.subLabel, next.c_str());
-            }
+    for (const TileRef& tile : tileRefs_) {
+        if (tile.module == nullptr || tile.subLabel == nullptr) {
+            continue;
+        }
+        const std::string next = tile.module->SubtitleForLayout(profile_.layoutClass);
+        const char* cur = lv_label_get_text(tile.subLabel);
+        if (cur == nullptr || next != cur) {
+            lv_label_set_text(tile.subLabel, next.c_str());
         }
     }
     if (hasTracks && artBadge_ != nullptr) {

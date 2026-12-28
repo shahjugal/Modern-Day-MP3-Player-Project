@@ -417,44 +417,42 @@ void WorkbenchStatusBar::RefreshTitleLayout() {
     }
     const bool center = (profileWidth_ >= 480U);
     isCenteredTitle_ = center;
-    if (center) {
-        int32_t clockW = 46;
-        int32_t rightW = 110;
-        if (root_ != nullptr && lv_is_initialized()) {
-            if (clockLabel_ != nullptr) {
-                clockW = std::max<int32_t>(38, lv_obj_get_width(clockLabel_));
-            }
-            if (rightCluster_ != nullptr) {
-                rightW = std::max<int32_t>(60, lv_obj_get_width(rightCluster_));
-            }
-        }
-        const int32_t symMax = static_cast<int32_t>(profileWidth_) - 2 * std::max(clockW, rightW) - 24;
-        const int32_t capW = (profileWidth_ >= 700U) ? 340 : 210;
-        const int32_t maxW = std::clamp<int32_t>(symMax, 60, capW);
-        if (symMax < 64) {
-            // Crowded narrow-Standard bar (e.g. rest + EQ + HP + SD + Vol + Bat): fall back left.
-            isCenteredTitle_ = false;
-            lv_obj_set_ignore_layout(titleLabel_, false);
-            lv_obj_set_style_max_width(titleLabel_, LV_COORD_MAX, LV_PART_MAIN);
-            lv_obj_set_flex_grow(titleLabel_, 1);
-            lv_obj_set_style_pad_right(titleLabel_, 6, LV_PART_MAIN);
-            lv_obj_set_style_text_align(titleLabel_, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
-            return;
-        }
-        lv_obj_set_ignore_layout(titleLabel_, true);
-        lv_obj_set_flex_grow(titleLabel_, 0);
-        lv_obj_set_width(titleLabel_, LV_SIZE_CONTENT);
-        lv_obj_set_style_max_width(titleLabel_, maxW, LV_PART_MAIN);
-        lv_obj_set_style_pad_right(titleLabel_, 0, LV_PART_MAIN);
-        lv_obj_set_style_text_align(titleLabel_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        lv_obj_align(titleLabel_, LV_ALIGN_CENTER, 0, 0);
-    } else {
+    if (!center) {
         lv_obj_set_ignore_layout(titleLabel_, false);
         lv_obj_set_style_max_width(titleLabel_, LV_COORD_MAX, LV_PART_MAIN);
         lv_obj_set_flex_grow(titleLabel_, 1);
         lv_obj_set_style_pad_right(titleLabel_, 6, LV_PART_MAIN);
         lv_obj_set_style_text_align(titleLabel_, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+        return;
     }
+    int32_t clockW = 46;
+    int32_t rightW = 110;
+    if (root_ != nullptr && lv_is_initialized()) {
+        clockW = clockLabel_ != nullptr ? std::max<int32_t>(38, lv_obj_get_width(clockLabel_))
+                                        : clockW;
+        rightW = rightCluster_ != nullptr ? std::max<int32_t>(60, lv_obj_get_width(rightCluster_))
+                                          : rightW;
+    }
+    const int32_t symMax = static_cast<int32_t>(profileWidth_) - 2 * std::max(clockW, rightW) - 24;
+    if (symMax < 64) {
+        // Crowded narrow-Standard bar (e.g. rest + EQ + HP + SD + Vol + Bat): fall back left.
+        isCenteredTitle_ = false;
+        lv_obj_set_ignore_layout(titleLabel_, false);
+        lv_obj_set_style_max_width(titleLabel_, LV_COORD_MAX, LV_PART_MAIN);
+        lv_obj_set_flex_grow(titleLabel_, 1);
+        lv_obj_set_style_pad_right(titleLabel_, 6, LV_PART_MAIN);
+        lv_obj_set_style_text_align(titleLabel_, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+        return;
+    }
+    const int32_t capW = (profileWidth_ >= 700U) ? 340 : 210;
+    const int32_t maxW = std::clamp<int32_t>(symMax, 60, capW);
+    lv_obj_set_ignore_layout(titleLabel_, true);
+    lv_obj_set_flex_grow(titleLabel_, 0);
+    lv_obj_set_width(titleLabel_, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_width(titleLabel_, maxW, LV_PART_MAIN);
+    lv_obj_set_style_pad_right(titleLabel_, 0, LV_PART_MAIN);
+    lv_obj_set_style_text_align(titleLabel_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(titleLabel_, LV_ALIGN_CENTER, 0, 0);
 }
 
 void WorkbenchStatusBar::ClearGlassBlur() {

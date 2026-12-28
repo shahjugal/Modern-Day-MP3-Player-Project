@@ -204,7 +204,8 @@ void WorkbenchSlotPickerOverlay::BuildWireframe(lv_obj_t* box, SlotWireframeKind
         lv_obj_set_scrollable(dots, false);
         lv_obj_set_clickable(dots, false);
         MakeSkeletonBar(dots, 9, false, 9, skelHex, skelOpa);
-        MakeSkeletonBar(dots, 12, false, 12, colorHex, focused ? LV_OPA_COVER : 140U);
+        MakeSkeletonBar(dots, 12, false, 12, colorHex,
+                        focused ? static_cast<uint8_t>(LV_OPA_COVER) : static_cast<uint8_t>(140U));
         MakeSkeletonBar(dots, 9, false, 9, skelHex, skelOpa);
         return;
     }
@@ -311,7 +312,9 @@ void WorkbenchSlotPickerOverlay::BindP3CardContent(P3Card& pc, std::size_t idx, 
     lv_obj_set_style_border_width(pc.card, focused ? 2 : 1, LV_PART_MAIN);
     lv_obj_set_style_border_color(pc.card, lv_color_hex(focused ? focusHex : theme_.BorderHex()),
                                   LV_PART_MAIN);
-    lv_obj_set_style_border_opa(pc.card, focused ? LV_OPA_COVER : 44U, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(
+        pc.card, focused ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(44U),
+        LV_PART_MAIN);
 
     lv_obj_set_style_bg_color(
         pc.wireBox, lv_color_hex(theme_.IsLightMode() ? 0xE2E8F0U : 0x0B1220U), LV_PART_MAIN);
@@ -323,7 +326,9 @@ void WorkbenchSlotPickerOverlay::BindP3CardContent(P3Card& pc, std::size_t idx, 
     lv_label_set_text(pc.titleLbl, c.title.c_str());
     lv_obj_set_style_text_color(pc.titleLbl, lv_color_hex(focused ? fgFocus : fgDim), LV_PART_MAIN);
     lv_obj_set_style_bg_color(pc.ownerDot, lv_color_hex(c.ownerColorHex), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(pc.ownerDot, focused ? LV_OPA_COVER : 135U, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(
+        pc.ownerDot, focused ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(135U),
+        LV_PART_MAIN);
     lv_label_set_text(pc.ownerLbl, c.ownerName.c_str());
     lv_obj_set_style_text_color(pc.ownerLbl, lv_color_hex(fgDim), LV_PART_MAIN);
     const char* tag =
@@ -334,27 +339,29 @@ void WorkbenchSlotPickerOverlay::BindP3CardContent(P3Card& pc, std::size_t idx, 
 }
 
 void WorkbenchSlotPickerOverlay::UpdateP3Dots() {
-    const std::size_t n = candidates_.size();
-    if (dotsRow_ != nullptr && pageCountLbl_ != nullptr) {
-        if (n <= 9U) {
-            lv_obj_set_hidden(dotsRow_, false);
-            lv_obj_set_hidden(pageCountLbl_, true);
-            lv_obj_clean(dotsRow_);
-            for (std::size_t i = 0; i < n; ++i) {
-                const bool active = (i == selectedIndex_);
-                MakeSkeletonBar(dotsRow_, active ? 8 : 5, false, active ? 8 : 5,
-                                active ? (theme_.IsLightMode() ? theme_.AccentTextHex()
-                                                               : theme_.AccentHex())
-                                       : (theme_.IsLightMode() ? 0x475569U : 0x94A3B8U),
-                                active ? LV_OPA_COVER : 175U);
-            }
-        } else {
-            lv_obj_set_hidden(dotsRow_, true);
-            lv_obj_set_hidden(pageCountLbl_, false);
-            lv_label_set_text(
-                pageCountLbl_,
-                (std::to_string(selectedIndex_ + 1U) + " / " + std::to_string(n)).c_str());
-        }
+    if (dotsRow_ == nullptr || pageCountLbl_ == nullptr) {
+        return;
+    }
+    const std::size_t count = candidates_.size();
+    if (count > 9U) {
+        lv_obj_set_hidden(dotsRow_, true);
+        lv_obj_set_hidden(pageCountLbl_, false);
+        lv_label_set_text(
+            pageCountLbl_,
+            (std::to_string(selectedIndex_ + 1U) + " / " + std::to_string(count)).c_str());
+        return;
+    }
+    lv_obj_set_hidden(dotsRow_, false);
+    lv_obj_set_hidden(pageCountLbl_, true);
+    lv_obj_clean(dotsRow_);
+    for (std::size_t dotIdx = 0; dotIdx < count; ++dotIdx) {
+        const bool active = (dotIdx == selectedIndex_);
+        MakeSkeletonBar(dotsRow_, active ? 8 : 5, false, active ? 8 : 5,
+                        active ? (theme_.IsLightMode() ? theme_.AccentTextHex()
+                                                       : theme_.AccentHex())
+                               : (theme_.IsLightMode() ? 0x475569U : 0x94A3B8U),
+                        active ? static_cast<uint8_t>(LV_OPA_COVER)
+                               : static_cast<uint8_t>(175U));
     }
 }
 

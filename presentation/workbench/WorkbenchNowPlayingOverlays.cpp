@@ -5,11 +5,46 @@
 
 #include <algorithm>
 
+#include "common/LvglCallback.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/WorkbenchMiniEq.hpp"
 
 namespace player::presentation {
 using namespace wb_np;
+namespace {
+
+bool FetchQueueTrackForOverlay(MusicPresenter* presenter, const MusicViewState& state,
+                               std::size_t queuePos, TrackInfo& outTrack) {
+    if (presenter != nullptr) {
+        return presenter->FetchQueueTrackAt(queuePos, outTrack);
+    }
+    if (queuePos >= state.queue.size()) {
+        return false;
+    }
+    const std::size_t trackIdx = state.queue[queuePos];
+    if (trackIdx >= state.tracks.size()) {
+        return false;
+    }
+    outTrack = state.tracks[trackIdx];
+    return true;
+}
+
+void UpdatePickerRowLabels(lv_obj_t* titleLbl, lv_obj_t* rightLbl, bool isNewRow,
+                           const std::vector<PlaylistInfo>& playlists, std::size_t index) {
+    if (isNewRow) {
+        lv_label_set_text(titleLbl, "+ New Playlist");
+        lv_obj_set_hidden(rightLbl, true);
+        return;
+    }
+    const PlaylistInfo& playlist = playlists[index];
+    lv_label_set_text(titleLbl, playlist.name.c_str());
+    lv_label_set_text(
+        rightLbl,
+        PluralizeCount(MusicViewState::PlaylistTrackCount(playlist), "track", "tracks").c_str());
+    lv_obj_set_hidden(rightLbl, false);
+}
+
+}  // namespace
 
 void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
     lv_obj_t* rateRow = lv_obj_create(parent);
@@ -137,31 +172,7 @@ void WorkbenchNowPlayingScreen::BuildFlipOverlay(lv_obj_t* parent) {
         lv_obj_set_style_text_color(r.durLbl, lv_color_hex(kNpMuted), LV_PART_MAIN);
         lv_obj_set_style_text_font(r.durLbl, &lv_font_montserrat_12, LV_PART_MAIN);
 
-        struct SlotBinding {
-            WorkbenchNowPlayingScreen* screen;
-            std::size_t slot;
-        };
-        auto* sb = new SlotBinding{this, s};
-        lv_obj_add_event_cb(
-            r.btn,
-            [](lv_event_t* e) {
-                if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
-                    auto* d = static_cast<SlotBinding*>(lv_event_get_user_data(e));
-                    if (d != nullptr && d->screen != nullptr) {
-                        d->screen->ClickFlipSlot(d->slot);
-                    }
-                }
-            },
-            LV_EVENT_CLICKED, sb);
-        lv_obj_add_event_cb(
-            r.btn,
-            [](lv_event_t* e) {
-                if (lv_event_get_code(e) == LV_EVENT_DELETE) {
-                    delete static_cast<SlotBinding*>(lv_event_get_user_data(e));
-                }
-            },
-            LV_EVENT_DELETE, sb);
-
+        lvgl_cb::BindClick(r.btn, [this, s]() { ClickFlipSlot(s); });
         flipPool_.push_back(r);
     }
 
@@ -187,18 +198,9 @@ void WorkbenchNowPlayingScreen::BindFlipQueueWindow() {
             r.boundQueuePos = -1;
             continue;
         }
-        TrackInfo qt{};
-        bool ok = false;
-        if (presenter_ != nullptr) {
-            ok = presenter_->FetchQueueTrackAt(static_cast<std::size_t>(qPos), qt);
-        } else if (static_cast<std::size_t>(qPos) < state_.queue.size()) {
-            const std::size_t tIdx = state_.queue[static_cast<std::size_t>(qPos)];
-            if (tIdx < state_.tracks.size()) {
-                qt = state_.tracks[tIdx];
-                ok = true;
-            }
-        }
-        if (!ok) {
+        TrackInfo queueTrack{};
+        if (!FetchQueueTrackForOverlay(presenter_, state_, static_cast<std::size_t>(qPos),
+                                      queueTrack)) {
             lv_obj_set_hidden(r.btn, true);
             continue;
         }
@@ -209,16 +211,22 @@ void WorkbenchNowPlayingScreen::BindFlipQueueWindow() {
         lv_obj_set_style_bg_color(
             r.btn, lv_color_hex(isCur ? DarkAccentTintHex(theme_.AccentHex()) : 0x0F121AU),
             LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(r.btn, isCur ? LV_OPA_COVER : 175U, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(
+            r.btn, isCur ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(175U),
+            LV_PART_MAIN);
         lv_obj_set_style_border_color(r.btn, lv_color_hex(isCur ? theme_.AccentHex() : 0xFFFFFFU),
                                       LV_PART_MAIN);
-        lv_obj_set_style_border_opa(r.btn, isCur ? LV_OPA_COVER : 28U, LV_PART_MAIN);
+        lv_obj_set_style_border_opa(
+            r.btn, isCur ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(28U),
+            LV_PART_MAIN);
         lv_obj_set_style_text_color(r.titleLbl,
                                     lv_color_hex(isCur ? theme_.AccentHex() : kNpText),
                                     LV_PART_MAIN);
         if (r.boundQueuePos != qPos) {
-            lv_label_set_text(r.titleLbl, (std::to_string(qPos + 1) + ". " + qt.title).c_str());
-            lv_label_set_text(r.durLbl, MusicViewState::FormatDuration(qt.durationSec).c_str());
+            lv_label_set_text(r.titleLbl,
+                              (std::to_string(qPos + 1) + ". " + queueTrack.title).c_str());
+            lv_label_set_text(r.durLbl,
+                              MusicViewState::FormatDuration(queueTrack.durationSec).c_str());
             r.boundQueuePos = qPos;
         }
         lv_obj_set_hidden(r.eqWrap, !isCur);
@@ -283,26 +291,20 @@ void WorkbenchNowPlayingScreen::BindPlaylistPickerWindow() {
         lv_obj_set_style_bg_color(
             r.btn, lv_color_hex(isNewRow ? DarkAccentTintHex(theme_.AccentHex()) : 0x0F121AU),
             LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(r.btn, isNewRow ? LV_OPA_COVER : 175U, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(
+            r.btn, isNewRow ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(175U),
+            LV_PART_MAIN);
         lv_obj_set_style_border_color(r.btn, lv_color_hex(isNewRow ? theme_.AccentHex() : 0xFFFFFFU),
                                       LV_PART_MAIN);
-        lv_obj_set_style_border_opa(r.btn, isNewRow ? LV_OPA_COVER : 28U, LV_PART_MAIN);
+        lv_obj_set_style_border_opa(
+            r.btn, isNewRow ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(28U),
+            LV_PART_MAIN);
         lv_obj_set_style_text_color(r.titleLbl,
                                     lv_color_hex(isNewRow ? theme_.AccentHex() : kNpText),
                                     LV_PART_MAIN);
         if (r.boundLogicalRow != logical || r.boundAccent != isNewRow) {
-            if (isNewRow) {
-                lv_label_set_text(r.titleLbl, "+ New Playlist");
-                lv_obj_set_hidden(r.rightLbl, true);
-            } else {
-                const PlaylistInfo& pl = state_.playlists[static_cast<std::size_t>(logical)];
-                lv_label_set_text(r.titleLbl, pl.name.c_str());
-                lv_label_set_text(
-                    r.rightLbl,
-                    PluralizeCount(MusicViewState::PlaylistTrackCount(pl), "track", "tracks")
-                        .c_str());
-                lv_obj_set_hidden(r.rightLbl, false);
-            }
+            UpdatePickerRowLabels(r.titleLbl, r.rightLbl, isNewRow, state_.playlists,
+                                  static_cast<std::size_t>(logical));
             r.boundLogicalRow = logical;
             r.boundAccent = isNewRow;
         }
@@ -430,30 +432,7 @@ void WorkbenchNowPlayingScreen::BuildPlaylistPickerOverlay(lv_obj_t* parent) {
         lv_obj_set_style_text_color(r.rightLbl, lv_color_hex(kNpMuted), LV_PART_MAIN);
         lv_obj_set_style_text_font(r.rightLbl, &lv_font_montserrat_12, LV_PART_MAIN);
 
-        struct PickerSlotBinding {
-            WorkbenchNowPlayingScreen* screen;
-            std::size_t slot;
-        };
-        auto* sb = new PickerSlotBinding{this, s};
-        lv_obj_add_event_cb(
-            r.btn,
-            [](lv_event_t* e) {
-                if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
-                    auto* d = static_cast<PickerSlotBinding*>(lv_event_get_user_data(e));
-                    if (d != nullptr && d->screen != nullptr) {
-                        d->screen->ClickPickerPoolSlot(d->slot);
-                    }
-                }
-            },
-            LV_EVENT_CLICKED, sb);
-        lv_obj_add_event_cb(
-            r.btn,
-            [](lv_event_t* e) {
-                if (lv_event_get_code(e) == LV_EVENT_DELETE) {
-                    delete static_cast<PickerSlotBinding*>(lv_event_get_user_data(e));
-                }
-            },
-            LV_EVENT_DELETE, sb);
+        lvgl_cb::BindClick(r.btn, [this, s]() { ClickPickerPoolSlot(s); });
         pickerPool_.push_back(r);
     }
 

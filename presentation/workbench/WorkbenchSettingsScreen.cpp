@@ -42,6 +42,43 @@ CategoryBadgeSpec BadgeForCategory(std::size_t index, std::size_t deviceCount) {
     return kDeviceBadges[index % kDeviceBadges.size()];
 }
 
+void FlashDetailRowValue(const std::vector<lv_obj_t*>& detailFocusables, int flashRow) {
+    if (flashRow < 0 || static_cast<std::size_t>(flashRow) >= detailFocusables.size()) {
+        return;
+    }
+    lv_obj_t* btn = detailFocusables[static_cast<std::size_t>(flashRow)];
+    if (btn == nullptr || lv_obj_get_child_count(btn) != 2U) {
+        return;
+    }
+    lv_obj_t* keyLbl = lv_obj_get_child(btn, 0);
+    lv_obj_t* valLbl = lv_obj_get_child(btn, 1);
+    if (lv_obj_check_type(keyLbl, &lv_label_class) && lv_obj_check_type(valLbl, &lv_label_class)) {
+        // Fade in place so right-aligned values never cross or chip the row border.
+        motion::FadeTextOpa(valLbl, LV_OPA_TRANSP, LV_OPA_COVER, 150U, false);
+    }
+}
+
+void RestoreDetailScrollAndFocus(lv_obj_t* detailHost, lv_group_t* group,
+                                 const std::vector<lv_obj_t*>& detailFocusables,
+                                 std::size_t savedDetailFocusIndex, int32_t savedScrollY,
+                                 const std::function<void()>& syncGroup) {
+    // Suppress scroll-on-focus while repopulating the group so LVGL never jumps to y=0
+    // and animates back down to the toggled row.
+    for (lv_obj_t* btn : detailFocusables) {
+        lv_obj_set_scroll_on_focus(btn, false);
+    }
+    syncGroup();
+    const std::size_t focusIdx = std::min(savedDetailFocusIndex, detailFocusables.size() - 1U);
+    if (group != nullptr) {
+        lv_group_focus_obj(detailFocusables[focusIdx]);
+    }
+    lv_obj_update_layout(detailHost);
+    lv_obj_scroll_to_y(detailHost, savedScrollY, LV_ANIM_OFF);
+    for (lv_obj_t* btn : detailFocusables) {
+        lv_obj_set_scroll_on_focus(btn, true);
+    }
+}
+
 }  // namespace
 
 WorkbenchSettingsScreen::WorkbenchSettingsScreen(
@@ -424,8 +461,8 @@ void WorkbenchSettingsScreen::UpdateCategoryStyles() {
                                                         : theme_.AccentHex())
                                 : theme_.BorderHex()),
             LV_PART_MAIN);
-        lv_obj_set_style_border_opa(btn, active ? LV_OPA_COVER : theme_.BorderOpa(),
-                                    LV_PART_MAIN);
+        lv_obj_set_style_border_opa(
+            btn, active ? static_cast<lv_opa_t>(LV_OPA_COVER) : theme_.BorderOpa(), LV_PART_MAIN);
         lv_obj_t* lbl = lv_obj_get_child(btn, 1);
         if (lbl != nullptr) {
             lv_obj_set_style_text_color(
@@ -526,40 +563,17 @@ void WorkbenchSettingsScreen::RebuildDetailPane(bool refreshGroup, bool preserve
         }
     }
     AddSaveErrorIfPresent();
-    if (flashFocusRow_ >= 0 && static_cast<std::size_t>(flashFocusRow_) < detailFocusables_.size()) {
-        lv_obj_t* btn = detailFocusables_[static_cast<std::size_t>(flashFocusRow_)];
-        if (btn != nullptr && lv_obj_get_child_count(btn) == 2U) {
-            lv_obj_t* kLbl = lv_obj_get_child(btn, 0);
-            lv_obj_t* vLbl = lv_obj_get_child(btn, 1);
-            if (lv_obj_check_type(kLbl, &lv_label_class) &&
-                lv_obj_check_type(vLbl, &lv_label_class)) {
-                // Fade in place so right-aligned values never cross or chip the row border.
-                motion::FadeTextOpa(vLbl, LV_OPA_TRANSP, LV_OPA_COVER, 150U, false);
-            }
-        }
-    }
+    FlashDetailRowValue(detailFocusables_, flashFocusRow_);
     flashFocusRow_ = -1;
-    if (refreshGroup) {
-        if (preserveScroll && !detailFocusables_.empty()) {
-            // Suppress scroll-on-focus while repopulating the group so LVGL never jumps to y=0
-            // and animates back down to the toggled row.
-            for (lv_obj_t* b : detailFocusables_) {
-                lv_obj_set_scroll_on_focus(b, false);
-            }
-            SyncGroupObjects();
-            const std::size_t di = std::min(savedDetailFocusIndex_, detailFocusables_.size() - 1U);
-            if (group_ != nullptr) {
-                lv_group_focus_obj(detailFocusables_[di]);
-            }
-            lv_obj_update_layout(detailHost_);
-            lv_obj_scroll_to_y(detailHost_, savedScrollY, LV_ANIM_OFF);
-            for (lv_obj_t* b : detailFocusables_) {
-                lv_obj_set_scroll_on_focus(b, true);
-            }
-        } else {
-            SyncGroupObjects();
-        }
+    if (!refreshGroup) {
+        return;
     }
+    if (preserveScroll && !detailFocusables_.empty()) {
+        RestoreDetailScrollAndFocus(detailHost_, group_, detailFocusables_, savedDetailFocusIndex_,
+                                    savedScrollY, [this]() { SyncGroupObjects(); });
+        return;
+    }
+    SyncGroupObjects();
 }
 
 void WorkbenchSettingsScreen::CaptureDetailFocusIndex() {

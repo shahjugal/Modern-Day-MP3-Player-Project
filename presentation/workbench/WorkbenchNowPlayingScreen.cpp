@@ -37,19 +37,58 @@ core::NowPlayingLayout WorkbenchNowPlayingScreen::ActiveLayout() const {
 }
 
 uint64_t WorkbenchNowPlayingScreen::ComputeQueueSignature() const {
-    uint64_t h = 1469598103934665603ULL;
+    uint64_t hash = 1469598103934665603ULL;
     if (!state_.queueTrackIds.empty()) {
-        for (uint32_t id : state_.queueTrackIds) {
-            h ^= static_cast<uint64_t>(id + 1U);
-            h *= 1099511628211ULL;
+        for (const uint32_t trackId : state_.queueTrackIds) {
+            hash ^= static_cast<uint64_t>(trackId + 1U);
+            hash *= 1099511628211ULL;
         }
-        return h;
+        return hash;
     }
-    for (std::size_t idx : state_.queue) {
-        h ^= static_cast<uint64_t>(idx + 1U);
-        h *= 1099511628211ULL;
+    for (const std::size_t trackIdx : state_.queue) {
+        hash ^= static_cast<uint64_t>(trackIdx + 1U);
+        hash *= 1099511628211ULL;
     }
-    return h;
+    return hash;
+}
+
+void WorkbenchNowPlayingScreen::BuildActiveScreenBody(lv_obj_t* fg) {
+    if (pickingPlaylist_) {
+        BuildPlaylistPickerOverlay(fg);
+        motion::SlideInY(fg, static_cast<int32_t>(profile_.height / 3U), motion::kSheetInMs);
+        return;
+    }
+    if (flipped_) {
+        BuildFlipOverlay(fg);
+        motion::SlideInY(fg, 32, motion::kPageSlideMs);
+        return;
+    }
+    switch (builtLayout_) {
+        case core::NowPlayingLayout::FloatingCapsule:
+            BuildFloatingCapsuleBody(fg);
+            break;
+        case core::NowPlayingLayout::BottomDock:
+            BuildBottomDockBody(fg);
+            break;
+        case core::NowPlayingLayout::Waveform:
+            BuildWaveformBody(fg);
+            break;
+        case core::NowPlayingLayout::VinylSplit:
+            BuildVinylSplitBody(fg);
+            break;
+    }
+}
+
+void WorkbenchNowPlayingScreen::FocusPlayButtonIfPresent() {
+    if (playBtn_ == nullptr || flipped_ || pickingPlaylist_) {
+        return;
+    }
+    for (std::size_t idx = 0; idx < focusables_.size(); ++idx) {
+        if (focusables_[idx] == playBtn_) {
+            savedFocusIndex_ = idx;
+            return;
+        }
+    }
 }
 
 void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayProfile& profile) {
@@ -138,46 +177,14 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
         !pickingPlaylist_ && (flipped_ || builtLayout_ != core::NowPlayingLayout::VinylSplit);
     BuildTopBar(fg, showTopQueue);
 
-    if (pickingPlaylist_) {
-        BuildPlaylistPickerOverlay(fg);
-        motion::SlideInY(fg, static_cast<int32_t>(profile_.height / 3U), motion::kSheetInMs);
-    } else if (flipped_) {
-        BuildFlipOverlay(fg);
-        motion::SlideInY(fg, 32, motion::kPageSlideMs);
-    } else {
-        switch (builtLayout_) {
-            case core::NowPlayingLayout::FloatingCapsule:
-                BuildFloatingCapsuleBody(fg);
-                break;
-            case core::NowPlayingLayout::BottomDock:
-                BuildBottomDockBody(fg);
-                break;
-            case core::NowPlayingLayout::Waveform:
-                BuildWaveformBody(fg);
-                break;
-            case core::NowPlayingLayout::VinylSplit:
-                BuildVinylSplitBody(fg);
-                break;
-        }
-    }
+    BuildActiveScreenBody(fg);
 
     ApplyArtworkAndBackdrop();
     if (bgGif_ != nullptr) {
-        if (flipped_ || pickingPlaylist_) {
-            lv_gif_pause(bgGif_);
-        } else {
-            lv_gif_resume(bgGif_);
-        }
+        (flipped_ || pickingPlaylist_) ? lv_gif_pause(bgGif_) : lv_gif_resume(bgGif_);
     }
     UpdateDynamicTextAndStates();
-    if (playBtn_ != nullptr && !flipped_ && !pickingPlaylist_) {
-        for (std::size_t i = 0; i < focusables_.size(); ++i) {
-            if (focusables_[i] == playBtn_) {
-                savedFocusIndex_ = i;
-                break;
-            }
-        }
-    }
+    FocusPlayButtonIfPresent();
     SetFocusIndex(savedFocusIndex_);
 }
 
@@ -384,74 +391,71 @@ void WorkbenchNowPlayingScreen::SyncFromState() {
     const uint32_t curId = state_.HasAnyTracks() ? state_.CurrentTrack().id : 0U;
     const uint32_t prevId = lastTrackId_;
     const bool animSettingChanged = (state_.animatedArtworkEnabled != lastAnimEnabled_);
-    const bool needArtRefresh = (curId != lastTrackId_) || !artAttempted_ || animSettingChanged;
-    if (needArtRefresh) {
-        const std::size_t qSize = MusicViewState::QueueSize(state_);
-        const bool canAnimate = motion::IsEnabled() && prevId != 0U && curId != 0U &&
-                                curId != prevId && !flipped_ && !pickingPlaylist_ &&
-                                !animSettingChanged && artAttempted_;
-        if (!canAnimate) {
+    if (curId != lastTrackId_ || !artAttempted_ || animSettingChanged) {
+        HandleTrackTransitionIfNeeded(prevId, curId, animSettingChanged);
+    }
+    UpdateDynamicTextAndStates();
+}
+
+void WorkbenchNowPlayingScreen::HandleTrackTransitionIfNeeded(uint32_t prevId, uint32_t curId,
+                                                              bool animSettingChanged) {
+    const std::size_t queueSize = MusicViewState::QueueSize(state_);
+    const bool canAnimate = motion::IsEnabled() && prevId != 0U && curId != 0U &&
+                            curId != prevId && !flipped_ && !pickingPlaylist_ &&
+                            !animSettingChanged && artAttempted_;
+    if (!canAnimate) {
+        CancelTrackTransition();
+        lastAnimEnabled_ = state_.animatedArtworkEnabled;
+        ApplyArtworkAndBackdrop();
+        return;
+    }
+    if (artTransitioning_) {
+        // Rapid Next/Prev while an exit fade is in flight: snap immediately to latest track.
+        if (curId != transitionTargetId_) {
             CancelTrackTransition();
             lastAnimEnabled_ = state_.animatedArtworkEnabled;
             ApplyArtworkAndBackdrop();
-        } else if (artTransitioning_) {
-            // Rapid Next/Prev while an exit fade is in flight: snap immediately to latest track.
-            if (curId != transitionTargetId_) {
-                CancelTrackTransition();
-                lastAnimEnabled_ = state_.animatedArtworkEnabled;
-                ApplyArtworkAndBackdrop();
-            }
-        } else {
-            int8_t dir = pendingSkipDir_;
-            pendingSkipDir_ = 0;
-            if (dir == 0) {
-                if (lastQueueSize_ == qSize && qSize > 1U &&
-                    state_.queueCursor != lastQueueCursor_) {
-                    const std::size_t fwd = (state_.queueCursor + qSize - lastQueueCursor_) % qSize;
-                    const std::size_t back =
-                        (lastQueueCursor_ + qSize - state_.queueCursor) % qSize;
-                    dir = (fwd <= back) ? 1 : -1;
-                } else {
-                    dir = 1;
-                }
-            }
-            const TrackInfo& nextTr = state_.CurrentTrack();
-            const std::string nextCoverKey = BuildCoverIdentityKey(nextTr);
-            // Keep cover art rock-steady when advancing inside the same album with the same art.
-            const bool keepArt = !nextTr.album.empty() && nextTr.album == lastAlbum_ &&
-                                 nextCoverKey == lastCoverKey_;
-            artTransitioning_ = true;
-            transitionKeepArt_ = keepArt;
-            transitionDir_ = dir;
-            transitionTargetId_ = curId;
-            if (!keepArt) {
-                if (artBox_ != nullptr) {
-                    motion::SlideOutX(artBox_, -dir * 12, motion::kTrackExitMs);
-                }
-                if (artImg_ != nullptr) {
-                    motion::FadeImageOpa(artImg_, LV_OPA_COVER, LV_OPA_TRANSP,
-                                         motion::kTrackExitMs, true);
-                }
-            }
-            if (titleLbl_ != nullptr) {
-                motion::SlideOutX(titleLbl_, -dir * 8, motion::kTrackExitMs);
-                motion::FadeTextOpa(titleLbl_, LV_OPA_COVER, LV_OPA_TRANSP, motion::kTrackExitMs,
-                                    true);
-            }
-            if (artistLbl_ != nullptr) {
-                motion::SlideOutX(artistLbl_, -dir * 6, motion::kTrackExitMs);
-                motion::FadeTextOpa(artistLbl_, LV_OPA_COVER, LV_OPA_TRANSP, motion::kTrackExitMs,
-                                    true);
-            }
-            trackSwapTimer_ =
-                lv_timer_create(&WorkbenchNowPlayingScreen::TrackSwapTimerCb, motion::kTrackExitMs,
-                                this);
-            if (trackSwapTimer_ != nullptr) {
-                lv_timer_set_repeat_count(trackSwapTimer_, 1);
-            }
         }
+        return;
     }
-    UpdateDynamicTextAndStates();
+    int8_t direction = pendingSkipDir_;
+    pendingSkipDir_ = 0;
+    if (direction == 0 && lastQueueSize_ == queueSize && queueSize > 1U &&
+        state_.queueCursor != lastQueueCursor_) {
+        const std::size_t fwd = (state_.queueCursor + queueSize - lastQueueCursor_) % queueSize;
+        const std::size_t back = (lastQueueCursor_ + queueSize - state_.queueCursor) % queueSize;
+        direction = (fwd <= back) ? 1 : -1;
+    } else if (direction == 0) {
+        direction = 1;
+    }
+    const TrackInfo& nextTrack = state_.CurrentTrack();
+    const std::string nextCoverKey = BuildCoverIdentityKey(nextTrack);
+    // Keep cover art rock-steady when advancing inside the same album with the same art.
+    const bool keepArt = !nextTrack.album.empty() && nextTrack.album == lastAlbum_ &&
+                         nextCoverKey == lastCoverKey_;
+    artTransitioning_ = true;
+    transitionKeepArt_ = keepArt;
+    transitionDir_ = direction;
+    transitionTargetId_ = curId;
+    if (!keepArt && artBox_ != nullptr) {
+        motion::SlideOutX(artBox_, -direction * 12, motion::kTrackExitMs);
+    }
+    if (!keepArt && artImg_ != nullptr) {
+        motion::FadeImageOpa(artImg_, LV_OPA_COVER, LV_OPA_TRANSP, motion::kTrackExitMs, true);
+    }
+    if (titleLbl_ != nullptr) {
+        motion::SlideOutX(titleLbl_, -direction * 8, motion::kTrackExitMs);
+        motion::FadeTextOpa(titleLbl_, LV_OPA_COVER, LV_OPA_TRANSP, motion::kTrackExitMs, true);
+    }
+    if (artistLbl_ != nullptr) {
+        motion::SlideOutX(artistLbl_, -direction * 6, motion::kTrackExitMs);
+        motion::FadeTextOpa(artistLbl_, LV_OPA_COVER, LV_OPA_TRANSP, motion::kTrackExitMs, true);
+    }
+    trackSwapTimer_ = lv_timer_create(&WorkbenchNowPlayingScreen::TrackSwapTimerCb,
+                                      motion::kTrackExitMs, this);
+    if (trackSwapTimer_ != nullptr) {
+        lv_timer_set_repeat_count(trackSwapTimer_, 1);
+    }
 }
 
 void WorkbenchNowPlayingScreen::HandleAction(int actionId) {

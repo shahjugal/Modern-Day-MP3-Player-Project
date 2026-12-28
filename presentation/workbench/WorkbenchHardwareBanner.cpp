@@ -14,6 +14,183 @@
 
 namespace player::presentation {
 using namespace vol_hud;
+namespace {
+
+uint32_t ResolveLightTagColor(const WorkbenchTheme& theme, uint32_t accentHex) {
+    if (accentHex == theme.AccentHex()) {
+        return theme.AccentTextHex();
+    }
+    if (accentHex == WorkbenchColors::kSuccess) {
+        return theme.SuccessTextHex();
+    }
+    if (accentHex == WorkbenchColors::kWarning) {
+        return theme.WarningTextHex();
+    }
+    if (accentHex == WorkbenchColors::kDanger) {
+        return theme.DangerTextHex();
+    }
+    return theme.MutedHex();
+}
+
+void CreateStatusDot(lv_obj_t* parent, int32_t sizePx, uint32_t colorHex) {
+    lv_obj_t* dot = lv_obj_create(parent);
+    lv_obj_set_size(dot, sizePx, sizePx);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(dot, lv_color_hex(colorHex), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(dot, false);
+    lv_obj_set_clickable(dot, false);
+}
+
+void BuildQvgaBannerContent(lv_obj_t* banner, const WorkbenchTheme& theme, MediaIcon icon,
+                            uint32_t accentHex, const std::string& title,
+                            const std::string& rightTag, bool useBatteryRing, uint8_t batteryPct,
+                            bool showDot, bool light) {
+    // Option 2A: Compact Dynamic-Island single-line pill on QVGA (320x240).
+    lv_obj_set_size(banner, LV_SIZE_CONTENT, 30);
+    lv_obj_set_style_max_width(banner, 244, LV_PART_MAIN);
+    lv_obj_set_style_radius(banner, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(banner, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(banner, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(banner, 6, LV_PART_MAIN);
+    lv_obj_set_flex_flow(banner, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(banner, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    CreateGlowBadge(banner, icon, accentHex, 22, 16, 10, light);
+
+    lv_obj_t* titleLabel = lv_label_create(banner);
+    lv_label_set_text(titleLabel, title.c_str());
+    lv_obj_set_style_text_color(titleLabel, lv_color_hex(theme.TextHex()), LV_PART_MAIN);
+    lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_label_set_long_mode(titleLabel, LV_LABEL_LONG_DOT);
+
+    if (showDot) {
+        CreateStatusDot(banner, 6, accentHex);
+    }
+    if (!rightTag.empty()) {
+        const uint32_t tagHex = light ? ResolveLightTagColor(theme, accentHex) : accentHex;
+        lv_obj_t* tagLabel = lv_label_create(banner);
+        lv_label_set_text(tagLabel, rightTag.c_str());
+        lv_obj_set_style_text_color(tagLabel, lv_color_hex(tagHex), LV_PART_MAIN);
+        lv_obj_set_style_text_font(tagLabel, theme.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
+    }
+    if (useBatteryRing) {
+        lv_obj_t* strip = lv_obj_create(banner);
+        lv_obj_set_ignore_layout(strip, true);
+        const int32_t widthPct = std::max<int32_t>(12, static_cast<int32_t>(batteryPct));
+        lv_obj_set_size(strip, LV_PCT(widthPct), 2);
+        lv_obj_align(strip, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+        lv_obj_set_style_bg_color(strip, lv_color_hex(accentHex), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_border_width(strip, 0, LV_PART_MAIN);
+        lv_obj_set_scrollable(strip, false);
+        lv_obj_set_clickable(strip, false);
+    }
+    lv_obj_align(banner, LV_ALIGN_TOP_MID, 0, 24);
+}
+
+void CreateBatteryRing(lv_obj_t* banner, const WorkbenchTheme& theme, uint32_t accentHex,
+                       uint8_t batteryPct, bool light, lv_anim_exec_xcb_t arcExecCb) {
+    lv_obj_t* ringWrap = lv_obj_create(banner);
+    lv_obj_set_size(ringWrap, 44, 44);
+    lv_obj_set_style_bg_opa(ringWrap, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(ringWrap, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(ringWrap, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(ringWrap, false);
+    lv_obj_set_clickable(ringWrap, false);
+
+    lv_obj_t* arc = lv_arc_create(ringWrap);
+    lv_obj_set_size(arc, 42, 42);
+    lv_obj_center(arc);
+    lv_arc_set_rotation(arc, 270);
+    lv_arc_set_bg_angles(arc, 0, 360);
+    lv_arc_set_range(arc, 0, 100);
+    lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
+    lv_obj_set_clickable(arc, false);
+    lv_obj_set_style_arc_width(arc, 4, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(light ? 0xCBD5E1U : 0x2B3345U), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(arc, lv_color_hex(accentHex), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
+    const int32_t clampedPct = std::min<int32_t>(batteryPct, 100);
+    if (motion::IsEnabled()) {
+        lv_arc_set_value(arc, 0);
+        lv_anim_t anim;
+        lv_anim_init(&anim);
+        lv_anim_set_var(&anim, arc);
+        lv_anim_set_exec_cb(&anim, arcExecCb);
+        lv_anim_set_values(&anim, 0, clampedPct);
+        lv_anim_set_duration(&anim, 260U);
+        lv_anim_set_path_cb(&anim, &motion::EaseOutCubic);
+        lv_anim_start(&anim);
+    } else {
+        lv_arc_set_value(arc, clampedPct);
+    }
+
+    lv_obj_t* pctLbl = lv_label_create(ringWrap);
+    char buf[8]{};
+    std::snprintf(buf, sizeof(buf), "%u%%", static_cast<unsigned>(clampedPct));
+    lv_label_set_text(pctLbl, buf);
+    lv_obj_set_style_text_color(pctLbl, lv_color_hex(theme.TextHex()), LV_PART_MAIN);
+    lv_obj_set_style_text_font(pctLbl, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_center(pctLbl);
+}
+
+void BuildCardBannerContent(lv_obj_t* banner, const WorkbenchTheme& theme, MediaIcon icon,
+                            uint32_t accentHex, const std::string& title, const std::string& detail,
+                            bool useBatteryRing, uint8_t batteryPct, bool showDot, bool isWide,
+                            bool light, lv_anim_exec_xcb_t arcExecCb) {
+    // Option 2B: Taller AirPods-style floating card on Compact / Standard / Wide.
+    const int32_t cardWidth = isWide ? 292 : 254;
+    lv_obj_set_size(banner, cardWidth, 64);
+    lv_obj_set_style_radius(banner, 16, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(banner, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(banner, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(banner, 11, LV_PART_MAIN);
+    lv_obj_set_flex_flow(banner, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(banner, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    if (useBatteryRing) {
+        CreateBatteryRing(banner, theme, accentHex, batteryPct, light, arcExecCb);
+    } else {
+        CreateGlowBadge(banner, icon, accentHex, 42, 34, 19, light);
+    }
+
+    lv_obj_t* textCol = lv_obj_create(banner);
+    lv_obj_set_size(textCol, 0, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(textCol, 1);
+    lv_obj_set_style_bg_opa(textCol, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(textCol, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(textCol, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(textCol, 2, LV_PART_MAIN);
+    lv_obj_set_flex_flow(textCol, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(textCol, false);
+    lv_obj_set_clickable(textCol, false);
+
+    lv_obj_t* titleLabel = lv_label_create(textCol);
+    lv_label_set_text(titleLabel, title.c_str());
+    lv_obj_set_width(titleLabel, LV_PCT(100));
+    lv_label_set_long_mode(titleLabel, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_color(titleLabel, lv_color_hex(theme.TextHex()), LV_PART_MAIN);
+    lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_14, LV_PART_MAIN);
+
+    if (!detail.empty()) {
+        lv_obj_t* detailLabel = lv_label_create(textCol);
+        lv_label_set_text(detailLabel, detail.c_str());
+        lv_obj_set_width(detailLabel, LV_PCT(100));
+        lv_label_set_long_mode(detailLabel, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_color(detailLabel, lv_color_hex(theme.MutedHex()), LV_PART_MAIN);
+        lv_obj_set_style_text_font(detailLabel, &lv_font_montserrat_10, LV_PART_MAIN);
+    }
+
+    if (showDot) {
+        CreateStatusDot(banner, 8, accentHex);
+    }
+    lv_obj_align(banner, LV_ALIGN_TOP_MID, 0, 34);
+}
+
+}  // namespace
 
 void WorkbenchVolumeHud::PresentBanner(const core::DisplayProfile& profile, MediaIcon icon,
                                        uint32_t accentHex, const std::string& title,
@@ -35,167 +212,11 @@ void WorkbenchVolumeHud::PresentBanner(const core::DisplayProfile& profile, Medi
     lv_obj_set_style_opa(hwBanner_, LV_OPA_COVER, LV_PART_MAIN);
 
     if (isQvga) {
-        // Option 2A: Compact Dynamic-Island single-line pill on QVGA (320x240).
-        lv_obj_set_size(hwBanner_, LV_SIZE_CONTENT, 30);
-        lv_obj_set_style_max_width(hwBanner_, 244, LV_PART_MAIN);
-        lv_obj_set_style_radius(hwBanner_, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-        lv_obj_set_style_pad_hor(hwBanner_, 8, LV_PART_MAIN);
-        lv_obj_set_style_pad_ver(hwBanner_, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_column(hwBanner_, 6, LV_PART_MAIN);
-        lv_obj_set_flex_flow(hwBanner_, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(hwBanner_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
-                              LV_FLEX_ALIGN_CENTER);
-
-        CreateGlowBadge(hwBanner_, icon, accentHex, 22, 16, 10, light);
-
-        lv_obj_t* tl = lv_label_create(hwBanner_);
-        lv_label_set_text(tl, title.c_str());
-        lv_obj_set_style_text_color(tl, lv_color_hex(theme_.TextHex()), LV_PART_MAIN);
-        lv_obj_set_style_text_font(tl, &lv_font_montserrat_12, LV_PART_MAIN);
-        lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
-
-        if (showDot) {
-            lv_obj_t* dot = lv_obj_create(hwBanner_);
-            lv_obj_set_size(dot, 6, 6);
-            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(dot, lv_color_hex(accentHex), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
-            lv_obj_set_scrollable(dot, false);
-            lv_obj_set_clickable(dot, false);
-        }
-        if (!rightTag.empty()) {
-            uint32_t tagHex = accentHex;
-            if (light) {
-                if (accentHex == theme_.AccentHex()) {
-                    tagHex = theme_.AccentTextHex();
-                } else if (accentHex == WorkbenchColors::kSuccess) {
-                    tagHex = theme_.SuccessTextHex();
-                } else if (accentHex == WorkbenchColors::kWarning) {
-                    tagHex = theme_.WarningTextHex();
-                } else if (accentHex == WorkbenchColors::kDanger) {
-                    tagHex = theme_.DangerTextHex();
-                } else {
-                    tagHex = theme_.MutedHex();
-                }
-            }
-            lv_obj_t* rt = lv_label_create(hwBanner_);
-            lv_label_set_text(rt, rightTag.c_str());
-            lv_obj_set_style_text_color(rt, lv_color_hex(tagHex), LV_PART_MAIN);
-            lv_obj_set_style_text_font(rt, theme_.ScaleFont(&lv_font_montserrat_10), LV_PART_MAIN);
-        }
-        if (useBatteryRing) {
-            lv_obj_t* strip = lv_obj_create(hwBanner_);
-            lv_obj_set_ignore_layout(strip, true);
-            const int32_t wPct = std::max<int32_t>(12, static_cast<int32_t>(batteryPct));
-            lv_obj_set_size(strip, LV_PCT(wPct), 2);
-            lv_obj_align(strip, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-            lv_obj_set_style_bg_color(strip, lv_color_hex(accentHex), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_border_width(strip, 0, LV_PART_MAIN);
-            lv_obj_set_scrollable(strip, false);
-            lv_obj_set_clickable(strip, false);
-        }
-        lv_obj_align(hwBanner_, LV_ALIGN_TOP_MID, 0, 24);
+        BuildQvgaBannerContent(hwBanner_, theme_, icon, accentHex, title, rightTag, useBatteryRing,
+                               batteryPct, showDot, light);
     } else {
-        // Option 2B: Taller AirPods-style floating card on Compact / Standard / Wide.
-        const int32_t cardW = isWide ? 292 : 254;
-        lv_obj_set_size(hwBanner_, cardW, 64);
-        lv_obj_set_style_radius(hwBanner_, 16, LV_PART_MAIN);
-        lv_obj_set_style_pad_hor(hwBanner_, 12, LV_PART_MAIN);
-        lv_obj_set_style_pad_ver(hwBanner_, 8, LV_PART_MAIN);
-        lv_obj_set_style_pad_column(hwBanner_, 11, LV_PART_MAIN);
-        lv_obj_set_flex_flow(hwBanner_, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(hwBanner_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-                              LV_FLEX_ALIGN_CENTER);
-
-        if (useBatteryRing) {
-            lv_obj_t* ringWrap = lv_obj_create(hwBanner_);
-            lv_obj_set_size(ringWrap, 44, 44);
-            lv_obj_set_style_bg_opa(ringWrap, LV_OPA_TRANSP, LV_PART_MAIN);
-            lv_obj_set_style_border_width(ringWrap, 0, LV_PART_MAIN);
-            lv_obj_set_style_pad_all(ringWrap, 0, LV_PART_MAIN);
-            lv_obj_set_scrollable(ringWrap, false);
-            lv_obj_set_clickable(ringWrap, false);
-
-            lv_obj_t* arc = lv_arc_create(ringWrap);
-            lv_obj_set_size(arc, 42, 42);
-            lv_obj_center(arc);
-            lv_arc_set_rotation(arc, 270);
-            lv_arc_set_bg_angles(arc, 0, 360);
-            lv_arc_set_range(arc, 0, 100);
-            lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
-            lv_obj_set_clickable(arc, false);
-            lv_obj_set_style_arc_width(arc, 4, LV_PART_MAIN);
-            lv_obj_set_style_arc_width(arc, 4, LV_PART_INDICATOR);
-            lv_obj_set_style_arc_color(
-                arc, lv_color_hex(light ? 0xCBD5E1U : 0x2B3345U), LV_PART_MAIN);
-            lv_obj_set_style_arc_color(arc, lv_color_hex(accentHex), LV_PART_INDICATOR);
-            lv_obj_set_style_arc_rounded(arc, true, LV_PART_INDICATOR);
-            const int32_t clamped = std::min<int32_t>(batteryPct, 100);
-            if (motion::IsEnabled()) {
-                lv_arc_set_value(arc, 0);
-                lv_anim_t aa;
-                lv_anim_init(&aa);
-                lv_anim_set_var(&aa, arc);
-                lv_anim_set_exec_cb(&aa, &ArcValExecCb);
-                lv_anim_set_values(&aa, 0, clamped);
-                lv_anim_set_duration(&aa, 260U);
-                lv_anim_set_path_cb(&aa, &motion::EaseOutCubic);
-                lv_anim_start(&aa);
-            } else {
-                lv_arc_set_value(arc, clamped);
-            }
-
-            lv_obj_t* pctLbl = lv_label_create(ringWrap);
-            char buf[8]{};
-            std::snprintf(buf, sizeof(buf), "%u%%", static_cast<unsigned>(clamped));
-            lv_label_set_text(pctLbl, buf);
-            lv_obj_set_style_text_color(pctLbl, lv_color_hex(theme_.TextHex()), LV_PART_MAIN);
-            lv_obj_set_style_text_font(pctLbl, &lv_font_montserrat_10, LV_PART_MAIN);
-            lv_obj_center(pctLbl);
-        } else {
-            CreateGlowBadge(hwBanner_, icon, accentHex, 42, 34, 19, light);
-        }
-
-        lv_obj_t* col = lv_obj_create(hwBanner_);
-        lv_obj_set_size(col, 0, LV_SIZE_CONTENT);
-        lv_obj_set_flex_grow(col, 1);
-        lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_border_width(col, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(col, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_row(col, 2, LV_PART_MAIN);
-        lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_scrollable(col, false);
-        lv_obj_set_clickable(col, false);
-
-        lv_obj_t* tl = lv_label_create(col);
-        lv_label_set_text(tl, title.c_str());
-        lv_obj_set_width(tl, LV_PCT(100));
-        lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_text_color(tl, lv_color_hex(theme_.TextHex()), LV_PART_MAIN);
-        lv_obj_set_style_text_font(tl, &lv_font_montserrat_14, LV_PART_MAIN);
-
-        if (!detail.empty()) {
-            lv_obj_t* dl = lv_label_create(col);
-            lv_label_set_text(dl, detail.c_str());
-            lv_obj_set_width(dl, LV_PCT(100));
-            lv_label_set_long_mode(dl, LV_LABEL_LONG_DOT);
-            lv_obj_set_style_text_color(dl, lv_color_hex(theme_.MutedHex()), LV_PART_MAIN);
-            lv_obj_set_style_text_font(dl, &lv_font_montserrat_10, LV_PART_MAIN);
-        }
-
-        if (showDot) {
-            lv_obj_t* dot = lv_obj_create(hwBanner_);
-            lv_obj_set_size(dot, 8, 8);
-            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(dot, lv_color_hex(accentHex), LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
-            lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
-            lv_obj_set_scrollable(dot, false);
-            lv_obj_set_clickable(dot, false);
-        }
-        lv_obj_align(hwBanner_, LV_ALIGN_TOP_MID, 0, 34);
+        BuildCardBannerContent(hwBanner_, theme_, icon, accentHex, title, detail, useBatteryRing,
+                               batteryPct, showDot, isWide, light, &ArcValExecCb);
     }
 
     overlay_surface::Apply(hwBanner_, screenRoot_, theme_, bannerBlurImg_, *bannerBlurBuf_, 6U);

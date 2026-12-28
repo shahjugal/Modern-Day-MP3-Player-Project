@@ -33,7 +33,6 @@ void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
     const TrackInfo& tr = hasTracks ? state_.CurrentTrack() : empty;
     const uint32_t dur = std::max<uint32_t>(1U, tr.durationSec);
     const uint32_t elapsed = std::min(state_.elapsedSec, tr.durationSec);
-    const uint32_t rem = tr.durationSec > elapsed ? (tr.durationSec - elapsed) : 0U;
 
     const bool first = !lastDynamic_.valid;
     const bool queueChanged = first || lastDynamic_.queueCursor != state_.queueCursor ||
@@ -109,43 +108,53 @@ void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
         }
     }
     if (progressChanged) {
-        const int32_t permille = hasTracks ? static_cast<int32_t>((elapsed * 1000ULL) / dur) : 0;
-        if (progressBar_ != nullptr) {
-            if (seekBarAnim_) {
-                motion::AnimateBarValue(progressBar_, permille, motion::kBarSmoothMs);
-            } else {
-                lv_bar_set_value(progressBar_, permille, LV_ANIM_OFF);
-            }
-        }
-        const std::size_t litBars = (static_cast<std::size_t>(permille) * kWaveBarCount) / 1000U;
-        for (std::size_t i = 0; i < kWaveBarCount; ++i) {
-            if (waveBars_[i] == nullptr) {
-                continue;
-            }
-            const bool lit = i < litBars;
-            lv_obj_set_style_bg_color(waveBars_[i],
-                                      lv_color_hex(lit ? theme_.AccentHex() : 0xFFFFFFU),
-                                      LV_PART_MAIN);
-            lv_obj_set_style_bg_opa(waveBars_[i], lit ? LV_OPA_COVER : 62U, LV_PART_MAIN);
-        }
-        if (elapsedLbl_ != nullptr) {
-            lv_label_set_text(elapsedLbl_, MusicViewState::FormatDuration(elapsed).c_str());
-        }
-        if (remainLbl_ != nullptr) {
-            const std::string rText =
-                showRemainingTime_ ? ("-" + MusicViewState::FormatDuration(rem))
-                                   : MusicViewState::FormatDuration(tr.durationSec);
-            lv_label_set_text(remainLbl_, rText.c_str());
-        }
+        UpdateProgressVisuals(hasTracks, tr, elapsed, dur);
     }
-    if (playChanged) {
-        if (playIcon_ != nullptr) {
-            SetMediaIcon(playIcon_, state_.isPlaying ? MediaIcon::Pause : MediaIcon::Play,
-                         useDarkPlayGlyph_ ? kNpDarkGlyph : 0xFFFFFFU);
+    UpdateTransportAndRatingIcons(playChanged, shuffleChanged, repeatChanged, ratingChanged,
+                                  tr.rating);
+}
+
+void WorkbenchNowPlayingScreen::UpdateProgressVisuals(bool hasTracks, const TrackInfo& track,
+                                                      uint32_t elapsed, uint32_t dur) {
+    const int32_t permille = hasTracks ? static_cast<int32_t>((elapsed * 1000ULL) / dur) : 0;
+    if (progressBar_ != nullptr && seekBarAnim_) {
+        motion::AnimateBarValue(progressBar_, permille, motion::kBarSmoothMs);
+    } else if (progressBar_ != nullptr) {
+        lv_bar_set_value(progressBar_, permille, LV_ANIM_OFF);
+    }
+    const std::size_t litBars = (static_cast<std::size_t>(permille) * kWaveBarCount) / 1000U;
+    for (std::size_t barIdx = 0; barIdx < kWaveBarCount; ++barIdx) {
+        if (waveBars_[barIdx] == nullptr) {
+            continue;
         }
-        if (flipped_ && queueEqBars_[0] != nullptr) {
-            state_.isPlaying ? StartQueueEqTimer() : StopQueueEqTimer();
-        }
+        const bool lit = barIdx < litBars;
+        lv_obj_set_style_bg_color(waveBars_[barIdx],
+                                  lv_color_hex(lit ? theme_.AccentHex() : 0xFFFFFFU), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(
+            waveBars_[barIdx],
+            lit ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(62U), LV_PART_MAIN);
+    }
+    if (elapsedLbl_ != nullptr) {
+        lv_label_set_text(elapsedLbl_, MusicViewState::FormatDuration(elapsed).c_str());
+    }
+    if (remainLbl_ != nullptr) {
+        const uint32_t rem = track.durationSec > elapsed ? (track.durationSec - elapsed) : 0U;
+        const std::string remainText = showRemainingTime_
+                                           ? ("-" + MusicViewState::FormatDuration(rem))
+                                           : MusicViewState::FormatDuration(track.durationSec);
+        lv_label_set_text(remainLbl_, remainText.c_str());
+    }
+}
+
+void WorkbenchNowPlayingScreen::UpdateTransportAndRatingIcons(bool playChanged, bool shuffleChanged,
+                                                              bool repeatChanged,
+                                                              bool ratingChanged, uint8_t rating) {
+    if (playChanged && playIcon_ != nullptr) {
+        SetMediaIcon(playIcon_, state_.isPlaying ? MediaIcon::Pause : MediaIcon::Play,
+                     useDarkPlayGlyph_ ? kNpDarkGlyph : 0xFFFFFFU);
+    }
+    if (playChanged && flipped_ && queueEqBars_[0] != nullptr) {
+        state_.isPlaying ? StartQueueEqTimer() : StopQueueEqTimer();
     }
     if (shuffleChanged && shuffleIcon_ != nullptr) {
         const bool on = state_.shuffleEnabled;
@@ -172,16 +181,17 @@ void WorkbenchNowPlayingScreen::UpdateDynamicTextAndStates() {
                                         LV_PART_MAIN);
         }
     }
-    if (ratingChanged) {
-        for (std::size_t i = 0; i < starBtns_.size(); ++i) {
-            lv_obj_t* icon = starIcons_[i];
-            if (icon == nullptr) {
-                continue;
-            }
-            const bool lit = (i + 1U) <= tr.rating;
-            SetMediaIcon(icon, lit ? MediaIcon::StarFilled : MediaIcon::StarOutline,
-                         lit ? kNpGold : kNpStarOff);
+    if (!ratingChanged) {
+        return;
+    }
+    for (std::size_t starIdx = 0; starIdx < starBtns_.size(); ++starIdx) {
+        lv_obj_t* icon = starIcons_[starIdx];
+        if (icon == nullptr) {
+            continue;
         }
+        const bool lit = (starIdx + 1U) <= rating;
+        SetMediaIcon(icon, lit ? MediaIcon::StarFilled : MediaIcon::StarOutline,
+                     lit ? kNpGold : kNpStarOff);
     }
 }
 

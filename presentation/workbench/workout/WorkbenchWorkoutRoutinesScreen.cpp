@@ -116,6 +116,124 @@ public:
     }
 
 private:
+    void AddRoutineListRow(lv_obj_t* parent, const core::Routine& routine, bool isQvga,
+                           bool flexGrow) {
+        const std::string routineId = routine.id;
+        const std::string sub = std::to_string(routine.exercises.size()) + " ex  v" +
+                                std::to_string(routine.version);
+        lv_obj_t* btn = MakeActionRow(
+            parent, theme_, routine.title.c_str(), sub, theme_.AccentTextHex(),
+            [this, routineId]() {
+                selectedId_ = routineId;
+                confirmDelete_ = false;
+                slideDir_ = 1;
+                pendingRebuild_ = true;
+            },
+            focusables_, isQvga, MediaIcon::Count, true);
+        if (flexGrow) {
+            lv_obj_set_width(btn, 0);
+            lv_obj_set_flex_grow(btn, 1);
+        }
+    }
+
+    void ApplyRoutineSlideIfNeeded() {
+        ReplaceGroup(group_, focusables_);
+        if (slideDir_ == 0) {
+            return;
+        }
+        motion::SlideInX(
+            root_, slideDir_ * std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
+            motion::kPageSlideMs);
+        slideDir_ = 0;
+    }
+
+    void PopulateRoutineDetail(const core::Routine& routine, bool isQvga, bool hasActive) {
+        MakeLabel(root_, routine.title.c_str(), theme_.LabelPrimary(),
+                  theme_.ScaleFont(&lv_font_montserrat_16), true);
+        std::size_t totalSets = 0U;
+        for (const auto& exercise : routine.exercises) {
+            totalSets += exercise.sets.size();
+        }
+        const std::string sub = std::to_string(routine.exercises.size()) + " exercises  |  " +
+                                std::to_string(totalSets) + " sets  |  v" +
+                                std::to_string(routine.version);
+        MakeLabel(root_, sub.c_str(), theme_.LabelMuted(), &lv_font_montserrat_10);
+
+        lv_obj_t* btnRow = MakeRow(root_, 6, LV_FLEX_ALIGN_START);
+        lv_obj_set_flex_flow(btnRow, LV_FLEX_FLOW_ROW_WRAP);
+        const std::string rId = routine.id;
+        const core::Routine rCopy = routine;
+
+        // Grey out Start when another workout is already running.
+        lv_obj_t* startBtn = MakePillBtn(
+            btnRow, theme_, hasActive ? "Workout Active" : "Start", !hasActive, false,
+            [this, rId]() {
+                if (service_.StartFromRoutine(rId)) {
+                    pendingRoute_ = WorkoutRoute::Active;
+                    pendingReplace_ = true;
+                    pendingNav_ = true;
+                }
+            },
+            focusables_, isQvga);
+        if (hasActive) {
+            lv_obj_set_clickable(startBtn, false);
+            lv_obj_set_style_opa(startBtn, 120U, LV_PART_MAIN);
+            focusables_.pop_back();
+        }
+
+        MakePillBtn(btnRow, theme_, "Edit", false, false, [this, rCopy]() {
+            pendingDraft_ = rCopy;
+            pendingEdit_ = true;
+        }, focusables_, isQvga);
+        MakePillBtn(btnRow, theme_, "Duplicate", false, false, [this, rId]() {
+            const std::string newId = service_.DuplicateRoutine(rId);
+            if (!newId.empty()) {
+                selectedId_ = newId;
+                confirmDelete_ = false;
+            }
+            pendingRebuild_ = true;
+        }, focusables_, isQvga);
+        MakePillBtn(btnRow, theme_, confirmDelete_ ? "Confirm Delete?" : "Delete",
+                    false, true, [this, rId]() {
+                        if (!confirmDelete_) {
+                            confirmDelete_ = true;
+                        } else {
+                            confirmDelete_ = false;
+                            if (service_.DeleteRoutine(rId)) {
+                                selectedId_.clear();
+                            }
+                        }
+                        pendingRebuild_ = true;
+                    }, focusables_, isQvga);
+
+        for (const auto& exercise : routine.exercises) {
+            const std::string right =
+                std::to_string(exercise.sets.size()) +
+                (exercise.sets.size() == 1U ? " set" : " sets") +
+                (exercise.restSeconds > 0U ? ("  " + std::to_string(exercise.restSeconds) + "s")
+                                           : "");
+            lv_obj_t* card = lv_obj_create(root_);
+            lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
+            theme_.ApplyFocusable(card);
+            lv_obj_set_click_focusable(card, true);
+            lv_obj_set_scroll_on_focus(card, true);
+            lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+            lv_obj_set_style_pad_hor(card, 10, LV_PART_MAIN);
+            lv_obj_set_style_pad_ver(card, 6, LV_PART_MAIN);
+            lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                                  LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_scrollable(card, false);
+            lv_obj_t* nameLbl = MakeLabel(card, exercise.titleSnapshot.c_str(),
+                                          theme_.LabelPrimary(),
+                                          theme_.ScaleFont(&lv_font_montserrat_12));
+            lv_obj_set_flex_grow(nameLbl, 1);
+            MakeLabel(card, right.c_str(), theme_.LabelMuted(), &lv_font_montserrat_10);
+            focusables_.push_back(card);
+        }
+        ApplyRoutineSlideIfNeeded();
+    }
+
     void Populate() {
         motion::CancelTranslate(root_);
         focusables_.clear();
@@ -126,101 +244,13 @@ private:
         MakeScrollBody(root_, theme_, isQvga ? 8 : (isWide ? 14 : 12), isQvga ? 6 : 8);
 
         if (!selectedId_.empty()) {
-            const core::Routine* r = service_.FindRoutineById(selectedId_);
-            if (r == nullptr) {
+            const core::Routine* routine = service_.FindRoutineById(selectedId_);
+            if (routine == nullptr) {
                 selectedId_.clear();
                 Populate();
                 return;
             }
-            MakeLabel(root_, r->title.c_str(), theme_.LabelPrimary(),
-                      theme_.ScaleFont(&lv_font_montserrat_16), true);
-            std::size_t totalSets = 0U;
-            for (const auto& ex : r->exercises) {
-                totalSets += ex.sets.size();
-            }
-            const std::string sub =
-                std::to_string(r->exercises.size()) + " exercises  |  " +
-                std::to_string(totalSets) + " sets  |  v" + std::to_string(r->version);
-            MakeLabel(root_, sub.c_str(), theme_.LabelMuted(), &lv_font_montserrat_10);
-
-            lv_obj_t* btnRow = MakeRow(root_, 6, LV_FLEX_ALIGN_START);
-            lv_obj_set_flex_flow(btnRow, LV_FLEX_FLOW_ROW_WRAP);
-            const std::string rId = r->id;
-            const core::Routine rCopy = *r;
-
-            // Grey out Start when another workout is already running.
-            lv_obj_t* startBtn = MakePillBtn(
-                btnRow, theme_, hasActive ? "Workout Active" : "Start", !hasActive, false,
-                [this, rId]() {
-                    if (service_.StartFromRoutine(rId)) {
-                        pendingRoute_ = WorkoutRoute::Active;
-                        pendingReplace_ = true;
-                        pendingNav_ = true;
-                    }
-                },
-                focusables_, isQvga);
-            if (hasActive) {
-                lv_obj_set_clickable(startBtn, false);
-                lv_obj_set_style_opa(startBtn, 120U, LV_PART_MAIN);
-                focusables_.pop_back();
-            }
-
-            MakePillBtn(btnRow, theme_, "Edit", false, false, [this, rCopy]() {
-                pendingDraft_ = rCopy;
-                pendingEdit_ = true;
-            }, focusables_, isQvga);
-            MakePillBtn(btnRow, theme_, "Duplicate", false, false, [this, rId]() {
-                const std::string newId = service_.DuplicateRoutine(rId);
-                if (!newId.empty()) {
-                    selectedId_ = newId;
-                    confirmDelete_ = false;
-                }
-                pendingRebuild_ = true;
-            }, focusables_, isQvga);
-            MakePillBtn(btnRow, theme_, confirmDelete_ ? "Confirm Delete?" : "Delete",
-                        false, true, [this, rId]() {
-                            if (!confirmDelete_) {
-                                confirmDelete_ = true;
-                            } else {
-                                confirmDelete_ = false;
-                                if (service_.DeleteRoutine(rId)) {
-                                    selectedId_.clear();
-                                }
-                            }
-                            pendingRebuild_ = true;
-                        }, focusables_, isQvga);
-
-            for (const auto& ex : r->exercises) {
-                const std::string right =
-                    std::to_string(ex.sets.size()) +
-                    (ex.sets.size() == 1U ? " set" : " sets") +
-                    (ex.restSeconds > 0U ? ("  " + std::to_string(ex.restSeconds) + "s") : "");
-                lv_obj_t* card = lv_obj_create(root_);
-                lv_obj_add_style(card, theme_.ContentCard(), LV_PART_MAIN);
-                theme_.ApplyFocusable(card);
-                lv_obj_set_click_focusable(card, true);
-                lv_obj_set_scroll_on_focus(card, true);
-                lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
-                lv_obj_set_style_pad_hor(card, 10, LV_PART_MAIN);
-                lv_obj_set_style_pad_ver(card, 6, LV_PART_MAIN);
-                lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
-                lv_obj_set_flex_align(card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                                      LV_FLEX_ALIGN_CENTER);
-                lv_obj_set_scrollable(card, false);
-                lv_obj_t* n = MakeLabel(card, ex.titleSnapshot.c_str(), theme_.LabelPrimary(),
-                                        theme_.ScaleFont(&lv_font_montserrat_12));
-                lv_obj_set_flex_grow(n, 1);
-                MakeLabel(card, right.c_str(), theme_.LabelMuted(), &lv_font_montserrat_10);
-                focusables_.push_back(card);
-            }
-
-            ReplaceGroup(group_, focusables_);
-            if (slideDir_ != 0) {
-                motion::SlideInX(
-                    root_, slideDir_ * std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
-                    motion::kPageSlideMs);
-                slideDir_ = 0;
-            }
+            PopulateRoutineDetail(*routine, isQvga, hasActive);
             return;
         }
 
@@ -234,48 +264,22 @@ private:
             MakeBannerCard(root_, theme_, "No routines yet. Tap + New Routine above.",
                            theme_.MutedHex());
         } else if (isWide) {
-            for (std::size_t i = 0; i < list.size(); i += 2) {
-                lv_obj_t* pair = MakeRow(root_, 10, LV_FLEX_ALIGN_START);
-                for (std::size_t j = i; j < std::min(i + 2, list.size()); ++j) {
-                    const std::string id = list[j].id;
-                    const std::string sub =
-                        std::to_string(list[j].exercises.size()) + " ex  v" +
-                        std::to_string(list[j].version);
-                    lv_obj_t* b = MakeActionRow(pair, theme_, list[j].title.c_str(), sub,
-                                                theme_.AccentTextHex(),
-                                                [this, id]() {
-                                                    selectedId_ = id;
-                                                    confirmDelete_ = false;
-                                                    slideDir_ = 1;
-                                                    pendingRebuild_ = true;
-                                                },
-                                                focusables_, false, MediaIcon::Count, true);
-                    lv_obj_set_width(b, 0);
-                    lv_obj_set_flex_grow(b, 1);
-                }
-            }
+            PopulateWideRoutinePairs(list);
         } else {
-            for (const core::Routine& r : list) {
-                const std::string id = r.id;
-                const std::string sub =
-                    std::to_string(r.exercises.size()) + " ex  v" + std::to_string(r.version);
-                MakeActionRow(root_, theme_, r.title.c_str(), sub, theme_.AccentTextHex(),
-                              [this, id]() {
-                                  selectedId_ = id;
-                                  confirmDelete_ = false;
-                                  slideDir_ = 1;
-                                  pendingRebuild_ = true;
-                              },
-                              focusables_, isQvga, MediaIcon::Count, true);
+            for (const core::Routine& routine : list) {
+                AddRoutineListRow(root_, routine, isQvga, false);
             }
         }
+        ApplyRoutineSlideIfNeeded();
+    }
 
-        ReplaceGroup(group_, focusables_);
-        if (slideDir_ != 0) {
-            motion::SlideInX(
-                root_, slideDir_ * std::max<int32_t>(48, static_cast<int32_t>(profile_.width) / 2),
-                motion::kPageSlideMs);
-            slideDir_ = 0;
+    void PopulateWideRoutinePairs(const std::vector<core::Routine>& list) {
+        for (std::size_t rowIdx = 0; rowIdx < list.size(); rowIdx += 2) {
+            lv_obj_t* pair = MakeRow(root_, 10, LV_FLEX_ALIGN_START);
+            const std::size_t endIdx = std::min(rowIdx + 2, list.size());
+            for (std::size_t colIdx = rowIdx; colIdx < endIdx; ++colIdx) {
+                AddRoutineListRow(pair, list[colIdx], false, true);
+            }
         }
     }
 

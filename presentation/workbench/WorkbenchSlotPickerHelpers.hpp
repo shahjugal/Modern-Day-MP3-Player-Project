@@ -7,6 +7,8 @@
 #include <functional>
 #include <vector>
 
+#include "common/LvglCallback.hpp"
+
 namespace player::presentation::slot_picker_helpers {
 
 inline void SetOneLine(lv_obj_t* lbl, const lv_font_t* font,
@@ -31,31 +33,8 @@ inline lv_obj_t* MakeSkeletonBar(lv_obj_t* parent, int32_t wPctOrPx, bool isPct,
     return b;
 }
 
-struct ClickFnBinding {
-    std::function<void()> fn;
-};
-
-inline void ClickFnCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
-        return;
-    }
-    auto* b = static_cast<ClickFnBinding*>(lv_event_get_user_data(e));
-    if (b != nullptr && b->fn) {
-        b->fn();
-    }
-}
-
-inline void DeleteFnCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_DELETE) {
-        return;
-    }
-    delete static_cast<ClickFnBinding*>(lv_event_get_user_data(e));
-}
-
 inline void WireClick(lv_obj_t* obj, std::function<void()> fn) {
-    auto* b = new ClickFnBinding{std::move(fn)};
-    lv_obj_add_event_cb(obj, &ClickFnCb, LV_EVENT_CLICKED, b);
-    lv_obj_add_event_cb(obj, &DeleteFnCb, LV_EVENT_DELETE, b);
+    lvgl_cb::BindClick(obj, std::move(fn));
 }
 
 
@@ -71,31 +50,41 @@ inline void Write565(uint8_t* px, std::size_t idx, uint32_t r, uint32_t g, uint3
     px[idx * 2U + 1U] = static_cast<uint8_t>((p >> 8U) & 0xFFU);
 }
 
+inline void AverageRgb565Block(const uint8_t* src, uint16_t srcW, uint16_t srcH,
+                                uint32_t srcY0, uint32_t srcY1, uint32_t srcX0, uint32_t srcX1,
+                                uint8_t* dst, std::size_t dstIdx) {
+    uint32_t redSum = 0U;
+    uint32_t greenSum = 0U;
+    uint32_t blueSum = 0U;
+    uint32_t sampleCount = 0U;
+    for (uint32_t srcY = srcY0; srcY < srcY1 && srcY < srcH; ++srcY) {
+        for (uint32_t srcX = srcX0; srcX < srcX1 && srcX < srcW; ++srcX) {
+            const uint16_t pixel = Read565(src, static_cast<std::size_t>(srcY) * srcW + srcX);
+            redSum += ((pixel >> 11U) & 0x1FU) * 255U / 31U;
+            greenSum += ((pixel >> 5U) & 0x3FU) * 255U / 63U;
+            blueSum += (pixel & 0x1FU) * 255U / 31U;
+            ++sampleCount;
+        }
+    }
+    if (sampleCount > 0U) {
+        Write565(dst, dstIdx, redSum / sampleCount, greenSum / sampleCount, blueSum / sampleCount);
+    }
+}
+
 // Area box-average downscale keeping even width (4-byte row align for future ESP32-S3 DMA/PPA).
-inline void DownscaleRgb565(const uint8_t* src, uint16_t sw, uint16_t sh, uint16_t dw, uint16_t dh,
-                     std::vector<uint8_t>& out) {
-    out.assign(static_cast<std::size_t>(dw) * static_cast<std::size_t>(dh) * 2U, 0U);
-    for (uint16_t dy = 0; dy < dh; ++dy) {
-        const uint32_t sy0 = (static_cast<uint32_t>(dy) * sh) / dh;
-        const uint32_t sy1 =
-            std::max<uint32_t>(sy0 + 1U, ((static_cast<uint32_t>(dy) + 1U) * sh) / dh);
-        for (uint16_t dx = 0; dx < dw; ++dx) {
-            const uint32_t sx0 = (static_cast<uint32_t>(dx) * sw) / dw;
-            const uint32_t sx1 =
-                std::max<uint32_t>(sx0 + 1U, ((static_cast<uint32_t>(dx) + 1U) * sw) / dw);
-            uint32_t r = 0U, g = 0U, b = 0U, n = 0U;
-            for (uint32_t y = sy0; y < sy1 && y < sh; ++y) {
-                for (uint32_t x = sx0; x < sx1 && x < sw; ++x) {
-                    const uint16_t p = Read565(src, static_cast<std::size_t>(y) * sw + x);
-                    r += ((p >> 11U) & 0x1FU) * 255U / 31U;
-                    g += ((p >> 5U) & 0x3FU) * 255U / 63U;
-                    b += (p & 0x1FU) * 255U / 31U;
-                    ++n;
-                }
-            }
-            if (n > 0U) {
-                Write565(out.data(), static_cast<std::size_t>(dy) * dw + dx, r / n, g / n, b / n);
-            }
+inline void DownscaleRgb565(const uint8_t* src, uint16_t srcW, uint16_t srcH, uint16_t dstW,
+                            uint16_t dstH, std::vector<uint8_t>& out) {
+    out.assign(static_cast<std::size_t>(dstW) * static_cast<std::size_t>(dstH) * 2U, 0U);
+    for (uint16_t dstY = 0; dstY < dstH; ++dstY) {
+        const uint32_t srcY0 = (static_cast<uint32_t>(dstY) * srcH) / dstH;
+        const uint32_t srcY1 =
+            std::max<uint32_t>(srcY0 + 1U, ((static_cast<uint32_t>(dstY) + 1U) * srcH) / dstH);
+        for (uint16_t dstX = 0; dstX < dstW; ++dstX) {
+            const uint32_t srcX0 = (static_cast<uint32_t>(dstX) * srcW) / dstW;
+            const uint32_t srcX1 =
+                std::max<uint32_t>(srcX0 + 1U, ((static_cast<uint32_t>(dstX) + 1U) * srcW) / dstW);
+            AverageRgb565Block(src, srcW, srcH, srcY0, srcY1, srcX0, srcX1, out.data(),
+                               static_cast<std::size_t>(dstY) * dstW + dstX);
         }
     }
 }

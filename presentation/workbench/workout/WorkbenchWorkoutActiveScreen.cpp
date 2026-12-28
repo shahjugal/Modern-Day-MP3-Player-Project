@@ -245,53 +245,53 @@ int WorkbenchWorkoutActiveScreen::FocusedSetRowIndex() const {
 
 
 std::size_t WorkbenchWorkoutActiveScreen::CountCompletedSets() const {
-        if (templateMode_ || !service_.HasActiveSession()) return 0U;
-        std::size_t n = 0U;
-        for (const auto& ex : service_.Active().session.exercises) {
-            for (const auto& s : ex.sets) {
-                if (s.completed) ++n;
-            }
-        }
-        return n;
+    if (templateMode_ || !service_.HasActiveSession()) {
+        return 0U;
     }
+    std::size_t completedCount = 0U;
+    for (const auto& exercise : service_.Active().session.exercises) {
+        completedCount += static_cast<std::size_t>(std::count_if(
+            exercise.sets.begin(), exercise.sets.end(),
+            [](const auto& setItem) { return setItem.completed; }));
+    }
+    return completedCount;
+}
 
 
 void WorkbenchWorkoutActiveScreen::OnEditStep(int dir) {
-        if (suppressEdit_ || editTarget_ == EditTarget::None) return;
-        if (templateMode_) {
-            if (draft_.exercises.empty() || draftExIdx_ >= draft_.exercises.size()) return;
-            auto& sets = draft_.exercises[draftExIdx_].sets;
-            if (cellRow_ < 0 || static_cast<std::size_t>(cellRow_) >= sets.size()) return;
-            auto& st = sets[static_cast<std::size_t>(cellRow_)];
-            if (editTarget_ == EditTarget::Weight) {
-                const bool metric = service_.Prefs().useMetricUnits;
-                const int baseX10 = metric ? static_cast<int>(service_.Prefs().weightStepKgX10)
-                                           : static_cast<int>(service_.Prefs().weightStepLbX10);
-                const int effX10 = fineStep_ ? std::max(5, baseX10 / 2) : baseX10;
-                st.targetWeightG = core::StepWeightG(st.targetWeightG, metric, dir * effX10);
-            } else {
-                const int next =
-                    std::clamp<int>(static_cast<int>(st.targetReps) + dir, 0,
-                                    static_cast<int>(core::WorkoutLimits::kMaxReps));
-                st.targetReps = static_cast<uint16_t>(next);
-            }
+    if (suppressEdit_ || editTarget_ == EditTarget::None || cellRow_ < 0) {
+        return;
+    }
+    if (!templateMode_) {
+        const auto& active = service_.Active();
+        if (editTarget_ == EditTarget::Weight) {
+            service_.StepSetWeight(active.activeExerciseIdx, static_cast<std::size_t>(cellRow_),
+                                   dir, fineStep_);
         } else {
-            const auto& cp = service_.Active();
-            if (cellRow_ < 0) return;
-            if (editTarget_ == EditTarget::Weight) {
-                service_.StepSetWeight(cp.activeExerciseIdx, static_cast<std::size_t>(cellRow_),
-                                       dir, fineStep_);
-            } else {
-                service_.StepSetReps(cp.activeExerciseIdx, static_cast<std::size_t>(cellRow_), dir);
-            }
+            service_.StepSetReps(active.activeExerciseIdx, static_cast<std::size_t>(cellRow_), dir);
         }
-        UpdateDynamicLabels();
-        if (editAnchor_ != nullptr) {
-            suppressEdit_ = true;
-            lv_group_focus_obj(editAnchor_);
-            suppressEdit_ = false;
+    } else if (!draft_.exercises.empty() && draftExIdx_ < draft_.exercises.size() &&
+               static_cast<std::size_t>(cellRow_) < draft_.exercises[draftExIdx_].sets.size()) {
+        auto& setItem = draft_.exercises[draftExIdx_].sets[static_cast<std::size_t>(cellRow_)];
+        const bool metric = service_.Prefs().useMetricUnits;
+        const int baseX10 = metric ? static_cast<int>(service_.Prefs().weightStepKgX10)
+                                   : static_cast<int>(service_.Prefs().weightStepLbX10);
+        const int effX10 = fineStep_ ? std::max(5, baseX10 / 2) : baseX10;
+        if (editTarget_ == EditTarget::Weight) {
+            setItem.targetWeightG = core::StepWeightG(setItem.targetWeightG, metric, dir * effX10);
+        } else {
+            setItem.targetReps = static_cast<uint16_t>(std::clamp<int>(
+                static_cast<int>(setItem.targetReps) + dir, 0,
+                static_cast<int>(core::WorkoutLimits::kMaxReps)));
         }
     }
+    UpdateDynamicLabels();
+    if (editAnchor_ != nullptr) {
+        suppressEdit_ = true;
+        lv_group_focus_obj(editAnchor_);
+        suppressEdit_ = false;
+    }
+}
 
 
 void WorkbenchWorkoutActiveScreen::AttachEditSteppers(lv_obj_t* anchor, const std::string& displayText) {
@@ -331,22 +331,24 @@ void WorkbenchWorkoutActiveScreen::AttachEditSteppers(lv_obj_t* anchor, const st
 
 void WorkbenchWorkoutActiveScreen::UpdateDynamicLabels() {
         if (templateMode_) {
-            if (editTarget_ != EditTarget::None && editAnchor_ != nullptr &&
-                !draft_.exercises.empty() && draftExIdx_ < draft_.exercises.size() &&
-                cellRow_ >= 0 && static_cast<std::size_t>(cellRow_) < draft_.exercises[draftExIdx_].sets.size()) {
-                const auto& st = draft_.exercises[draftExIdx_].sets[static_cast<std::size_t>(cellRow_)];
-                const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
-                const bool metric = service_.Prefs().useMetricUnits;
-                const std::string val =
-                    (editTarget_ == EditTarget::Weight)
-                        ? (FormatWeightCompact(st.targetWeightG, metric,
-                                               core::ExerciseType::WeightReps, isWide) +
-                           (fineStep_ ? "*" : ""))
-                        : std::to_string(st.targetReps);
-                if (lv_obj_get_child_count(editAnchor_) > 0U) {
-                    lv_label_set_text(lv_obj_get_child(editAnchor_, 0), val.c_str());
-                }
+            const bool hasSet = !draft_.exercises.empty() && draftExIdx_ < draft_.exercises.size() &&
+                                cellRow_ >= 0 &&
+                                static_cast<std::size_t>(cellRow_) <
+                                    draft_.exercises[draftExIdx_].sets.size();
+            if (editTarget_ == EditTarget::None || editAnchor_ == nullptr || !hasSet ||
+                lv_obj_get_child_count(editAnchor_) == 0U) {
+                return;
             }
+            const auto& st = draft_.exercises[draftExIdx_].sets[static_cast<std::size_t>(cellRow_)];
+            const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
+            const bool metric = service_.Prefs().useMetricUnits;
+            const std::string val =
+                (editTarget_ == EditTarget::Weight)
+                    ? (FormatWeightCompact(st.targetWeightG, metric,
+                                           core::ExerciseType::WeightReps, isWide) +
+                       (fineStep_ ? "*" : ""))
+                    : std::to_string(st.targetReps);
+            lv_label_set_text(lv_obj_get_child(editAnchor_, 0), val.c_str());
             return;
         }
         if (!service_.HasActiveSession()) return;
@@ -380,23 +382,23 @@ void WorkbenchWorkoutActiveScreen::UpdateDynamicLabels() {
                 lastPulseSec_ = 0U;
             }
         }
-        if (editTarget_ != EditTarget::None && editAnchor_ != nullptr) {
+        if (editTarget_ != EditTarget::None && editAnchor_ != nullptr && cellRow_ >= 0) {
             const auto& cp = service_.Active();
-            if (!cp.session.exercises.empty() && cp.activeExerciseIdx < cp.session.exercises.size()) {
+            const bool validEx =
+                !cp.session.exercises.empty() && cp.activeExerciseIdx < cp.session.exercises.size();
+            const std::size_t setIdx = static_cast<std::size_t>(cellRow_);
+            if (validEx && setIdx < cp.session.exercises[cp.activeExerciseIdx].sets.size() &&
+                lv_obj_get_child_count(editAnchor_) > 0U) {
                 const auto& ex = cp.session.exercises[cp.activeExerciseIdx];
-                if (cellRow_ >= 0 && static_cast<std::size_t>(cellRow_) < ex.sets.size()) {
-                    const auto& st = ex.sets[static_cast<std::size_t>(cellRow_)];
-                    const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
-                    const bool metric = service_.Prefs().useMetricUnits;
-                    const std::string val =
-                        (editTarget_ == EditTarget::Weight)
-                            ? (FormatWeightCompact(st.weightG, metric, ex.type, isWide) +
-                               (fineStep_ ? "*" : ""))
-                            : std::to_string(st.reps);
-                    if (lv_obj_get_child_count(editAnchor_) > 0U) {
-                        lv_label_set_text(lv_obj_get_child(editAnchor_, 0), val.c_str());
-                    }
-                }
+                const auto& st = ex.sets[setIdx];
+                const bool isWide = (profile_.layoutClass == core::LayoutClass::Wide);
+                const bool metric = service_.Prefs().useMetricUnits;
+                const std::string val =
+                    (editTarget_ == EditTarget::Weight)
+                        ? (FormatWeightCompact(st.weightG, metric, ex.type, isWide) +
+                           (fineStep_ ? "*" : ""))
+                        : std::to_string(st.reps);
+                lv_label_set_text(lv_obj_get_child(editAnchor_, 0), val.c_str());
             }
         }
         if (stepHintLbl_ != nullptr) {

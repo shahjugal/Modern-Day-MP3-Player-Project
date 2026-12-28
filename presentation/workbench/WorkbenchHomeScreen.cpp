@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "common/LvglCallback.hpp"
 #include "workbench/WorkbenchGaussianBlur.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/WorkbenchScrollHelper.hpp"
@@ -14,26 +15,27 @@ namespace player::presentation {
 using namespace wb_home;
 namespace {
 
-struct HomeClickBinding {
-    WorkbenchHomeScreen* screen = nullptr;
-    int actionId = 0;
-};
-
-void HomeClickCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+void CaptureFocusedLaunchOrigin(lv_group_t* group, lv_obj_t* root, const WorkbenchTheme& theme,
+                                const std::function<void(const LaunchRect&)>& onCapture) {
+    if (!onCapture || group == nullptr || root == nullptr) {
         return;
     }
-    auto* b = static_cast<HomeClickBinding*>(lv_event_get_user_data(e));
-    if (b != nullptr && b->screen != nullptr) {
-        b->screen->TriggerAction(b->actionId);
-    }
-}
-
-void HomeDeleteCb(lv_event_t* e) {
-    if (lv_event_get_code(e) != LV_EVENT_DELETE) {
+    lv_obj_t* focused = lv_group_get_focused(group);
+    if (focused == nullptr) {
         return;
     }
-    delete static_cast<HomeClickBinding*>(lv_event_get_user_data(e));
+    lv_area_t rootArea{};
+    lv_area_t tileArea{};
+    lv_obj_get_coords(root, &rootArea);
+    lv_obj_get_coords(focused, &tileArea);
+    LaunchRect rect{};
+    rect.x = tileArea.x1 - rootArea.x1;
+    rect.y = tileArea.y1 - rootArea.y1;
+    rect.w = std::max<int32_t>(16, lv_area_get_width(&tileArea));
+    rect.h = std::max<int32_t>(16, lv_area_get_height(&tileArea));
+    rect.tintHex = theme.SurfaceHex();
+    rect.valid = true;
+    onCapture(rect);
 }
 
 }  // namespace
@@ -426,22 +428,22 @@ void WorkbenchHomeScreen::SyncFromState() {
     UpdateWallpaper();
     UpdateCoverArtwork();
     ApplyTextUpdates();
-    if (registry_ != nullptr) {
-        const HomeTelemetrySnapshot snap = ReadTelemetry();
-        for (SlotEntry& s : mountedSlots_) {
-            if (s.instance) {
-                s.instance->Sync(&snap);
-            }
+    if (registry_ == nullptr) {
+        return;
+    }
+    const HomeTelemetrySnapshot snap = ReadTelemetry();
+    for (SlotEntry& slot : mountedSlots_) {
+        if (slot.instance) {
+            slot.instance->Sync(&snap);
         }
-        if (focusMode_ == FocusMode::SlotControls && activeControlSlot_ < mountedSlots_.size() &&
-            mountedSlots_[activeControlSlot_].instance &&
-            mountedSlots_[activeControlSlot_].instance->ControlsVersion() !=
-                activeControlsVersion_) {
-            ExitSlotControls();
-        }
-        if (slotPicker_ != nullptr) {
-            slotPicker_->Sync(&snap);
-        }
+    }
+    if (focusMode_ == FocusMode::SlotControls && activeControlSlot_ < mountedSlots_.size() &&
+        mountedSlots_[activeControlSlot_].instance &&
+        mountedSlots_[activeControlSlot_].instance->ControlsVersion() != activeControlsVersion_) {
+        ExitSlotControls();
+    }
+    if (slotPicker_ != nullptr) {
+        slotPicker_->Sync(&snap);
     }
 }
 
@@ -453,23 +455,7 @@ void WorkbenchHomeScreen::TriggerAppTile(std::size_t moduleIndex) {
     if (mod == nullptr) {
         return;
     }
-    if (callbacks_.onCaptureLaunchOrigin && group_ != nullptr && root_ != nullptr) {
-        lv_obj_t* focused = lv_group_get_focused(group_);
-        if (focused != nullptr) {
-            lv_area_t rootA{};
-            lv_area_t tileA{};
-            lv_obj_get_coords(root_, &rootA);
-            lv_obj_get_coords(focused, &tileA);
-            LaunchRect r{};
-            r.x = tileA.x1 - rootA.x1;
-            r.y = tileA.y1 - rootA.y1;
-            r.w = std::max<int32_t>(16, lv_area_get_width(&tileA));
-            r.h = std::max<int32_t>(16, lv_area_get_height(&tileA));
-            r.tintHex = theme_.SurfaceHex();
-            r.valid = true;
-            callbacks_.onCaptureLaunchOrigin(r);
-        }
-    }
+    CaptureFocusedLaunchOrigin(group_, root_, theme_, callbacks_.onCaptureLaunchOrigin);
     if (callbacks_.onSelectApp) {
         callbacks_.onSelectApp(mod->Describe().id.c_str());
     }
@@ -496,23 +482,7 @@ void WorkbenchHomeScreen::TriggerAction(int actionId) {
         TriggerAppTile(static_cast<std::size_t>(actionId - kActionAppTileBase));
         return;
     }
-    if (callbacks_.onCaptureLaunchOrigin && group_ != nullptr && root_ != nullptr) {
-        lv_obj_t* focused = lv_group_get_focused(group_);
-        if (focused != nullptr) {
-            lv_area_t rootA{};
-            lv_area_t tileA{};
-            lv_obj_get_coords(root_, &rootA);
-            lv_obj_get_coords(focused, &tileA);
-            LaunchRect r{};
-            r.x = tileA.x1 - rootA.x1;
-            r.y = tileA.y1 - rootA.y1;
-            r.w = std::max<int32_t>(16, lv_area_get_width(&tileA));
-            r.h = std::max<int32_t>(16, lv_area_get_height(&tileA));
-            r.tintHex = theme_.SurfaceHex();
-            r.valid = true;
-            callbacks_.onCaptureLaunchOrigin(r);
-        }
-    }
+    CaptureFocusedLaunchOrigin(group_, root_, theme_, callbacks_.onCaptureLaunchOrigin);
     if (actionId == kActionMusic && callbacks_.onSelectEntry) {
         callbacks_.onSelectEntry(core::ShellEntry::Music);
     } else if (actionId == kActionWorkout && callbacks_.onSelectEntry) {
@@ -527,9 +497,7 @@ void WorkbenchHomeScreen::TriggerAction(int actionId) {
 }
 
 void WorkbenchHomeScreen::RegisterFocusable(lv_obj_t* obj, int actionId) {
-    auto* binding = new HomeClickBinding{this, actionId};
-    lv_obj_add_event_cb(obj, &HomeClickCb, LV_EVENT_CLICKED, binding);
-    lv_obj_add_event_cb(obj, &HomeDeleteCb, LV_EVENT_DELETE, binding);
+    lvgl_cb::BindClick(obj, [this, actionId]() { TriggerAction(actionId); });
     lv_group_add_obj(group_, obj);
     focusables_.push_back(obj);
 }

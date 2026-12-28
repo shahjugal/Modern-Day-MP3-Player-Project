@@ -16,6 +16,61 @@ void VirtualSlotDispatch(void* screen, std::size_t slotIndex) {
     static_cast<WorkbenchMusicLibraryScreen*>(screen)->ClickVirtualSlot(slotIndex);
 }
 
+using TrackSource = WorkbenchMusicLibraryScreen::VirtualTrackSource;
+
+TrackSource MakeTrackIdsSource(MusicPresenter* presenter,
+                               const MusicLibraryScreen::OpenTrackCallback& onOpenNowPlaying,
+                               const std::vector<uint32_t>& ids, const std::string& shuffleLabel) {
+    TrackSource src{};
+    src.totalCount = static_cast<uint32_t>(ids.size());
+    src.allowShuffle = (src.totalCount > 1U);
+    src.shuffleLabel = shuffleLabel;
+    src.fetchAt = [presenter, ids](uint32_t rowIdx, TrackInfo& out) {
+        return rowIdx < ids.size() && presenter->FetchTrackById(ids[rowIdx], out);
+    };
+    src.onPlayAt = [presenter, onOpenNowPlaying, ids](uint32_t rowIdx) {
+        presenter->PlayTrackIds(ids, rowIdx, false);
+        if (onOpenNowPlaying) {
+            onOpenNowPlaying();
+        }
+    };
+    src.onShuffle = [presenter, onOpenNowPlaying, ids]() {
+        presenter->PlayTrackIds(ids, 0U, true);
+        if (onOpenNowPlaying) {
+            onOpenNowPlaying();
+        }
+    };
+    return src;
+}
+
+bool TryMakePlaylistTrackSource(MusicPresenter* presenter, const MusicViewState& state,
+                                const std::string& filter,
+                                const MusicLibraryScreen::OpenTrackCallback& onOpenNowPlaying,
+                                TrackSource& outSource) {
+    for (const PlaylistInfo& playlist : state.playlists) {
+        if (playlist.name != filter || playlist.trackIds.empty()) {
+            continue;
+        }
+        outSource = MakeTrackIdsSource(presenter, onOpenNowPlaying, playlist.trackIds,
+                                       "Shuffle " + playlist.name);
+        return true;
+    }
+    return false;
+}
+
+MediaIcon FallbackIconForGroup(MusicCategory category) {
+    if (category == MusicCategory::Albums) {
+        return MediaIcon::AlbumDisc;
+    }
+    if (category == MusicCategory::Artists) {
+        return MediaIcon::Artist;
+    }
+    if (category == MusicCategory::Genres) {
+        return MediaIcon::Tag;
+    }
+    return MediaIcon::MusicNote;
+}
+
 }  // namespace
 
 void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
@@ -70,55 +125,14 @@ void WorkbenchMusicLibraryScreen::BuildTrackRows(lv_obj_t* root, bool isQvga) {
         SetVirtualTrackSource(std::move(src));
     } else if (!hasVirtualSource_ && presenter_ != nullptr &&
                category_ == MusicCategory::RecentlyPlayed && !state_.recentTrackIds.empty()) {
-        const std::vector<uint32_t> ids = state_.recentTrackIds;
-        VirtualTrackSource src{};
-        src.totalCount = static_cast<uint32_t>(ids.size());
-        src.allowShuffle = (src.totalCount > 1U);
-        src.shuffleLabel = "Shuffle Recent";
-        src.fetchAt = [this, ids](uint32_t i, TrackInfo& out) {
-            return i < ids.size() && presenter_->FetchTrackById(ids[i], out);
-        };
-        src.onPlayAt = [this, ids](uint32_t i) {
-            presenter_->PlayTrackIds(ids, i, false);
-            if (onOpenNowPlaying_) {
-                onOpenNowPlaying_();
-            }
-        };
-        src.onShuffle = [this, ids]() {
-            presenter_->PlayTrackIds(ids, 0U, true);
-            if (onOpenNowPlaying_) {
-                onOpenNowPlaying_();
-            }
-        };
-        SetVirtualTrackSource(std::move(src));
+        SetVirtualTrackSource(MakeTrackIdsSource(presenter_, onOpenNowPlaying_,
+                                                 state_.recentTrackIds, "Shuffle Recent"));
     } else if (!hasVirtualSource_ && presenter_ != nullptr &&
                category_ == MusicCategory::Playlists && !filter_.empty()) {
-        for (const PlaylistInfo& pl : state_.playlists) {
-            if (pl.name != filter_ || pl.trackIds.empty()) {
-                continue;
-            }
-            const std::vector<uint32_t> ids = pl.trackIds;
-            VirtualTrackSource src{};
-            src.totalCount = static_cast<uint32_t>(ids.size());
-            src.allowShuffle = (src.totalCount > 1U);
-            src.shuffleLabel = "Shuffle " + pl.name;
-            src.fetchAt = [this, ids](uint32_t i, TrackInfo& out) {
-                return i < ids.size() && presenter_->FetchTrackById(ids[i], out);
-            };
-            src.onPlayAt = [this, ids](uint32_t i) {
-                presenter_->PlayTrackIds(ids, i, false);
-                if (onOpenNowPlaying_) {
-                    onOpenNowPlaying_();
-                }
-            };
-            src.onShuffle = [this, ids]() {
-                presenter_->PlayTrackIds(ids, 0U, true);
-                if (onOpenNowPlaying_) {
-                    onOpenNowPlaying_();
-                }
-            };
-            SetVirtualTrackSource(std::move(src));
-            break;
+        VirtualTrackSource playlistSrc{};
+        if (TryMakePlaylistTrackSource(presenter_, state_, filter_, onOpenNowPlaying_,
+                                       playlistSrc)) {
+            SetVirtualTrackSource(std::move(playlistSrc));
         }
     }
     isTrackListMode_ = true;
@@ -366,16 +380,9 @@ void WorkbenchMusicLibraryScreen::UpdateVirtualRowVisual(PooledRow& row, uint32_
         }
         row.boundCoverKey.clear();
         row.thumbLoaded = false;
-        MediaIcon fallback = MediaIcon::MusicNote;
-        if (hasVirtualSource_ && virtualSource_.isGroupRows) {
-            if (category_ == MusicCategory::Albums) {
-                fallback = MediaIcon::AlbumDisc;
-            } else if (category_ == MusicCategory::Artists) {
-                fallback = MediaIcon::Artist;
-            } else if (category_ == MusicCategory::Genres) {
-                fallback = MediaIcon::Tag;
-            }
-        }
+        const bool isGroupRows = hasVirtualSource_ && virtualSource_.isGroupRows;
+        const MediaIcon fallback =
+            isGroupRows ? FallbackIconForGroup(category_) : MediaIcon::MusicNote;
         SetMediaIcon(row.thumbFallbackIcon, fallback, theme_.MutedHex());
         lv_obj_set_hidden(row.thumbImg, true);
         lv_obj_set_hidden(row.thumbFallbackIcon, false);

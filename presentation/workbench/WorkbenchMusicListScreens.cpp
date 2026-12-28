@@ -20,8 +20,18 @@ void LibBackDispatch(void* screen, std::size_t) {
     static_cast<WorkbenchMusicLibraryScreen*>(screen)->TriggerBack();
 }
 
-void VirtualSlotDispatch(void* screen, std::size_t slotIndex) {
-    static_cast<WorkbenchMusicLibraryScreen*>(screen)->ClickVirtualSlot(slotIndex);
+TrackInfo FindFirstAlbumCover(const std::vector<TrackInfo>& tracks,
+                              const std::vector<std::size_t>& matchIdx) {
+    for (const std::size_t trackIdx : matchIdx) {
+        if (trackIdx >= tracks.size()) {
+            continue;
+        }
+        const TrackInfo& candidate = tracks[trackIdx];
+        if (!candidate.coverPath.empty() || candidate.hasEmbeddedArt) {
+            return candidate;
+        }
+    }
+    return TrackInfo{};
 }
 
 }  // namespace
@@ -116,119 +126,17 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
         !hasVirtualSource_ && filter_.empty() && (category_ == MusicCategory::Playlists);
     const bool useDisk = (presenter_ != nullptr && presenter_->UseDiskIndex());
     if (showGroups && useDisk) {
-        VirtualTrackSource src{};
-        src.isGroupRows = true;
-        src.totalCount = presenter_->GroupCount(category_);
-        src.fetchAt = [this](uint32_t i, TrackInfo& out) {
-            PagedGroupInfo g{};
-            if (!presenter_->FetchPagedGroupAt(category_, i, g)) {
-                return false;
-            }
-            out.id = (category_ == MusicCategory::Albums) ? g.coverTrackId : 0U;
-            out.title = g.name;
-            out.artist = PluralizeCount(g.trackCount, "song", "songs");
-            out.durationSec = g.trackCount;
-            out.coverPath = (category_ == MusicCategory::Albums) ? g.coverPath : std::string{};
-            out.hasEmbeddedArt = (category_ == MusicCategory::Albums) && g.hasEmbeddedArt;
-            out.hasGif = g.hasGif;
-            out.hasCoverColor = g.hasCover || g.hasEmbeddedArt;
-            return true;
-        };
-        src.onPlayAt = [this](uint32_t i) {
-            PagedGroupInfo g{};
-            if (onOpenSubList_ && presenter_->FetchPagedGroupAt(category_, i, g)) {
-                onOpenSubList_("#grp:" + std::to_string(i) + ":" + g.name);
-            }
-        };
-        SetVirtualTrackSource(std::move(src));
+        ConfigurePagedGroupSource();
         BuildTrackRows(root, isQvga_);
         return;
     }
     if (showGroups) {
-        std::vector<std::string> names;
-        if (category_ == MusicCategory::Albums) {
-            names = state_.UniqueAlbums();
-        } else if (category_ == MusicCategory::Artists) {
-            names = state_.UniqueArtists();
-        } else {
-            names = state_.UniqueGenres();
-        }
-        groupRows_.clear();
-        groupRows_.reserve(names.size());
-        for (const std::string& name : names) {
-            const auto matchIdx = state_.TracksMatching(category_, name);
-            GroupRowCache entry{};
-            entry.name = name;
-            entry.trackCount = static_cast<uint32_t>(matchIdx.size());
-            if (category_ == MusicCategory::Albums) {
-                for (std::size_t idx : matchIdx) {
-                    if (idx < state_.tracks.size() &&
-                        (!state_.tracks[idx].coverPath.empty() ||
-                         state_.tracks[idx].hasEmbeddedArt)) {
-                        entry.coverTrack = state_.tracks[idx];
-                        break;
-                    }
-                }
-            }
-            groupRows_.push_back(std::move(entry));
-        }
-        VirtualTrackSource src{};
-        src.isGroupRows = true;
-        src.totalCount = static_cast<uint32_t>(groupRows_.size());
-        src.fetchAt = [this](uint32_t i, TrackInfo& out) {
-            if (i >= groupRows_.size()) {
-                return false;
-            }
-            const GroupRowCache& g = groupRows_[i];
-            out = g.coverTrack;
-            out.title = g.name;
-            out.artist = PluralizeCount(g.trackCount, "track", "tracks");
-            out.durationSec = g.trackCount;
-            return true;
-        };
-        src.onPlayAt = [this](uint32_t i) {
-            if (onOpenSubList_ && i < groupRows_.size()) {
-                onOpenSubList_(groupRows_[i].name);
-            }
-        };
-        SetVirtualTrackSource(std::move(src));
+        ConfigureInMemoryGroupSource();
         BuildTrackRows(root, isQvga_);
         return;
     }
     if (showPlaylists) {
-        const std::size_t visCap = ListWindowMetrics::ForLayout(profile_.layoutClass).maxVisibleRows;
-        if (state_.playlists.size() > visCap) {
-            VirtualTrackSource src{};
-            src.isGroupRows = true;
-            src.totalCount = static_cast<uint32_t>(state_.playlists.size() + 1U);
-            src.fetchAt = [this](uint32_t i, TrackInfo& out) {
-                if (i == 0U) {
-                    out.title = LV_SYMBOL_PLUS " Create New Playlist";
-                    out.artist = "On-The-Go";
-                    return true;
-                }
-                const std::size_t pIdx = static_cast<std::size_t>(i - 1U);
-                if (pIdx >= state_.playlists.size()) {
-                    return false;
-                }
-                const PlaylistInfo& pl = state_.playlists[pIdx];
-                out.title = pl.name;
-                out.artist = PluralizeCount(MusicViewState::PlaylistTrackCount(pl), "song", "songs");
-                return true;
-            };
-            src.onPlayAt = [this](uint32_t i) {
-                if (i == 0U) {
-                    if (onNewPlaylist_) {
-                        onNewPlaylist_();
-                    }
-                    return;
-                }
-                const std::size_t pIdx = static_cast<std::size_t>(i - 1U);
-                if (onOpenSubList_ && pIdx < state_.playlists.size()) {
-                    onOpenSubList_(state_.playlists[pIdx].name);
-                }
-            };
-            SetVirtualTrackSource(std::move(src));
+        if (TryConfigurePlaylistVirtualSource()) {
             BuildTrackRows(root, isQvga_);
             return;
         }
@@ -239,6 +147,117 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
         return;
     }
     BuildTrackRows(root, isQvga_);
+}
+
+void WorkbenchMusicLibraryScreen::ConfigurePagedGroupSource() {
+    VirtualTrackSource src{};
+    src.isGroupRows = true;
+    src.totalCount = presenter_->GroupCount(category_);
+    src.fetchAt = [this](uint32_t rowIdx, TrackInfo& out) {
+        PagedGroupInfo group{};
+        if (!presenter_->FetchPagedGroupAt(category_, rowIdx, group)) {
+            return false;
+        }
+        out.id = (category_ == MusicCategory::Albums) ? group.coverTrackId : 0U;
+        out.title = group.name;
+        out.artist = PluralizeCount(group.trackCount, "song", "songs");
+        out.durationSec = group.trackCount;
+        out.coverPath = (category_ == MusicCategory::Albums) ? group.coverPath : std::string{};
+        out.hasEmbeddedArt = (category_ == MusicCategory::Albums) && group.hasEmbeddedArt;
+        out.hasGif = group.hasGif;
+        out.hasCoverColor = group.hasCover || group.hasEmbeddedArt;
+        return true;
+    };
+    src.onPlayAt = [this](uint32_t rowIdx) {
+        PagedGroupInfo group{};
+        if (onOpenSubList_ && presenter_->FetchPagedGroupAt(category_, rowIdx, group)) {
+            onOpenSubList_("#grp:" + std::to_string(rowIdx) + ":" + group.name);
+        }
+    };
+    SetVirtualTrackSource(std::move(src));
+}
+
+void WorkbenchMusicLibraryScreen::ConfigureInMemoryGroupSource() {
+    std::vector<std::string> names;
+    if (category_ == MusicCategory::Albums) {
+        names = state_.UniqueAlbums();
+    } else if (category_ == MusicCategory::Artists) {
+        names = state_.UniqueArtists();
+    } else {
+        names = state_.UniqueGenres();
+    }
+    groupRows_.clear();
+    groupRows_.reserve(names.size());
+    for (const std::string& name : names) {
+        const auto matchIdx = state_.TracksMatching(category_, name);
+        GroupRowCache entry{};
+        entry.name = name;
+        entry.trackCount = static_cast<uint32_t>(matchIdx.size());
+        if (category_ == MusicCategory::Albums) {
+            entry.coverTrack = FindFirstAlbumCover(state_.tracks, matchIdx);
+        }
+        groupRows_.push_back(std::move(entry));
+    }
+    VirtualTrackSource src{};
+    src.isGroupRows = true;
+    src.totalCount = static_cast<uint32_t>(groupRows_.size());
+    src.fetchAt = [this](uint32_t rowIdx, TrackInfo& out) {
+        if (rowIdx >= groupRows_.size()) {
+            return false;
+        }
+        const GroupRowCache& group = groupRows_[rowIdx];
+        out = group.coverTrack;
+        out.title = group.name;
+        out.artist = PluralizeCount(group.trackCount, "track", "tracks");
+        out.durationSec = group.trackCount;
+        return true;
+    };
+    src.onPlayAt = [this](uint32_t rowIdx) {
+        if (onOpenSubList_ && rowIdx < groupRows_.size()) {
+            onOpenSubList_(groupRows_[rowIdx].name);
+        }
+    };
+    SetVirtualTrackSource(std::move(src));
+}
+
+bool WorkbenchMusicLibraryScreen::TryConfigurePlaylistVirtualSource() {
+    const std::size_t visCap = ListWindowMetrics::ForLayout(profile_.layoutClass).maxVisibleRows;
+    if (state_.playlists.size() <= visCap) {
+        return false;
+    }
+    VirtualTrackSource src{};
+    src.isGroupRows = true;
+    src.totalCount = static_cast<uint32_t>(state_.playlists.size() + 1U);
+    src.fetchAt = [this](uint32_t rowIdx, TrackInfo& out) {
+        if (rowIdx == 0U) {
+            out.title = LV_SYMBOL_PLUS " Create New Playlist";
+            out.artist = "On-The-Go";
+            return true;
+        }
+        const auto playlistIdx = static_cast<std::size_t>(rowIdx - 1U);
+        if (playlistIdx >= state_.playlists.size()) {
+            return false;
+        }
+        const PlaylistInfo& playlist = state_.playlists[playlistIdx];
+        out.title = playlist.name;
+        out.artist =
+            PluralizeCount(MusicViewState::PlaylistTrackCount(playlist), "song", "songs");
+        return true;
+    };
+    src.onPlayAt = [this](uint32_t rowIdx) {
+        if (rowIdx == 0U) {
+            if (onNewPlaylist_) {
+                onNewPlaylist_();
+            }
+            return;
+        }
+        const auto playlistIdx = static_cast<std::size_t>(rowIdx - 1U);
+        if (onOpenSubList_ && playlistIdx < state_.playlists.size()) {
+            onOpenSubList_(state_.playlists[playlistIdx].name);
+        }
+    };
+    SetVirtualTrackSource(std::move(src));
+    return true;
 }
 
 void WorkbenchMusicLibraryScreen::DestroyView() {
@@ -368,19 +387,19 @@ void WorkbenchMusicLibraryScreen::EqTimerCb(lv_timer_t* timer) {
     if (self == nullptr || !self->state_.isPlaying || !self->state_.displayAwake) {
         return;
     }
-    if (self->isTrackListMode_) {
-        self->eqPhase_ = static_cast<uint8_t>((self->eqPhase_ + 1U) % 4U);
-        for (PooledRow& r : self->pool_) {
-            if (!r.isCurrent || r.eqBars[0] == nullptr) {
-                continue;
-            }
-            for (int i = 0; i < 3; ++i) {
-                lv_obj_set_height(r.eqBars[i], MiniEqHeights::kPhases[self->eqPhase_][i]);
-            }
-        }
+    if (!self->isTrackListMode_) {
+        StepMiniEqBars(self->eqBars_, self->eqPhase_);
         return;
     }
-    StepMiniEqBars(self->eqBars_, self->eqPhase_);
+    self->eqPhase_ = static_cast<uint8_t>((self->eqPhase_ + 1U) % 4U);
+    for (PooledRow& row : self->pool_) {
+        if (!row.isCurrent || row.eqBars[0] == nullptr) {
+            continue;
+        }
+        lv_obj_set_height(row.eqBars[0], MiniEqHeights::kPhases[self->eqPhase_][0]);
+        lv_obj_set_height(row.eqBars[1], MiniEqHeights::kPhases[self->eqPhase_][1]);
+        lv_obj_set_height(row.eqBars[2], MiniEqHeights::kPhases[self->eqPhase_][2]);
+    }
 }
 
 void WorkbenchMusicLibraryScreen::BuildSdRemovedCard(lv_obj_t* root) {

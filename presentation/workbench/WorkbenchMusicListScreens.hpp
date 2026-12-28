@@ -158,6 +158,9 @@ private:
     };
 
     void BuildSdRemovedCard(lv_obj_t* root);
+    void ConfigurePagedGroupSource();
+    void ConfigureInMemoryGroupSource();
+    bool TryConfigurePlaylistVirtualSource();
     void BuildPlaylistRows(lv_obj_t* scroll, bool isQvga);
     void BuildTrackRows(lv_obj_t* root, bool isQvga);
     void BindVirtualWindow(int decodeBudget);

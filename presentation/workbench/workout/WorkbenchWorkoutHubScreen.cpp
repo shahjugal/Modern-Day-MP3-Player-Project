@@ -112,24 +112,9 @@ public:
                 monthsBack_ = 0;
             }
             pendingRebuild_ = false;
-            const std::size_t f = FocusIndex();
+            const std::size_t savedIdx = FocusIndex();
             Populate();
-            if (pendingCalFocus_ == CalFocus::Prev) {
-                if (calPrevBtn_ != nullptr && group_ != nullptr) {
-                    lv_group_focus_obj(calPrevBtn_);
-                } else if (calNextBtn_ != nullptr && group_ != nullptr) {
-                    lv_group_focus_obj(calNextBtn_);
-                }
-            } else if (pendingCalFocus_ == CalFocus::Next) {
-                if (calNextBtn_ != nullptr && group_ != nullptr) {
-                    lv_group_focus_obj(calNextBtn_);
-                } else if (calPrevBtn_ != nullptr && group_ != nullptr) {
-                    lv_group_focus_obj(calPrevBtn_);
-                }
-            } else {
-                SetFocusIndex(f);
-            }
-            pendingCalFocus_ = CalFocus::None;
+            RestorePendingCalendarFocus(savedIdx);
             return;
         }
         if (resumeSubLbl_ != nullptr && service_.HasActiveSession()) {
@@ -142,6 +127,61 @@ public:
     }
 
 private:
+    void RestorePendingCalendarFocus(std::size_t fallbackFocus) {
+        const CalFocus target = pendingCalFocus_;
+        pendingCalFocus_ = CalFocus::None;
+        if (target == CalFocus::None || group_ == nullptr) {
+            SetFocusIndex(fallbackFocus);
+            return;
+        }
+        lv_obj_t* primary = (target == CalFocus::Prev) ? calPrevBtn_ : calNextBtn_;
+        lv_obj_t* secondary = (target == CalFocus::Prev) ? calNextBtn_ : calPrevBtn_;
+        if (primary != nullptr) {
+            lv_group_focus_obj(primary);
+        } else if (secondary != nullptr) {
+            lv_group_focus_obj(secondary);
+        } else {
+            SetFocusIndex(fallbackFocus);
+        }
+    }
+
+    void BuildCalendarDayCell(lv_obj_t* wkRow, int dayNum, unsigned daysInMo, uint32_t gymMask,
+                              unsigned visibleToday, int32_t dotSz) {
+        lv_obj_t* cell = lv_obj_create(wkRow);
+        lv_obj_set_size(cell, dotSz, dotSz);
+        lv_obj_set_style_pad_all(cell, 0, LV_PART_MAIN);
+        lv_obj_set_style_radius(cell, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_scrollable(cell, false);
+        lv_obj_set_clickable(cell, false);
+        if (dayNum < 1 || dayNum > static_cast<int>(daysInMo)) {
+            lv_obj_set_style_bg_opa(cell, LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_obj_set_style_border_width(cell, 0, LV_PART_MAIN);
+            return;
+        }
+        const bool isGym = (gymMask & (1U << static_cast<unsigned>(dayNum - 1))) != 0U;
+        const bool isToday = (visibleToday > 0U && dayNum == static_cast<int>(visibleToday));
+        lv_obj_set_style_bg_color(cell, lv_color_hex(0x0066CCU), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(cell, static_cast<lv_opa_t>(isGym ? LV_OPA_COVER : LV_OPA_TRANSP),
+                                LV_PART_MAIN);
+        if (isToday) {
+            const uint32_t ringHex =
+                isGym ? (theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU)
+                      : (theme_.IsLightMode() ? theme_.AccentTextHex() : theme_.AccentHex());
+            lv_obj_set_style_border_width(cell, isGym ? 2 : 1, LV_PART_MAIN);
+            lv_obj_set_style_border_color(cell, lv_color_hex(ringHex), LV_PART_MAIN);
+            lv_obj_set_style_border_opa(cell, LV_OPA_COVER, LV_PART_MAIN);
+        } else {
+            lv_obj_set_style_border_width(cell, 0, LV_PART_MAIN);
+        }
+        lv_obj_t* dayLbl = lv_label_create(cell);
+        lv_label_set_text(dayLbl, std::to_string(dayNum).c_str());
+        const uint32_t fgHex =
+            isGym ? 0xFFFFFFU : (isToday ? theme_.TextHex() : theme_.MutedHex());
+        lv_obj_set_style_text_color(dayLbl, lv_color_hex(fgHex), LV_PART_MAIN);
+        lv_obj_set_style_text_font(dayLbl, &lv_font_montserrat_10, LV_PART_MAIN);
+        lv_obj_center(dayLbl);
+    }
+
     int16_t EffectiveTzOffsetMin() const {
         if (settings_.clockTimezone == core::ClockTimezone::Local && getLocalTzOffset_) {
             return static_cast<int16_t>(getLocalTzOffset_() + settings_.clockManualOffsetMin);
@@ -435,50 +475,11 @@ private:
         // Up to 6 rows (covers 31-day months starting on Sunday without clipping).
         const int totalCells = static_cast<int>(firstWd) + static_cast<int>(daysInMo);
         const int numRows = (totalCells + 6) / 7;
-        for (int r = 0; r < numRows; ++r) {
+        for (int rowIdx = 0; rowIdx < numRows; ++rowIdx) {
             lv_obj_t* wkRow = MakeRow(calGridHost, 0, LV_FLEX_ALIGN_SPACE_BETWEEN);
-            for (int c = 0; c < 7; ++c) {
-                const int dayNum = r * 7 + c - static_cast<int>(firstWd) + 1;
-                lv_obj_t* cell = lv_obj_create(wkRow);
-                lv_obj_set_size(cell, dotSz, dotSz);
-                lv_obj_set_style_pad_all(cell, 0, LV_PART_MAIN);
-                lv_obj_set_style_radius(cell, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-                lv_obj_set_scrollable(cell, false);
-                lv_obj_set_clickable(cell, false);
-
-                if (dayNum < 1 || dayNum > static_cast<int>(daysInMo)) {
-                    lv_obj_set_style_bg_opa(cell, LV_OPA_TRANSP, LV_PART_MAIN);
-                    lv_obj_set_style_border_width(cell, 0, LV_PART_MAIN);
-                    continue;
-                }
-                const bool isGym =
-                    (gymMask & (1U << static_cast<unsigned>(dayNum - 1))) != 0U;
-                const bool isToday =
-                    (visibleToday > 0U && dayNum == static_cast<int>(visibleToday));
-                lv_obj_set_style_bg_color(cell, lv_color_hex(0x0066CCU), LV_PART_MAIN);
-                lv_obj_set_style_bg_opa(
-                    cell, static_cast<lv_opa_t>(isGym ? LV_OPA_COVER : LV_OPA_TRANSP),
-                    LV_PART_MAIN);
-                if (isToday) {
-                    const uint32_t todayRingHex =
-                        isGym ? (theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU)
-                              : (theme_.IsLightMode() ? theme_.AccentTextHex()
-                                                      : theme_.AccentHex());
-                    lv_obj_set_style_border_width(cell, isGym ? 2 : 1, LV_PART_MAIN);
-                    lv_obj_set_style_border_color(cell, lv_color_hex(todayRingHex), LV_PART_MAIN);
-                    lv_obj_set_style_border_opa(cell, LV_OPA_COVER, LV_PART_MAIN);
-                } else {
-                    lv_obj_set_style_border_width(cell, 0, LV_PART_MAIN);
-                }
-
-                lv_obj_t* dl = lv_label_create(cell);
-                lv_label_set_text(dl, std::to_string(dayNum).c_str());
-                lv_obj_set_style_text_color(
-                    dl, lv_color_hex(isGym ? 0xFFFFFFU : (isToday ? theme_.TextHex()
-                                                                  : theme_.MutedHex())),
-                    LV_PART_MAIN);
-                lv_obj_set_style_text_font(dl, &lv_font_montserrat_10, LV_PART_MAIN);
-                lv_obj_center(dl);
+            for (int colIdx = 0; colIdx < 7; ++colIdx) {
+                const int dayNum = rowIdx * 7 + colIdx - static_cast<int>(firstWd) + 1;
+                BuildCalendarDayCell(wkRow, dayNum, daysInMo, gymMask, visibleToday, dotSz);
             }
         }
         if (calAnimDir_ != 0) {

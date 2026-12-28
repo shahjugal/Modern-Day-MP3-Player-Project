@@ -392,7 +392,9 @@ void WorkbenchSlotPickerOverlay::BindP1List() {
                                                            : theme_.AccentHex();
         lv_obj_set_style_border_color(
             r.btn, lv_color_hex(focused ? focusRingHex : theme_.BorderHex()), LV_PART_MAIN);
-        lv_obj_set_style_border_opa(r.btn, focused ? LV_OPA_COVER : 44U, LV_PART_MAIN);
+        lv_obj_set_style_border_opa(
+            r.btn, focused ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(44U),
+            LV_PART_MAIN);
         lv_obj_set_style_outline_width(r.btn, focused ? 2 : 0, LV_PART_MAIN);
         lv_obj_set_style_outline_pad(r.btn, -2, LV_PART_MAIN);
         lv_obj_set_style_outline_color(r.btn, lv_color_hex(focusRingHex), LV_PART_MAIN);

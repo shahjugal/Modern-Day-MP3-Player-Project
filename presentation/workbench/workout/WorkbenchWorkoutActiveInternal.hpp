@@ -137,6 +137,19 @@ private:
     void Populate();
     void PopulateRightPane(lv_obj_t* rightPane, bool isQvga, bool isWide, bool isNarrow,
                            lv_obj_t* editTargetObj, const std::string& editInitVal);
+    lv_obj_t* MakeExNavButton(lv_obj_t* exHdr, MediaIcon icon, bool visible, bool isPlus,
+                              bool isNarrow, bool isWide, bool isQvga,
+                              std::function<void()> onClick, bool recordPlus = false);
+    void BuildExerciseHeader(lv_obj_t* leftPane, bool isNarrow, bool isWide, bool isQvga,
+                             lv_obj_t*& outTitleLbl);
+    void BuildSetTableHeader(lv_obj_t* leftPane, int32_t colNumW, int32_t colTypeW,
+                             int32_t colRepsW, int32_t colChkW, bool isWide);
+    void BuildSetRow(lv_obj_t* list, std::size_t setIdx, const std::string& shortPrev,
+                     bool metric, bool isQvga, bool isWide, int32_t colNumW, int32_t colTypeW,
+                     int32_t colRepsW, int32_t colChkW, lv_obj_t*& editTargetObj,
+                     std::string& editInitVal);
+    void BuildSetRowTrashButton(lv_obj_t* rowBtn, std::size_t setIdx, bool isQvga);
+    void BuildAddSetFooter(lv_obj_t* list, bool isQvga);
 
     WorkbenchTheme& theme_;
     core::WorkoutService& service_;

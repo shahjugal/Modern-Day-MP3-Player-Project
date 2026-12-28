@@ -20,20 +20,18 @@ void WorkbenchSettingsScreen::RefreshLiveLabelsInPlace() {
             static_cast<int32_t>(std::min(settings_.internalUsedKb, settings_.internalTotalKb)),
             motion::kBarSmoothMs);
     }
-    if (live_.sdTitle != nullptr && settings_.usingLiveStorage) {
-        if (musicState_.sdAvailable) {
-            char capBuf[32]{};
-            if (settings_.sdTotalKb >= 1024U * 1024U) {
-                std::snprintf(capBuf, sizeof(capBuf), "microSD (%.0f GB)",
-                              static_cast<double>(settings_.sdTotalKb) / (1024.0 * 1024.0));
-            } else {
-                std::snprintf(capBuf, sizeof(capBuf), "microSD (%.0f MB)",
-                              std::max(1.0, static_cast<double>(settings_.sdTotalKb) / 1024.0));
-            }
-            lv_label_set_text(live_.sdTitle, capBuf);
+    if (live_.sdTitle != nullptr && settings_.usingLiveStorage && !musicState_.sdAvailable) {
+        lv_label_set_text(live_.sdTitle, "microSD Card");
+    } else if (live_.sdTitle != nullptr && settings_.usingLiveStorage) {
+        char capBuf[32]{};
+        if (settings_.sdTotalKb >= 1024U * 1024U) {
+            std::snprintf(capBuf, sizeof(capBuf), "microSD (%.0f GB)",
+                          static_cast<double>(settings_.sdTotalKb) / (1024.0 * 1024.0));
         } else {
-            lv_label_set_text(live_.sdTitle, "microSD Card");
+            std::snprintf(capBuf, sizeof(capBuf), "microSD (%.0f MB)",
+                          std::max(1.0, static_cast<double>(settings_.sdTotalKb) / 1024.0));
         }
+        lv_label_set_text(live_.sdTitle, capBuf);
     }
     if (live_.sdUsage != nullptr && settings_.usingLiveStorage) {
         lv_label_set_text(live_.sdUsage, settings_.sdUsageText.c_str());
@@ -134,158 +132,191 @@ void WorkbenchSettingsScreen::AddSaveErrorIfPresent() {
 }
 
 void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
-    if (actionId == kActBrightStep) {
-        const int next = std::clamp(static_cast<int>(settings_.brightnessPercent) + value, 10, 100);
-        presenter_.OnBrightnessChanged(static_cast<uint8_t>(next));
-        if (brightnessLbl_ != nullptr) {
-            lv_label_set_text(brightnessLbl_, MakePercentText(settings_.brightnessPercent).c_str());
-        }
-        if (brightnessBar_ != nullptr) {
-            motion::AnimateBarValue(brightnessBar_, settings_.brightnessPercent,
-                                    motion::kBarSmoothMs);
-        }
-        return;
-    }
-    if (actionId == kActVolStep) {
-        const int step = (value < 0) ? -static_cast<int>(settings_.volumeStep)
-                                     : static_cast<int>(settings_.volumeStep);
-        const int next = std::clamp(static_cast<int>(settings_.volumePercent) + step, 0,
-                                    static_cast<int>(settings_.maxVolumeCap));
-        presenter_.OnVolumeChanged(static_cast<uint8_t>(next));
-        lastVolume_ = settings_.volumePercent;
-        if (volumeLbl_ != nullptr) {
-            lv_label_set_text(volumeLbl_, MakePercentText(lastVolume_).c_str());
-        }
-        if (volumeBar_ != nullptr) {
-            motion::AnimateBarValue(volumeBar_, lastVolume_, motion::kBarSmoothMs);
-        }
-        return;
-    }
-    if (actionId == kActSleepTimeout) {
-        presenter_.OnSleepTimeoutCycled();
-    } else if (actionId == kActSleepNow) {
-        presenter_.OnToggleDisplayPower();
-        return;
-    } else if (actionId == kActSetAccent) {
-        const auto acc = static_cast<AccentColor>(value);
-        presenter_.OnSetAccent(acc);
-        theme_.SetAccent(acc);
-        UpdateCategoryStyles();
-    } else if (actionId == kActToggleGif) {
-        presenter_.OnToggleAnimatedArtwork();
-    } else if (actionId == kActRebuildCache) {
-        if (onRebuildCache_) {
-            onRebuildCache_();
+    switch (actionId) {
+        case kActBrightStep: {
+            const int next =
+                std::clamp(static_cast<int>(settings_.brightnessPercent) + value, 10, 100);
+            presenter_.OnBrightnessChanged(static_cast<uint8_t>(next));
+            if (brightnessLbl_ != nullptr) {
+                lv_label_set_text(brightnessLbl_,
+                                  MakePercentText(settings_.brightnessPercent).c_str());
+            }
+            if (brightnessBar_ != nullptr) {
+                motion::AnimateBarValue(brightnessBar_, settings_.brightnessPercent,
+                                        motion::kBarSmoothMs);
+            }
             return;
         }
-        if (musicPresenter_ != nullptr) {
-            const auto st = musicPresenter_->RescanLibrary();
-            if (toast_ != nullptr) {
+        case kActVolStep: {
+            const int step = (value < 0) ? -static_cast<int>(settings_.volumeStep)
+                                         : static_cast<int>(settings_.volumeStep);
+            const int next = std::clamp(static_cast<int>(settings_.volumePercent) + step, 0,
+                                        static_cast<int>(settings_.maxVolumeCap));
+            presenter_.OnVolumeChanged(static_cast<uint8_t>(next));
+            lastVolume_ = settings_.volumePercent;
+            if (volumeLbl_ != nullptr) {
+                lv_label_set_text(volumeLbl_, MakePercentText(lastVolume_).c_str());
+            }
+            if (volumeBar_ != nullptr) {
+                motion::AnimateBarValue(volumeBar_, lastVolume_, motion::kBarSmoothMs);
+            }
+            return;
+        }
+        case kActSleepTimeout:
+            presenter_.OnSleepTimeoutCycled();
+            break;
+        case kActSleepNow:
+            presenter_.OnToggleDisplayPower();
+            return;
+        case kActSetAccent: {
+            const auto accent = static_cast<AccentColor>(value);
+            presenter_.OnSetAccent(accent);
+            theme_.SetAccent(accent);
+            UpdateCategoryStyles();
+            break;
+        }
+        case kActToggleGif:
+            presenter_.OnToggleAnimatedArtwork();
+            break;
+        case kActRebuildCache:
+            if (onRebuildCache_) {
+                onRebuildCache_();
+                return;
+            }
+            if (musicPresenter_ != nullptr && toast_ != nullptr) {
+                const auto st = musicPresenter_->RescanLibrary();
                 toast_->Show(
                     st == core::LibraryStatus::Ok ? "Music metadata cache rebuilt!"
                                                   : "Cache rebuild failed",
                     st == core::LibraryStatus::Ok ? ToastKind::Success : ToastKind::Error);
+            } else if (musicPresenter_ != nullptr) {
+                (void)musicPresenter_->RescanLibrary();
             }
-        }
-        return;
-    } else if (actionId == kActExportLogs) {
-        if (onExportLogs_) {
-            onExportLogs_();
-        }
-        return;
-    } else if (actionId == kActClearCache) {
-        if (onClearCache_) {
-            onClearCache_();
-        }
-        return;
-    } else if (actionId == kActClearLogs) {
-        if (onClearLogs_) {
-            onClearLogs_();
-        }
-        return;
-    } else if (actionId == kActCycleLogLevel) {
-        presenter_.OnCycleLogCaptureLevel();
-    } else if (actionId == kActCycleWallpaper) {
-        presenter_.OnCycleHomeWallpaper();
-    } else if (actionId == kActCyclePlayerLayout) {
-        presenter_.OnCycleNowPlayingLayout();
-    } else if (actionId == kActToggleExpGaussian) {
-        presenter_.OnToggleExperimentalGaussianBlur();
-        theme_.SetSurfaceStyle(settings_.surfaceStyle);
-    } else if (actionId == kActToggleExpListThumbs) {
-        presenter_.OnToggleExperimentalListThumbnails();
-    } else if (actionId == kActToggleClock24h) {
-        presenter_.OnToggleClock24h();
-    } else if (actionId == kActCycleTimezone) {
-        presenter_.OnCycleClockTimezone();
-    } else if (actionId == kActStepClockOffset) {
-        presenter_.OnStepClockManualOffset();
-    } else if (actionId == kActToggleLargeText) {
-        presenter_.OnToggleLargeText();
-        theme_.SetLargeText(settings_.largeText);
-        if (catHost_ != nullptr) {
-            lv_obj_clean(catHost_);
-            catBtns_.clear();
-            BuildCategories();
+            return;
+        case kActExportLogs:
+            if (onExportLogs_) onExportLogs_();
+            return;
+        case kActClearCache:
+            if (onClearCache_) onClearCache_();
+            return;
+        case kActClearLogs:
+            if (onClearLogs_) onClearLogs_();
+            return;
+        case kActCycleLogLevel:
+            presenter_.OnCycleLogCaptureLevel();
+            break;
+        case kActCycleWallpaper:
+            presenter_.OnCycleHomeWallpaper();
+            break;
+        case kActCyclePlayerLayout:
+            presenter_.OnCycleNowPlayingLayout();
+            break;
+        case kActToggleExpGaussian:
+            presenter_.OnToggleExperimentalGaussianBlur();
+            theme_.SetSurfaceStyle(settings_.surfaceStyle);
+            break;
+        case kActToggleExpListThumbs:
+            presenter_.OnToggleExperimentalListThumbnails();
+            break;
+        case kActToggleClock24h:
+            presenter_.OnToggleClock24h();
+            break;
+        case kActCycleTimezone:
+            presenter_.OnCycleClockTimezone();
+            break;
+        case kActStepClockOffset:
+            presenter_.OnStepClockManualOffset();
+            break;
+        case kActToggleLargeText:
+            presenter_.OnToggleLargeText();
+            theme_.SetLargeText(settings_.largeText);
+            if (catHost_ != nullptr) {
+                lv_obj_clean(catHost_);
+                catBtns_.clear();
+                BuildCategories();
+                UpdateCategoryStyles();
+            }
+            break;
+        case kActToggleReduceMotion:
+            presenter_.OnToggleReduceMotion();
+            break;
+        case kActToggleRotation:
+            presenter_.OnToggleScreenRotated();
+            break;
+        case kActToggleStatusBatPct:
+            presenter_.OnToggleShowStatusBatteryPct();
+            break;
+        case kActToggleStatusSd:
+            presenter_.OnToggleShowStatusSd();
+            break;
+        case kActToggleStatusVol:
+            presenter_.OnToggleShowStatusVolume();
+            break;
+        case kActCycleVolCap:
+            presenter_.OnCycleMaxVolumeCap();
+            break;
+        case kActCycleVolStep:
+            presenter_.OnCycleVolumeStep();
+            break;
+        case kActCycleEq:
+            presenter_.OnCycleEqPreset();
+            break;
+        case kActStepBalance:
+            presenter_.OnStepAudioBalance();
+            break;
+        case kActToggleMono:
+            presenter_.OnToggleMonoAudio();
+            break;
+        case kActCycleKeyClick:
+            presenter_.OnCycleKeyClickSound();
+            break;
+        case kActToggleBatSaver:
+            presenter_.OnToggleBatterySaver();
+            break;
+        case kActToggleKeepAwakeChg:
+            presenter_.OnToggleKeepAwakeCharging();
+            break;
+        case kActCycleSleepTimer:
+            presenter_.OnCycleMusicSleepTimer();
+            break;
+        case kActCycleAutoPowerOff:
+            presenter_.OnCycleAutoPowerOff();
+            break;
+        case kActCycleLongPress:
+            presenter_.OnCycleLongPressMs();
+            break;
+        case kActTogglePocketLock:
+            presenter_.OnTogglePocketKeyLock();
+            break;
+        case kActCycleStartup:
+            presenter_.OnCycleStartupScreen();
+            break;
+        case kActToggleLogAutoPrune:
+            presenter_.OnToggleLogAutoPrune();
+            break;
+        case kActTogglePauseUnplug:
+            presenter_.OnToggleMusicPauseOnUnplug();
+            break;
+        case kActCycleCrossfade:
+            presenter_.OnCycleMusicCrossfade();
+            break;
+        case kActResetSettings:
+            confirmFactoryReset_ = false;
+            presenter_.OnResetSettings();
+            theme_.SetAccent(settings_.accent);
+            theme_.SetSurfaceStyle(settings_.surfaceStyle);
+            theme_.SetColorMode(settings_.colorMode);
+            theme_.SetLargeText(settings_.largeText);
             UpdateCategoryStyles();
-        }
-    } else if (actionId == kActToggleReduceMotion) {
-        presenter_.OnToggleReduceMotion();
-    } else if (actionId == kActToggleRotation) {
-        presenter_.OnToggleScreenRotated();
-    } else if (actionId == kActToggleStatusBatPct) {
-        presenter_.OnToggleShowStatusBatteryPct();
-    } else if (actionId == kActToggleStatusSd) {
-        presenter_.OnToggleShowStatusSd();
-    } else if (actionId == kActToggleStatusVol) {
-        presenter_.OnToggleShowStatusVolume();
-    } else if (actionId == kActCycleVolCap) {
-        presenter_.OnCycleMaxVolumeCap();
-    } else if (actionId == kActCycleVolStep) {
-        presenter_.OnCycleVolumeStep();
-    } else if (actionId == kActCycleEq) {
-        presenter_.OnCycleEqPreset();
-    } else if (actionId == kActStepBalance) {
-        presenter_.OnStepAudioBalance();
-    } else if (actionId == kActToggleMono) {
-        presenter_.OnToggleMonoAudio();
-    } else if (actionId == kActCycleKeyClick) {
-        presenter_.OnCycleKeyClickSound();
-    } else if (actionId == kActToggleBatSaver) {
-        presenter_.OnToggleBatterySaver();
-    } else if (actionId == kActToggleKeepAwakeChg) {
-        presenter_.OnToggleKeepAwakeCharging();
-    } else if (actionId == kActCycleSleepTimer) {
-        presenter_.OnCycleMusicSleepTimer();
-    } else if (actionId == kActCycleAutoPowerOff) {
-        presenter_.OnCycleAutoPowerOff();
-    } else if (actionId == kActCycleLongPress) {
-        presenter_.OnCycleLongPressMs();
-    } else if (actionId == kActTogglePocketLock) {
-        presenter_.OnTogglePocketKeyLock();
-    } else if (actionId == kActCycleStartup) {
-        presenter_.OnCycleStartupScreen();
-    } else if (actionId == kActToggleLogAutoPrune) {
-        presenter_.OnToggleLogAutoPrune();
-    } else if (actionId == kActTogglePauseUnplug) {
-        presenter_.OnToggleMusicPauseOnUnplug();
-    } else if (actionId == kActCycleCrossfade) {
-        presenter_.OnCycleMusicCrossfade();
-    } else if (actionId == kActResetSettings) {
-        confirmFactoryReset_ = false;
-        presenter_.OnResetSettings();
-        theme_.SetAccent(settings_.accent);
-        theme_.SetSurfaceStyle(settings_.surfaceStyle);
-        theme_.SetColorMode(settings_.colorMode);
-        theme_.SetLargeText(settings_.largeText);
-        UpdateCategoryStyles();
-    } else if (actionId == kActFactoryReset) {
-        if (!confirmFactoryReset_) {
-            confirmFactoryReset_ = true;
-            if (toast_ != nullptr) {
-                toast_->Show("Tap again to confirm factory reset", ToastKind::Error);
+            break;
+        case kActFactoryReset:
+            if (!confirmFactoryReset_) {
+                confirmFactoryReset_ = true;
+                toast_ != nullptr
+                    ? toast_->Show("Tap again to confirm factory reset", ToastKind::Error)
+                    : void();
+                break;
             }
-        } else {
             confirmFactoryReset_ = false;
             presenter_.OnFactoryReset();
             theme_.SetAccent(settings_.accent);
@@ -293,56 +324,66 @@ void WorkbenchSettingsScreen::HandleAction(int actionId, int value) {
             theme_.SetColorMode(settings_.colorMode);
             theme_.SetLargeText(settings_.largeText);
             UpdateCategoryStyles();
-        }
-    } else if (actionId == kActToggleSurface) {
-        presenter_.OnToggleSurfaceStyle();
-        theme_.SetSurfaceStyle(settings_.surfaceStyle);
-    } else if (actionId == kActToggleColorMode) {
-        presenter_.OnToggleColorMode();
-        theme_.SetColorMode(settings_.colorMode);
-        UpdateCategoryStyles();
-    } else if (actionId == kActCycleStatusBarStyle) {
-        presenter_.OnCycleStatusBarStyle();
-    } else if (actionId == kActCycleStatusBarTint) {
-        presenter_.OnCycleStatusBarTint();
-    } else if (actionId == kActMusicSeekStep) {
-        presenter_.OnCycleMusicSeekStep();
-    } else if (actionId == kActMusicAutoPlay) {
-        presenter_.OnToggleMusicAutoPlayHeadphones();
-    } else if (actionId == kActWorkoutRest) {
-        presenter_.OnCycleWorkoutRestSeconds();
-    } else if (actionId == kActWorkoutRestAdjustStep) {
-        presenter_.OnCycleWorkoutRestAdjustStep();
-    } else if (actionId == kActWorkoutUnit) {
-        presenter_.OnToggleWorkoutUnit();
-    } else if (actionId == kActWorkoutExportFmt) {
-        presenter_.OnToggleWorkoutExportFormat();
-    } else if (actionId == kActWorkoutAutoRest) {
-        presenter_.OnToggleWorkoutAutoStartRest();
-    } else if (actionId == kActWorkoutRestCues) {
-        presenter_.OnToggleWorkoutRestCues();
-    } else if (actionId == kActWorkoutStepKg) {
-        presenter_.OnCycleWorkoutWeightStepKg();
-    } else if (actionId == kActWorkoutStepLb) {
-        presenter_.OnCycleWorkoutWeightStepLb();
-    } else if (actionId == kActWorkoutExportJson) {
-        if (onExportWorkoutJson_) {
-            onExportWorkoutJson_();
-        }
-        return;
-    } else if (actionId == kActWorkoutExportCsv) {
-        if (onExportWorkoutCsv_) {
-            onExportWorkoutCsv_();
-        }
-        return;
-    } else if (actionId == kActWorkoutOpenImport) {
-        if (onOpenWorkoutImport_) {
-            onOpenWorkoutImport_();
-        }
-        return;
-    } else if (actionId == kActToggleUiStyle) {
-        presenter_.OnToggleUiStyle();
-        return;
+            break;
+        case kActToggleSurface:
+            presenter_.OnToggleSurfaceStyle();
+            theme_.SetSurfaceStyle(settings_.surfaceStyle);
+            break;
+        case kActToggleColorMode:
+            presenter_.OnToggleColorMode();
+            theme_.SetColorMode(settings_.colorMode);
+            UpdateCategoryStyles();
+            break;
+        case kActCycleStatusBarStyle:
+            presenter_.OnCycleStatusBarStyle();
+            break;
+        case kActCycleStatusBarTint:
+            presenter_.OnCycleStatusBarTint();
+            break;
+        case kActMusicSeekStep:
+            presenter_.OnCycleMusicSeekStep();
+            break;
+        case kActMusicAutoPlay:
+            presenter_.OnToggleMusicAutoPlayHeadphones();
+            break;
+        case kActWorkoutRest:
+            presenter_.OnCycleWorkoutRestSeconds();
+            break;
+        case kActWorkoutRestAdjustStep:
+            presenter_.OnCycleWorkoutRestAdjustStep();
+            break;
+        case kActWorkoutUnit:
+            presenter_.OnToggleWorkoutUnit();
+            break;
+        case kActWorkoutExportFmt:
+            presenter_.OnToggleWorkoutExportFormat();
+            break;
+        case kActWorkoutAutoRest:
+            presenter_.OnToggleWorkoutAutoStartRest();
+            break;
+        case kActWorkoutRestCues:
+            presenter_.OnToggleWorkoutRestCues();
+            break;
+        case kActWorkoutStepKg:
+            presenter_.OnCycleWorkoutWeightStepKg();
+            break;
+        case kActWorkoutStepLb:
+            presenter_.OnCycleWorkoutWeightStepLb();
+            break;
+        case kActWorkoutExportJson:
+            if (onExportWorkoutJson_) onExportWorkoutJson_();
+            return;
+        case kActWorkoutExportCsv:
+            if (onExportWorkoutCsv_) onExportWorkoutCsv_();
+            return;
+        case kActWorkoutOpenImport:
+            if (onOpenWorkoutImport_) onOpenWorkoutImport_();
+            return;
+        case kActToggleUiStyle:
+            presenter_.OnToggleUiStyle();
+            return;
+        default:
+            break;
     }
     // Save current focused detail control index before rebuilding so focus stays put.
     CaptureDetailFocusIndex();

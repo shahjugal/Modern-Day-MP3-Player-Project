@@ -88,6 +88,10 @@ private:
     void BuildUpNextCard(lv_obj_t* parent);
 
     void UpdateDynamicTextAndStates();
+    void UpdateProgressVisuals(bool hasTracks, const TrackInfo& track, uint32_t elapsed,
+                               uint32_t dur);
+    void UpdateTransportAndRatingIcons(bool playChanged, bool shuffleChanged, bool repeatChanged,
+                                       bool ratingChanged, uint8_t rating);
     void ApplyArtworkAndBackdrop();
     bool LoadCoverIntoArtBox(const TrackInfo& tr, core::DominantPalette& outPalette);
     void ClearArtwork();
@@ -101,8 +105,11 @@ private:
     void StopQueueEqTimer();
     void CancelTrackTransition();
     void CompleteTrackSwap();
+    void HandleTrackTransitionIfNeeded(uint32_t prevId, uint32_t curId, bool animSettingChanged);
     void UpdatePlaybackPausing();
     void RebuildWholeViewPreservingFocus(bool resetFocus);
+    void BuildActiveScreenBody(lv_obj_t* fg);
+    void FocusPlayButtonIfPresent();
     void RefreshArtBadge(const TrackInfo& track);
     uint64_t ComputeQueueSignature() const;
     static std::string BuildCoverIdentityKey(const TrackInfo& tr);
