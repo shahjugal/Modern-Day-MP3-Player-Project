@@ -79,14 +79,21 @@ add_library(player_presentation STATIC
     settings/layouts/SettingsWideLayout.cpp
     workbench/UiScreenFactory.cpp
     workbench/WorkbenchGaussianBlur.cpp
+    workbench/WorkbenchHomeLayouts.cpp
+    workbench/WorkbenchHomeMedia.cpp
     workbench/WorkbenchHomeScreen.cpp
     workbench/WorkbenchLoadingOverlay.cpp
     workbench/WorkbenchMediaIcons.cpp
+    workbench/WorkbenchMusicListHelpers.cpp
     workbench/WorkbenchMusicListScreens.cpp
+    workbench/WorkbenchMusicMenuScreen.cpp
+    workbench/WorkbenchPlaylistPickerScreen.cpp
     workbench/WorkbenchNowPlayingLayouts.cpp
+    workbench/WorkbenchNowPlayingOverlays.cpp
     workbench/WorkbenchNowPlayingScreen.cpp
     workbench/WorkbenchSettingsPanes.cpp
     workbench/WorkbenchSettingsScreen.cpp
+    workbench/WorkbenchSlotPickerCarousel.cpp
     workbench/WorkbenchSlotPickerOverlay.cpp
     workbench/WorkbenchStatusBar.cpp
     workbench/WorkbenchTheme.cpp
