@@ -4,6 +4,7 @@ add_executable(player_unit_tests
     unit/AppTest.cpp
     unit/ArtworkPolicyTest.cpp
     unit/DisplayProfileTest.cpp
+    unit/EventBusTest.cpp
     unit/LogCaptureTest.cpp
     unit/MusicLibraryTest.cpp
     unit/MusicViewStateTest.cpp

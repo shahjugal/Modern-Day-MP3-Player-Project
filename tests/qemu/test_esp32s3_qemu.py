@@ -938,6 +938,64 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
             finally:
                 s.stop()
 
+    def test_16_system_bus_sd_hp_charge_battery_events(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qemu_it_sysbus_") as td:
+            tmp = Path(td)
+            flash = self._make_flash_copy(tmp)
+            sd = self._make_sd_image(tmp)
+            s = QemuSession(flash, self.qemu_bin, tmp, sd_path=sd)
+            try:
+                s.start()
+                s.wait_boot()
+                s.wait_for("SD_STATE: mounted=1", timeout=10.0)
+
+                # Start MP3 playback, plug in headphones ('h'), unplug ('h') -> pauses playback.
+                s.send_keys(" ", settle_sec=0.8)
+                s.wait_for("MEDIA: state=Playing", timeout=8.0)
+
+                mark = s.cursor()
+                s.send_keys("h", settle_sec=0.5)
+                s.wait_for("SYS_EVT: HeadphonesInserted", timeout=6.0, start=mark)
+
+                mark = s.cursor()
+                s.send_keys("h", settle_sec=0.7)
+                s.wait_for("SYS_EVT: HeadphonesRemoved", timeout=6.0, start=mark)
+                s.wait_for("MEDIA: state=Paused", timeout=6.0, start=mark)
+
+                # Cycle battery down to 15% ('v' x 3: 84 -> 100 -> 50 -> 15) -> LowBattery fires.
+                mark = s.cursor()
+                s.send_keys("v", settle_sec=0.35)
+                s.wait_for("SYS_EVT: BatteryChanged", timeout=6.0, start=mark)
+                s.send_keys("v", settle_sec=0.35)
+                s.send_keys("v", settle_sec=0.5)
+                s.wait_for("SYS_EVT: LowBattery", timeout=6.0, start=mark)
+
+                # Charging start/stop ('c').
+                mark = s.cursor()
+                s.send_keys("c", settle_sec=0.5)
+                s.wait_for("SYS_EVT: ChargingStarted", timeout=6.0, start=mark)
+                mark = s.cursor()
+                s.send_keys("c", settle_sec=0.5)
+                s.wait_for("SYS_EVT: ChargingStopped", timeout=6.0, start=mark)
+
+                # Two-phase SD removal: SdRemoving -> Unmount -> SdRemoved, then remount.
+                mark = s.cursor()
+                s.send_keys("d", settle_sec=0.8)
+                s.wait_for("SYS_EVT: SdRemoving", timeout=6.0, start=mark)
+                s.wait_for("SYS_EVT: SdRemoved", timeout=6.0, start=mark)
+                s.wait_for("SD_STATE: mounted=0", timeout=6.0, start=mark)
+                log_slice = s.snapshot_log(mark)
+                self.assertLess(log_slice.index("SYS_EVT: SdRemoving"),
+                                log_slice.index("SYS_EVT: SdRemoved"))
+
+                mark = s.cursor()
+                s.send_keys("d", settle_sec=1.0)
+                s.wait_for("SYS_EVT: SdInserted", timeout=8.0, start=mark)
+                s.wait_for("SD_STATE: mounted=1", timeout=8.0, start=mark)
+                s.assert_no_fatal()
+            finally:
+                s.stop()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

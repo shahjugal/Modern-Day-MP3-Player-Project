@@ -2,14 +2,21 @@
 
 #include <cstdint>
 
+#include "application/events/RawHwEvent.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "platform/IInput.hpp"
 
+namespace player::core::events {
+class HardwareEventTranslator;
+class SystemBus;
+}  // namespace player::core::events
+
 namespace player::platform {
 
-// ESP32-S3 PCNT rotary encoder + debounced GPIO buttons feeding a bounded FreeRTOS queue.
-// Safe to run under PLAYER_BOARD_PROFILE_QEMU with pins set to -1.
+// ESP32-S3 PCNT rotary encoder + ISR-ready GPIO buttons & detect pins feeding a bounded
+// FreeRTOS RawHwEvent queue into the shared HardwareEventTranslator/SystemBus pipeline.
+// Safe to run under PLAYER_BOARD_PROFILE_QEMU with physical pins set to -1.
 class Esp32Input final : public IInput {
 public:
     Esp32Input();
@@ -19,30 +26,36 @@ public:
     Esp32Input& operator=(const Esp32Input&) = delete;
 
     bool Initialize();
-    void PollHardware(uint64_t nowMs);
+    // Drains ISR/hardware RawHwEvents and PCNT counts into the shared translator + bus.
+    void PollHardware(uint64_t nowMs, core::events::HardwareEventTranslator& translator,
+                      core::events::SystemBus& bus);
+    bool PushRawEvent(const core::events::RawHwEvent& raw);
     bool PushEvent(InputEvent ev);
     bool PollEvent(InputEvent& out) override;
 
-    void SetLongPressThresholdMs(uint16_t ms) { longPressMs_ = ms; }
+    void SetHeadphonesConnected(bool connected) { headphonesConnected_ = connected; }
     bool IsHeadphonesConnected() const { return headphonesConnected_; }
+    bool ReadInitialPowerHeld() const;
+    bool ReadInitialHeadphones() const;
+    bool ReadInitialChargeDetect() const;
+    bool ReadInitialSdDetect() const;
 
 private:
-    struct ButtonState {
+    struct IsrPinBinding {
         int gpio = -1;
-        InputEvent shortEv = InputEvent::Select;
-        InputEvent longEv = InputEvent::SelectLong;
-        bool hasLong = false;
-        bool lastStable = false;
-        bool lastRaw = false;
-        bool longFired = false;
-        bool ignoreUntilRelease = false;
-        uint64_t rawChangedMs = 0U;
-        uint64_t pressedMs = 0U;
+        core::events::RawHwSource source = core::events::RawHwSource::BtnSelect;
+        bool activeLow = true;
+        Esp32Input* owner = nullptr;
     };
 
-    QueueHandle_t queue_ = nullptr;
-    ButtonState buttons_[8]{};
-    uint16_t longPressMs_ = 600U;
+    static void GpioIsrTrampoline(void* arg);
+    void AttachPinIsr(int gpio, core::events::RawHwSource source, bool activeLow,
+                      std::size_t slot);
+
+    QueueHandle_t queue_ = nullptr;     // Translated InputEvents consumed by Navigator
+    QueueHandle_t rawQueue_ = nullptr;  // ISR-safe RawHwEvents fed to HardwareEventTranslator
+    IsrPinBinding isrPins_[11]{};
+    bool isrServiceInstalled_ = false;
     bool headphonesConnected_ = false;
     void* pcntUnit_ = nullptr;
     void* pcntChan_ = nullptr;

@@ -1,4 +1,6 @@
 add_library(player_core STATIC
+    application/events/HardwareEventTranslator.cpp
+    application/events/SystemBus.cpp
     application/logging/LogCapture.cpp
     application/logging/RotatingFileLogSink.cpp
     application/music/ArtworkPolicy.cpp

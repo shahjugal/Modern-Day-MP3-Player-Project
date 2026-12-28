@@ -22,6 +22,8 @@
 #include "Esp32PowerManager.hpp"
 #include "Esp32RemovableStorage.hpp"
 #include "Esp32SystemStats.hpp"
+#include "application/events/HardwareEventTranslator.hpp"
+#include "application/events/SystemBus.hpp"
 #include "application/logging/LogCapture.hpp"
 #include "application/logging/RotatingFileLogSink.hpp"
 #include "application/music/MultiCodecDecoder.hpp"
@@ -137,6 +139,16 @@ struct FirmwareContext {
     std::atomic<bool> rebuildCacheRequested{false};
     std::atomic<bool> audioTaskExited{false};
     std::atomic<bool> ioTaskExited{false};
+#if PLAYER_BOARD_PROFILE_QEMU
+    std::atomic<bool> toggleHpRequested{false};
+    std::atomic<bool> toggleChargeRequested{false};
+    std::atomic<bool> cycleBatteryRequested{false};
+    bool simHeadphones = false;
+    bool simCharging = false;
+    uint8_t simBatteryPct = 84U;
+#endif
+    core::events::HardwareEventTranslator hwTranslator;
+    core::events::SystemBus sysBus;
 };
 
 void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
@@ -156,7 +168,6 @@ void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
 #if PLAYER_BOARD_PROFILE_QEMU
 std::atomic<bool> g_qemuHasLocalTzOffset{false};
 std::atomic<int16_t> g_qemuLocalTzOffsetMin{0};
-std::atomic<bool> g_qemuClockJustSynced{false};
 #endif
 
 int16_t GetLocalUtcOffsetMinutes() {
@@ -288,7 +299,12 @@ void PollQemuHostBridge(FirmwareContext& ctx) {
                         g_qemuLocalTzOffsetMin.store(tzMin, std::memory_order_relaxed);
                         g_qemuHasLocalTzOffset.store(true, std::memory_order_release);
                     }
-                    g_qemuClockJustSynced.store(true, std::memory_order_release);
+                    core::events::RawHwEvent clkEv{};
+                    clkEv.source = core::events::RawHwSource::ClockSync;
+                    clkEv.i64Value = static_cast<int64_t>(epoch);
+                    clkEv.aux = static_cast<int32_t>(tzMin);
+                    clkEv.timestampMs = ctx.clock.NowMs();
+                    ctx.input.PushRawEvent(clkEv);
                     static constexpr char kOkTime[] = "OKT1\n";
                     uart_write_bytes(UART_NUM_1, kOkTime, sizeof(kOkTime) - 1U);
                     ESP_LOGI(kTag, "QEMU_CLOCK: epoch=%lld tzOffsetMin=%d", epoch,
@@ -312,8 +328,13 @@ void PollQemuHostBridge(FirmwareContext& ctx) {
 }
 
 void PollQemuConsoleKeys(FirmwareContext& ctx) {
-    Esp32Input& input = ctx.input;
-    Esp32SystemStats& stats = ctx.sysStats;
+    auto pushKey = [&](InputEvent ev) {
+        core::events::RawHwEvent raw{};
+        raw.source = core::events::RawHwSource::NormalizedInput;
+        raw.value = static_cast<int32_t>(ev);
+        raw.timestampMs = ctx.clock.NowMs();
+        ctx.input.PushRawEvent(raw);
+    };
     static bool s_prevWasCr = false;
     static uint8_t s_escState = 0U;  // 0=normal, 1=saw ESC, 2=saw ESC[
     static uint64_t s_escMs = 0ULL;
@@ -327,15 +348,15 @@ void PollQemuConsoleKeys(FirmwareContext& ctx) {
             }
             // Standalone Esc followed by another key: emit Back first, then handle new byte.
             s_escState = 0U;
-            input.PushEvent(InputEvent::Back);
+            pushKey(InputEvent::Back);
         } else if (s_escState == 2U) {
             s_escState = 0U;
             if (ch == 'A' || ch == 'D') {
-                input.PushEvent(InputEvent::RotateCCW);
+                pushKey(InputEvent::RotateCCW);
                 return;
             }
             if (ch == 'B' || ch == 'C') {
-                input.PushEvent(InputEvent::RotateCW);
+                pushKey(InputEvent::RotateCW);
                 return;
             }
             // Ignore unknown CSI sequences without accidentally triggering '[' (Prev).
@@ -355,32 +376,35 @@ void PollQemuConsoleKeys(FirmwareContext& ctx) {
         ESP_LOGI(kTag, "QEMU key: 0x%02x ('%c')", static_cast<unsigned>(byte), printable);
         switch (ch) {
             case 'j':
-            case 's': input.PushEvent(InputEvent::RotateCW); break;
+            case 's': pushKey(InputEvent::RotateCW); break;
             case 'k':
-            case 'w': input.PushEvent(InputEvent::RotateCCW); break;
+            case 'w': pushKey(InputEvent::RotateCCW); break;
             case 'e':
             case '\n':
-            case '\r': input.PushEvent(InputEvent::Select); break;
-            case 'E': input.PushEvent(InputEvent::SelectLong); break;
+            case '\r': pushKey(InputEvent::Select); break;
+            case 'E': pushKey(InputEvent::SelectLong); break;
             case 'b':
             case 'q':
             case '\x08':
-            case '\x7f': input.PushEvent(InputEvent::Back); break;
-            case 'B': input.PushEvent(InputEvent::BackLong); break;
-            case ' ': input.PushEvent(InputEvent::PlayPause); break;
-            case '[': input.PushEvent(InputEvent::Prev); break;
-            case ']': input.PushEvent(InputEvent::Next); break;
-            case '{': input.PushEvent(InputEvent::PrevLong); break;
-            case '}': input.PushEvent(InputEvent::NextLong); break;
-            case '-': input.PushEvent(InputEvent::VolDown); break;
-            case '_': input.PushEvent(InputEvent::VolDownLong); break;
+            case '\x7f': pushKey(InputEvent::Back); break;
+            case 'B': pushKey(InputEvent::BackLong); break;
+            case ' ': pushKey(InputEvent::PlayPause); break;
+            case '[': pushKey(InputEvent::Prev); break;
+            case ']': pushKey(InputEvent::Next); break;
+            case '{': pushKey(InputEvent::PrevLong); break;
+            case '}': pushKey(InputEvent::NextLong); break;
+            case '-': pushKey(InputEvent::VolDown); break;
+            case '_': pushKey(InputEvent::VolDownLong); break;
             case '=':
-            case '+': input.PushEvent(InputEvent::VolUp); break;
-            case 'p': input.PushEvent(InputEvent::PowerShort); break;
-            case 'P': input.PushEvent(InputEvent::PowerLong); break;
+            case '+': pushKey(InputEvent::VolUp); break;
+            case 'p': pushKey(InputEvent::PowerShort); break;
+            case 'P': pushKey(InputEvent::PowerLong); break;
             case 'd': ctx.toggleSdRequested.store(true, std::memory_order_release); break;
+            case 'h': ctx.toggleHpRequested.store(true, std::memory_order_release); break;
+            case 'c': ctx.toggleChargeRequested.store(true, std::memory_order_release); break;
+            case 'v': ctx.cycleBatteryRequested.store(true, std::memory_order_release); break;
             case 'r': {
-                const SystemStats s = stats.Sample();
+                const SystemStats s = ctx.sysStats.Sample();
                 ESP_LOGI(kTag,
                          "STAT | Reset=%s | SRAM=%u/%uKB | PSRAM=%u/%uKB | CPU=%u%% | "
                          "Underruns=%u | PumpMax=%uus | StackFree UI=%uB Aud=%uB IO=%uB",
@@ -410,7 +434,7 @@ void PollQemuConsoleKeys(FirmwareContext& ctx) {
     if (s_escState == 1U && (ctx.clock.NowMs() - s_escMs) >= 25ULL) {
         s_escState = 0U;
         ESP_LOGI(kTag, "QEMU key: 0x1b (Esc)");
-        input.PushEvent(InputEvent::Back);
+        pushKey(InputEvent::Back);
     }
 }
 #endif
@@ -480,8 +504,26 @@ void UiTask(void* arg) {
         return;
     }
     ctx->input.Initialize();
+    ctx->hwTranslator.SeedPowerHeldAtBoot(ctx->input.ReadInitialPowerHeld());
+    {
+        const auto pwrSt = ctx->power.Status();
+        const bool sdInit = ctx->sdStorage.IsMounted();
+        const bool hpInit = ctx->input.IsHeadphonesConnected();
+        ctx->hwTranslator.SeedDetectStates(sdInit, hpInit, pwrSt.isCharging, pwrSt.batteryPercent);
+        core::events::SystemStateSnapshot initSnap{};
+        initSnap.sdMounted = sdInit;
+        initSnap.headphonesConnected = hpInit;
+        initSnap.charging = pwrSt.isCharging;
+        initSnap.batteryPercent = pwrSt.batteryPercent;
+        initSnap.displayAwake = ctx->power.IsDisplayOn();
+        ctx->sysBus.SeedState(initSnap);
+    }
 #if PLAYER_BOARD_PROFILE_QEMU
-    ESP_LOGI(kTag, "QEMU UART0 FIFO poller ready (j/k/e/b/Space/[/]/-+=/p/r)");
+    if (board::kSdCardDetectPin < 0 && board::kHeadphoneDetectPin < 0 &&
+        board::kChargeDetectPin < 0) {
+        ctx->hwTranslator.SetDetectDebounceMs(0U);
+    }
+    ESP_LOGI(kTag, "QEMU UART0 FIFO poller ready (j/k/e/b/Space/[/]/-+=/p/h/c/v/d/r)");
 #endif
     ctx->power.ConfigurePowerManagement();
 
@@ -670,7 +712,7 @@ void UiTask(void* arg) {
         }
         void OnPolicySettingsChanged() override {
             const auto& cfg = ctx.settingsManager->Get();
-            ctx.input.SetLongPressThresholdMs(cfg.long_press_ms);
+            ctx.hwTranslator.SetLongPressThresholdMs(cfg.long_press_ms);
             wbTheme.SetLargeText(cfg.large_text);
             classicTheme.SetLargeText(cfg.large_text);
             const bool motionOn = (useModern && !cfg.reduce_motion);
@@ -873,50 +915,212 @@ void UiTask(void* arg) {
         ESP_LOGI(kTag, "EVT: %s", core::App::InputEventName(ev));
     });
 #endif
-    navigator.SetInputInterceptCallback([&](InputEvent ev) -> bool {
-        if (ev == InputEvent::PowerShort) {
-            ctx->power.ToggleDisplay();
-            const bool on = ctx->power.IsDisplayOn();
-            app.SetDisplayOn(on);
-            musicState.displayAwake = on;
-            wbBar.SetDisplayAwake(on);
-            ESP_LOGI(kTag, "PWR: Display=%s", on ? "ON" : "OFF");
-            return true;
+    // Ordered 3-tier SystemBus dispatch: Safety -> Service -> UI (strictly on UiTask Core 1).
+    struct BusCtx {
+        FirmwareContext* fw = nullptr;
+        core::App* app = nullptr;
+        MusicViewState* musicState = nullptr;
+        MusicPresenter* musicPresenter = nullptr;
+        SettingsPresenter* settingsPresenter = nullptr;
+        MediaSessionRouter* mediaRouter = nullptr;
+        WorkbenchStatusBar* wbBar = nullptr;
+        StatusBar* classicBar = nullptr;
+        IStatusBar** activeBar = nullptr;
+        WorkbenchVolumeHud* volHud = nullptr;
+        bool pendingSdUnmount = false;
+        bool pendingSdMount = false;
+    } busCtx{ctx, &app, &musicState, &musicPresenter, &settingsPresenter, &mediaRouter, &wbBar,
+             &classicBar, &activeBar, &volHud, false, false};
+
+    auto safetyBusCb = [](const core::events::SystemEvent& ev, void* user) -> bool {
+        auto* bc = static_cast<BusCtx*>(user);
+        using core::events::SystemEventKind;
+        if (ev.kind == SystemEventKind::SdRemoving) {
+            // Phase 1: close open MP3/FatFs streams strictly BEFORE Unmount().
+            bc->fw->playback->HandleStorageRemoved();
+            bc->pendingSdUnmount = true;
+            return false;
         }
-        if (ev == InputEvent::PowerLong) {
-            ESP_LOGI(kTag, "PWR: Shutdown requested");
-            ctx->shutdownRequested.store(true, std::memory_order_release);
-            return true;
-        }
-        if (!ctx->power.IsDisplayOn()) {
-            ESP_LOGI(kTag, "PWR: Ignored %s during sleep", core::App::InputEventName(ev));
-            return true;
-        }
-        ctx->power.NotifyUserActivity();
-        if (ev == InputEvent::VolUp || ev == InputEvent::VolDown ||
-            ev == InputEvent::VolUpLong || ev == InputEvent::VolDownLong) {
-            const auto& cfg = ctx->settingsManager->Get();
-            const int step = std::max<int>(1, static_cast<int>(cfg.volume_step));
-            const int cap = std::clamp<int>(static_cast<int>(cfg.max_volume_cap), 10, 100);
-            const bool isLong = (ev == InputEvent::VolUpLong || ev == InputEvent::VolDownLong);
-            const bool isUp = (ev == InputEvent::VolUp || ev == InputEvent::VolUpLong);
-            const int delta = (isUp ? 1 : -1) * step * (isLong ? 2 : 1);
-            const int cur = static_cast<int>(app.State().volumePercent);
-            const int next = std::clamp<int>(cur + delta, 0, cap);
-            app.SetVolume(static_cast<uint8_t>(next));
-            settingsPresenter.OnExternalVolumeChanged(static_cast<uint8_t>(next));
-            volHud.ShowVolume(static_cast<uint8_t>(next), ctx->input.IsHeadphonesConnected(),
-                              (next == cur), app.State().displayProfile);
-            ESP_LOGI(kTag, "VOL: %d%%", next);
-            return true;
-        }
-        if (ev == InputEvent::PlayPause || ev == InputEvent::Next || ev == InputEvent::Prev ||
-            ev == InputEvent::NextLong || ev == InputEvent::PrevLong) {
-            const int seekMs = static_cast<int>(ctx->settingsManager->Get().music_seek_step_seconds) * 1000;
-            return mediaRouter.Dispatch(ev, seekMs);
+        if (ev.kind == SystemEventKind::Input) {
+            const InputEvent ie = ev.data.input.event;
+            if (ie == InputEvent::PowerShort) {
+                bc->fw->power.ToggleDisplay();
+                const bool on = bc->fw->power.IsDisplayOn();
+                bc->app->SetDisplayOn(on);
+                bc->musicState->displayAwake = on;
+                bc->wbBar->SetDisplayAwake(on);
+                bc->fw->sysBus.SetDisplayAwake(on);
+                ESP_LOGI(kTag, "PWR: Display=%s", on ? "ON" : "OFF");
+                return true;
+            }
+            if (ie == InputEvent::PowerLong) {
+                ESP_LOGI(kTag, "PWR: Shutdown requested");
+                bc->fw->shutdownRequested.store(true, std::memory_order_release);
+                return true;
+            }
+            if (!bc->fw->power.IsDisplayOn()) {
+                ESP_LOGI(kTag, "PWR: Ignored %s during sleep", core::App::InputEventName(ie));
+                return true;
+            }
+            bc->fw->power.NotifyUserActivity();
         }
         return false;
-    });
+    };
+
+    auto serviceBusCb = [](const core::events::SystemEvent& ev, void* user) -> bool {
+        auto* bc = static_cast<BusCtx*>(user);
+        using core::events::SystemEventKind;
+        switch (ev.kind) {
+            case SystemEventKind::SdInserted:
+                if (!bc->fw->sdStorage.IsMounted()) {
+                    bc->pendingSdMount = true;
+                } else {
+                    bc->musicPresenter->RescanLibrary();
+                }
+                return false;
+            case SystemEventKind::SdRemoved:
+                bc->musicPresenter->SyncFromPlayback();
+                return false;
+            case SystemEventKind::HeadphonesInserted:
+                bc->fw->input.SetHeadphonesConnected(true);
+                if (bc->fw->settingsManager->Get().music_autoplay_on_headphones) {
+                    const auto st = bc->musicPresenter->PlaybackState();
+                    if (st == core::PlaybackState::Paused) {
+                        bc->musicPresenter->TogglePlayPause();
+                    } else if (st == core::PlaybackState::Stopped &&
+                               bc->musicPresenter->TotalTrackCount() > 0U) {
+                        if (bc->musicState->isPagedLibrary) {
+                            bc->musicPresenter->PlayPagedTrackAt(0U);
+                        } else {
+                            bc->musicPresenter->PlaySubset({0}, 0, /*shuffleNow=*/false);
+                        }
+                    }
+                }
+                return false;
+            case SystemEventKind::HeadphonesRemoved:
+                bc->fw->input.SetHeadphonesConnected(false);
+                if (bc->fw->settingsManager->Get().music_pause_on_unplug &&
+                    bc->musicPresenter->PlaybackState() == core::PlaybackState::Playing) {
+                    bc->musicPresenter->TogglePlayPause();
+                }
+                return false;
+            case SystemEventKind::ClockSynced: {
+                const std::string clk = FormatClockText(bc->fw->settingsManager->Get());
+                bc->wbBar->SetClockText(clk);
+                bc->classicBar->SetClockText(clk);
+#if PLAYER_BOARD_PROFILE_QEMU
+                ESP_LOGI(kTag, "QEMU_CLOCK_TEXT: %s", clk.c_str());
+#endif
+                return false;
+            }
+            case SystemEventKind::Input: {
+                const InputEvent ie = ev.data.input.event;
+                if (ie == InputEvent::VolUp || ie == InputEvent::VolDown ||
+                    ie == InputEvent::VolUpLong || ie == InputEvent::VolDownLong) {
+                    const auto& cfg = bc->fw->settingsManager->Get();
+                    const int step = std::max<int>(1, static_cast<int>(cfg.volume_step));
+                    const int cap = std::clamp<int>(static_cast<int>(cfg.max_volume_cap), 10, 100);
+                    const bool isLong =
+                        (ie == InputEvent::VolUpLong || ie == InputEvent::VolDownLong);
+                    const bool isUp = (ie == InputEvent::VolUp || ie == InputEvent::VolUpLong);
+                    const int delta = (isUp ? 1 : -1) * step * (isLong ? 2 : 1);
+                    const int cur = static_cast<int>(bc->app->State().volumePercent);
+                    const int next = std::clamp<int>(cur + delta, 0, cap);
+                    bc->app->SetVolume(static_cast<uint8_t>(next));
+                    bc->settingsPresenter->OnExternalVolumeChanged(static_cast<uint8_t>(next));
+                    bc->volHud->ShowVolume(static_cast<uint8_t>(next),
+                                           bc->fw->input.IsHeadphonesConnected(), (next == cur),
+                                           bc->app->State().displayProfile);
+                    ESP_LOGI(kTag, "VOL: %d%%", next);
+                    return true;
+                }
+                if (ie == InputEvent::PlayPause || ie == InputEvent::Next ||
+                    ie == InputEvent::Prev || ie == InputEvent::NextLong ||
+                    ie == InputEvent::PrevLong) {
+#if PLAYER_BOARD_PROFILE_QEMU
+                    ESP_LOGI(kTag, "EVT: %s", core::App::InputEventName(ie));
+#endif
+                    const int seekMs =
+                        static_cast<int>(bc->fw->settingsManager->Get().music_seek_step_seconds) *
+                        1000;
+                    return bc->mediaRouter->Dispatch(ie, seekMs);
+                }
+                // Forward navigation events to Navigator's IInput ring.
+                bc->fw->input.PushEvent(ie);
+                return false;
+            }
+            default:
+                return false;
+        }
+    };
+
+    auto uiBusCb = [](const core::events::SystemEvent& ev, void* user) -> bool {
+        auto* bc = static_cast<BusCtx*>(user);
+        using core::events::SystemEventKind;
+        IStatusBar* bar = *bc->activeBar;
+        const auto& prof = bc->app->State().displayProfile;
+#if PLAYER_BOARD_PROFILE_QEMU
+        if (ev.kind != SystemEventKind::Input) {
+            ESP_LOGI(kTag, "SYS_EVT: %s", core::events::ToString(ev.kind));
+        }
+#endif
+        switch (ev.kind) {
+            case SystemEventKind::SdInserted:
+                if (bc->fw->sdStorage.IsMounted()) {
+                    bar->SetSdMounted(true);
+                    bc->volHud->ShowSdStatus("SD Card", "Mounted", 0x30D158U, true, prof);
+                }
+                break;
+            case SystemEventKind::SdRemoved:
+                bar->SetSdMounted(false);
+                bc->volHud->ShowSdStatus("SD Card", "Removed", 0xFF453AU, false, prof);
+                break;
+            case SystemEventKind::HeadphonesInserted:
+                bar->SetHeadphonesConnected(true);
+                bc->volHud->ShowHeadphones(true, "Audio output switched", prof);
+                break;
+            case SystemEventKind::HeadphonesRemoved:
+                bar->SetHeadphonesConnected(false);
+                bc->volHud->ShowHeadphones(false, "Speaker active", prof);
+                break;
+            case SystemEventKind::ChargingStarted:
+                bar->SetBatteryCharging(true);
+                bc->volHud->ShowCharging(bc->fw->sysBus.State().batteryPercent,
+                                         bc->fw->settingsManager->Get().battery_saver_enabled,
+                                         prof);
+                break;
+            case SystemEventKind::ChargingStopped:
+                bar->SetBatteryCharging(false);
+                break;
+            case SystemEventKind::BatteryChanged:
+                bar->SetBatteryPercent(ev.data.battery.percent);
+                break;
+            case SystemEventKind::LowBattery:
+                bar->SetBatteryPercent(ev.data.battery.percent);
+                if (bc->fw->power.IsDisplayOn()) {
+                    bc->volHud->ShowLowBattery(ev.data.battery.percent, prof);
+                }
+                break;
+            default:
+                break;
+        }
+        return false;
+    };
+
+    ctx->sysBus.Subscribe(core::events::EventPriority::Safety,
+                          core::events::EventBit(core::events::SystemEventKind::SdRemoving) |
+                              core::events::kEventMaskInput,
+                          safetyBusCb, &busCtx);
+    ctx->sysBus.Subscribe(core::events::EventPriority::Service,
+                          core::events::kEventMaskSd | core::events::kEventMaskHeadphones |
+                              core::events::kEventMaskClock | core::events::kEventMaskInput,
+                          serviceBusCb, &busCtx);
+    ctx->sysBus.Subscribe(core::events::EventPriority::Ui,
+                          core::events::kEventMaskSd | core::events::kEventMaskHeadphones |
+                              core::events::kEventMaskPower,
+                          uiBusCb, &busCtx);
+
+    navigator.SetInputInterceptCallback([](InputEvent) -> bool { return false; });
     homeCbs.onOpenNowPlaying = [&]() {
         navigator.QueuePush(UiScreenFactory::MakeNowPlaying(
             uiCtx, [&]() { navigator.QueuePush(UiScreenFactory::MakeQueueAndRate(uiCtx)); },
@@ -964,74 +1168,110 @@ void UiTask(void* arg) {
         const uint64_t dtMs = (nowMs >= lastTickMs) ? (nowMs - lastTickMs) : 0ULL;
         lastTickMs = nowMs;
 
-        ctx->input.PollHardware(nowMs);
 #if PLAYER_BOARD_PROFILE_QEMU
         PollQemuConsoleKeys(*ctx);
         PollQemuHostBridge(*ctx);
 #endif
-        ctx->sdStorage.PollCardDetect();
+        // Hardware-agnostic Layer 1 -> Layer 2 -> Layer 3 event pump.
+        ctx->input.PollHardware(nowMs, ctx->hwTranslator, ctx->sysBus);
+        {
+            bool wantSdMounted = false;
+            if (ctx->sdStorage.PollCardDetectDesired(wantSdMounted)) {
+                core::events::RawHwEvent sdRaw{};
+                sdRaw.source = core::events::RawHwSource::SdCardDetect;
+                sdRaw.value = wantSdMounted ? 1 : 0;
+                sdRaw.timestampMs = nowMs;
+                ctx->hwTranslator.Ingest(sdRaw, ctx->sysBus);
+                ctx->hwTranslator.Tick(nowMs, ctx->sysBus);
+            }
+        }
+#if PLAYER_BOARD_PROFILE_QEMU
+        if (ctx->toggleSdRequested.exchange(false, std::memory_order_acq_rel)) {
+            const bool nextMounted = !ctx->sdStorage.IsMounted();
+            core::events::RawHwEvent sdRaw{};
+            sdRaw.source = core::events::RawHwSource::SdCardDetect;
+            sdRaw.value = nextMounted ? 1 : 0;
+            sdRaw.timestampMs = nowMs;
+            ctx->hwTranslator.Ingest(sdRaw, ctx->sysBus);
+            ctx->hwTranslator.Tick(nowMs, ctx->sysBus);
+        }
+        if (ctx->toggleHpRequested.exchange(false, std::memory_order_acq_rel)) {
+            ctx->simHeadphones = !ctx->simHeadphones;
+            core::events::RawHwEvent hpRaw{};
+            hpRaw.source = core::events::RawHwSource::HeadphoneDetect;
+            hpRaw.value = ctx->simHeadphones ? 1 : 0;
+            hpRaw.timestampMs = nowMs;
+            ctx->hwTranslator.Ingest(hpRaw, ctx->sysBus);
+            ctx->hwTranslator.Tick(nowMs, ctx->sysBus);
+        }
+        if (ctx->toggleChargeRequested.exchange(false, std::memory_order_acq_rel)) {
+            ctx->simCharging = !ctx->simCharging;
+            ctx->power.SetExternalTelemetry(ctx->simBatteryPct, ctx->simCharging);
+            core::events::RawHwEvent chgRaw{};
+            chgRaw.source = core::events::RawHwSource::ChargeDetect;
+            chgRaw.value = ctx->simCharging ? 1 : 0;
+            chgRaw.timestampMs = nowMs;
+            ctx->hwTranslator.Ingest(chgRaw, ctx->sysBus);
+            ctx->hwTranslator.Tick(nowMs, ctx->sysBus);
+        }
+        if (ctx->cycleBatteryRequested.exchange(false, std::memory_order_acq_rel)) {
+            static constexpr uint8_t kLevels[] = {100U, 50U, 15U, 5U, 84U};
+            uint8_t nextPct = 84U;
+            for (std::size_t i = 0U; i < 5U; ++i) {
+                if (ctx->simBatteryPct == kLevels[i]) {
+                    nextPct = kLevels[(i + 1U) % 5U];
+                    break;
+                }
+            }
+            ctx->simBatteryPct = nextPct;
+            ctx->power.SetExternalTelemetry(ctx->simBatteryPct, ctx->simCharging);
+            core::events::RawHwEvent batRaw{};
+            batRaw.source = core::events::RawHwSource::BatteryPercent;
+            batRaw.value = static_cast<int32_t>(ctx->simBatteryPct);
+            batRaw.timestampMs = nowMs;
+            ctx->hwTranslator.Ingest(batRaw, ctx->sysBus);
+            ctx->hwTranslator.Tick(nowMs, ctx->sysBus);
+        }
+#endif
+        ctx->sysBus.DispatchPending();
+        if (busCtx.pendingSdUnmount) {
+            busCtx.pendingSdUnmount = false;
+            ctx->sdStorage.Unmount();
+            ctx->sysBus.PublishImmediate(core::events::SystemEvent::MakeSimple(
+                core::events::SystemEventKind::SdRemoved, core::events::EventSeverity::Info,
+                nowMs));
+            ESP_LOGI(kTag, "SD_STATE: mounted=0");
+        }
+        if (busCtx.pendingSdMount) {
+            busCtx.pendingSdMount = false;
+            const bool mounted = ctx->sdStorage.TryMount();
+            if (mounted) {
+                ctx->sysBus.PublishImmediate(core::events::SystemEvent::MakeSimple(
+                    core::events::SystemEventKind::SdInserted, core::events::EventSeverity::Info,
+                    nowMs));
+            } else {
+                volHud.ShowSdStatus("SD Card", "Not found", 0xFF9F0AU, false,
+                                    app.State().displayProfile);
+            }
+            ESP_LOGI(kTag, "SD_STATE: mounted=%d tracks=%u", mounted ? 1 : 0,
+                     static_cast<unsigned>(musicPresenter.TotalTrackCount()));
+        }
         if (ctx->rebuildCacheRequested.exchange(false, std::memory_order_acq_rel)) {
             ctx->playback->Stop();
             const auto st = musicPresenter.RescanLibrary();
             toast.Show(st == core::LibraryStatus::Ok ? "Cache rebuilt" : "Cache rebuild failed",
                        st == core::LibraryStatus::Ok ? ToastKind::Success : ToastKind::Error);
         }
-#if PLAYER_BOARD_PROFILE_QEMU
-        if (ctx->toggleSdRequested.exchange(false, std::memory_order_acq_rel)) {
-            if (ctx->sdStorage.IsMounted()) {
-                // Stop playback & release SD read streams BEFORE unmounting FatFs.
-                ctx->playback->HandleStorageRemoved();
-                ctx->sdStorage.Unmount();
-                musicPresenter.SyncFromPlayback();
-                volHud.ShowSdStatus("SD Card", "Removed", 0xFF453AU, false,
-                                    app.State().displayProfile);
-                ESP_LOGI(kTag, "SD_STATE: mounted=0");
-            } else {
-                const bool mounted = ctx->sdStorage.TryMount();
-                if (mounted) {
-                    musicPresenter.RescanLibrary();
-                    volHud.ShowSdStatus("SD Card", "Mounted", 0x30D158U, true,
-                                        app.State().displayProfile);
-                } else {
-                    volHud.ShowSdStatus("SD Card", "Not found", 0xFF9F0AU, false,
-                                        app.State().displayProfile);
-                }
-                ESP_LOGI(kTag, "SD_STATE: mounted=%d tracks=%u", mounted ? 1 : 0,
-                         static_cast<unsigned>(musicPresenter.TotalTrackCount()));
-            }
-        }
-#endif
         ctx->workoutService->Tick(dtMs);
         ctx->power.Tick();
         const bool dispOnNow = ctx->power.IsDisplayOn();
         app.SetDisplayOn(dispOnNow);
         musicState.displayAwake = dispOnNow;
         wbBar.SetDisplayAwake(dispOnNow);
+        ctx->sysBus.SetDisplayAwake(dispOnNow);
         BootDiagnostics::MarkHealthyIfReady(nowMs - bootStartMs);
-
-        // When the display is asleep, Esp32Display::RenderTickMs() skips lv_timer_handler(),
-        // so drain input directly here to pocket-lock keys and allow PowerShort wake.
-        if (!dispOnNow) {
-            InputEvent ev{};
-            while (ctx->input.PollEvent(ev)) {
-                if (ev == InputEvent::PowerShort) {
-                    ctx->power.SetDisplayOn(true);
-                    app.SetDisplayOn(true);
-                    musicState.displayAwake = true;
-                    wbBar.SetDisplayAwake(true);
-                    ESP_LOGI(kTag, "PWR: Display=ON");
-                    break;
-                }
-                if (ev == InputEvent::PowerLong) {
-                    ESP_LOGI(kTag, "PWR: Shutdown requested");
-                    ctx->shutdownRequested.store(true, std::memory_order_release);
-                    break;
-                }
-                ESP_LOGI(kTag, "PWR: Ignored %s during sleep", core::App::InputEventName(ev));
-            }
-            if (ctx->shutdownRequested.load(std::memory_order_acquire)) {
-                break;
-            }
+        if (ctx->shutdownRequested.load(std::memory_order_acquire)) {
+            break;
         }
 
         const auto& cfg = ctx->settingsManager->Get();
@@ -1074,8 +1314,12 @@ void UiTask(void* arg) {
                                   : static_cast<IStatusBar*>(&classicBar);
             navigator.SetStatusBar(*activeBar);
             const std::string clk = FormatClockText(scfg);
+            const auto& st = ctx->sysBus.State();
             activeBar->SetClockText(clk);
-            activeBar->SetSdMounted(musicState.sdAvailable);
+            activeBar->SetSdMounted(st.sdMounted);
+            activeBar->SetHeadphonesConnected(st.headphonesConnected);
+            activeBar->SetBatteryCharging(st.charging);
+            activeBar->SetBatteryPercent(st.batteryPercent);
             activeBar->SetPlaying(musicState.isPlaying);
             activeBar->SetVolumePercent(app.State().volumePercent);
             activeBar->SetRestTimerText(ctx->workoutService->RestTimerBarText(),
@@ -1138,21 +1382,12 @@ void UiTask(void* arg) {
         }
 #endif
 
-        bool forceClockRefresh = false;
-#if PLAYER_BOARD_PROFILE_QEMU
-        forceClockRefresh = g_qemuClockJustSynced.exchange(false, std::memory_order_acq_rel);
-#endif
         if (!ctx->shutdownRequested.load(std::memory_order_acquire) &&
-            (forceClockRefresh || (nowMs - lastTelemetryMs) >= 1000ULL)) {
+            (nowMs - lastTelemetryMs) >= 1000ULL) {
             lastTelemetryMs = nowMs;
             const std::string clk = FormatClockText(cfg);
             wbBar.SetClockText(clk);
             classicBar.SetClockText(clk);
-#if PLAYER_BOARD_PROFILE_QEMU
-            if (forceClockRefresh) {
-                ESP_LOGI(kTag, "QEMU_CLOCK_TEXT: %s", clk.c_str());
-            }
-#endif
             settingsPresenter.RefreshLiveTelemetry();
         }
         if (!ctx->shutdownRequested.load(std::memory_order_acquire) &&

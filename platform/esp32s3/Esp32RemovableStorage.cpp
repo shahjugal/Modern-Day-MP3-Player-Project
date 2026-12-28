@@ -358,15 +358,27 @@ void Esp32RemovableStorage::Unmount() {
     xSemaphoreGive(mutex_);
 }
 
-void Esp32RemovableStorage::PollCardDetect() {
+bool Esp32RemovableStorage::PollCardDetectDesired(bool& outWantMounted) const {
     if (board::kSdCardDetectPin < 0) {
-        return;
+        return false;
     }
     const int level = gpio_get_level(static_cast<gpio_num_t>(board::kSdCardDetectPin));
     const bool present = board::kSdCardDetectActiveLow ? (level == 0) : (level != 0);
-    if (!present && mounted_.load(std::memory_order_acquire)) {
+    if (present == mounted_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    outWantMounted = present;
+    return true;
+}
+
+void Esp32RemovableStorage::PollCardDetect() {
+    bool wantMounted = false;
+    if (!PollCardDetectDesired(wantMounted)) {
+        return;
+    }
+    if (!wantMounted) {
         Unmount();
-    } else if (present && !mounted_.load(std::memory_order_acquire)) {
+    } else {
         TryMount();
     }
 }

@@ -14,6 +14,8 @@
 #include "WindowsPowerManager.hpp"
 #include "WindowsRemovableStorage.hpp"
 #include "WindowsSystemStats.hpp"
+#include "application/events/HardwareEventTranslator.hpp"
+#include "application/events/SystemBus.hpp"
 #include "application/logging/ConsoleLogSink.hpp"
 #include "application/logging/LogCapture.hpp"
 #include "application/logging/RotatingFileLogSink.hpp"
@@ -624,105 +626,6 @@ std::string FormatHudTitle(const player::core::App& app,
     return title;
 }
 
-void ApplyDeviceStateToggle(player::platform::DeviceStateToggle toggle, SimDeviceState& simDevice,
-                            const player::core::App& app,
-                            const player::platform::WindowsPowerManager& power,
-                            const player::core::SettingsManager& settingsManager,
-                            MusicPresenter& musicPresenter,
-                            const MusicViewState& musicState,
-                            IStatusBar& activeBar, IUiFeedback& feedback) {
-    using player::platform::DeviceStateToggle;
-    if (toggle == DeviceStateToggle::ToggleHeadphones) {
-        simDevice.headphonesConnected = !simDevice.headphonesConnected;
-        activeBar.SetHeadphonesConnected(simDevice.headphonesConnected);
-        if (simDevice.headphonesConnected &&
-            settingsManager.Get().music_autoplay_on_headphones) {
-            const auto st = musicPresenter.PlaybackState();
-            if (st == player::core::PlaybackState::Paused) {
-                musicPresenter.TogglePlayPause();
-            } else if (st == player::core::PlaybackState::Stopped &&
-                       musicPresenter.TotalTrackCount() > 0U) {
-                if (musicState.isPagedLibrary) {
-                    musicPresenter.PlayPagedTrackAt(0U);
-                } else {
-                    musicPresenter.PlaySubset({0}, 0, /*shuffleNow=*/false);
-                }
-            }
-        }
-        const bool pausedOnUnplug =
-            !simDevice.headphonesConnected && settingsManager.Get().music_pause_on_unplug &&
-            musicPresenter.PlaybackState() == player::core::PlaybackState::Playing;
-        if (pausedOnUnplug) {
-            musicPresenter.TogglePlayPause();
-        }
-        const std::string hpDetail = simDevice.headphonesConnected
-                                         ? "Audio output switched"
-                                         : (pausedOnUnplug ? "Playback paused" : "Speaker active");
-        feedback.ShowHeadphonesHud(simDevice.headphonesConnected, hpDetail,
-                                   app.State().displayProfile);
-        LogInfo("Device.Headphones", simDevice.headphonesConnected ? "Inserted" : "Removed");
-        return;
-    }
-    if (toggle == DeviceStateToggle::ToggleCharging) {
-        simDevice.batteryOverride = true;
-        const bool wasCharging = simDevice.batteryCharging;
-        simDevice.batteryCharging = !simDevice.batteryCharging;
-        activeBar.SetBatteryCharging(simDevice.batteryCharging);
-        if (!wasCharging && simDevice.batteryCharging && power.IsDisplayOn()) {
-            feedback.ShowChargingHud(simDevice.batteryPercent,
-                                     settingsManager.Get().battery_saver_enabled,
-                                     app.State().displayProfile);
-        }
-        LogInfo("Device.Charging", simDevice.batteryCharging ? "Charging started"
-                                                             : "Charging stopped");
-        return;
-    }
-    simDevice.batteryOverride = true;
-    simDevice.batteryPercent = NextBatteryLevel(simDevice.batteryPercent);
-    activeBar.SetBatteryPercent(simDevice.batteryPercent);
-    if (!simDevice.batteryCharging && simDevice.batteryPercent <= 15U && power.IsDisplayOn()) {
-        feedback.ShowLowBatteryHud(simDevice.batteryPercent, app.State().displayProfile);
-    }
-    LogInfo("Device.Battery", std::to_string(simDevice.batteryPercent) + "%");
-}
-
-void ApplyStorageFaultToggle(player::platform::StorageFaultToggle toggle,
-                             player::platform::WindowsRemovableStorage& sdStorage,
-                             MusicPresenter& musicPresenter, IStatusBar& activeBar,
-                             IUiFeedback& feedback, const player::core::DisplayProfile& profile) {
-    using player::platform::StorageFaultToggle;
-    const player::platform::StorageInfo info = sdStorage.GetInfo();
-    if (toggle == StorageFaultToggle::ToggleMounted) {
-        sdStorage.SetMounted(!info.available);
-    } else if (toggle == StorageFaultToggle::ToggleReadOnly) {
-        sdStorage.SetReadOnly(!info.read_only);
-    } else if (toggle == StorageFaultToggle::ToggleFull) {
-        sdStorage.SetSimulatedFull(!info.simulated_full);
-    }
-    const player::platform::StorageInfo updated = sdStorage.GetInfo();
-    musicPresenter.HandleStorageChanged();
-    activeBar.SetSdMounted(updated.available);
-    if (toggle == StorageFaultToggle::ToggleMounted) {
-        feedback.ShowSdHud(updated.available ? "microSD Mounted" : "microSD Removed",
-                           updated.available ? "Library ready" : "Media paused",
-                           updated.available ? FeedbackKind::Success : FeedbackKind::Error,
-                           profile);
-    } else if (toggle == StorageFaultToggle::ToggleReadOnly && updated.available) {
-        feedback.ShowSdHud(updated.read_only ? "microSD Read-Only" : "microSD Writable",
-                           updated.read_only ? "Exports paused" : "Ready for exports",
-                           updated.read_only ? FeedbackKind::Warning : FeedbackKind::Success,
-                           profile);
-    } else if (toggle == StorageFaultToggle::ToggleFull && updated.available) {
-        feedback.ShowSdHud(updated.simulated_full ? "microSD Full" : "microSD Space OK",
-                           updated.simulated_full ? "Free up space to export" : "Ready for exports",
-                           updated.simulated_full ? FeedbackKind::Warning : FeedbackKind::Success,
-                           profile);
-    }
-    LogInfo("Storage.ToggleFault",
-            std::string("SD -> ") +
-                player::platform::WindowsRemovableStorage::FormatHudStatus(updated));
-}
-
 // TEMPORARY preview delay so each boot stage and spinner animation can be inspected.
 // Set to 0U to restore instant zero-delay boot.
 constexpr uint64_t kTempBootStageDelayMs = 0ULL;
@@ -925,6 +828,203 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
     std::string lastTitle =
         FormatHudTitle(app, power, sdStorage, simDevice, uiCtx.musicPresenter, uiCtx.style);
     display.SetTitle(lastTitle);
+
+    // Shared 3-stage Phase 7 event pipeline (desktop parity with ESP32-S3 firmware).
+    player::core::events::HardwareEventTranslator hwTranslator;
+    player::core::events::SystemBus sysBus;
+    hwTranslator.SetDetectDebounceMs(0U);  // SDL hotkeys are already debounced.
+    hwTranslator.SeedDetectStates(sdStorage.GetInfo().available, simDevice.headphonesConnected,
+                                  simDevice.batteryCharging, simDevice.batteryPercent);
+    {
+        player::core::events::SystemStateSnapshot snap{};
+        const auto sd0 = sdStorage.GetInfo();
+        snap.sdMounted = sd0.available;
+        snap.sdReadOnly = sd0.read_only;
+        snap.sdFull = sd0.simulated_full;
+        snap.headphonesConnected = simDevice.headphonesConnected;
+        snap.charging = simDevice.batteryCharging;
+        snap.batteryPercent = simDevice.batteryPercent;
+        snap.displayAwake = power.IsDisplayOn();
+        sysBus.SeedState(snap);
+    }
+    struct DesktopBusCtx {
+        SimDeviceState* simDevice = nullptr;
+        player::core::App* app = nullptr;
+        player::platform::WindowsPowerManager* power = nullptr;
+        player::platform::WindowsInternalStorage* internalStorage = nullptr;
+        player::platform::WindowsRemovableStorage* sdStorage = nullptr;
+        player::core::SettingsManager* settingsManager = nullptr;
+        MusicPresenter* musicPresenter = nullptr;
+        MusicViewState* musicState = nullptr;
+        IStatusBar** activeBar = nullptr;
+        IUiFeedback** activeFeedback = nullptr;
+        HomeTelemetryCache* telemetry = nullptr;
+        bool lastPausedOnUnplug = false;
+        bool pendingUnmount = false;
+        bool pendingMount = false;
+    } desktopBusCtx{&simDevice,      &app,         &power,          &internalStorage,
+                    &sdStorage,      &settingsManager, &uiCtx.musicPresenter, &states.music,
+                    &activeBar,      &activeFeedback,  &telemetryCache, false, false, false};
+
+    sysBus.Subscribe(
+        player::core::events::EventPriority::Safety,
+        player::core::events::EventBit(player::core::events::SystemEventKind::SdRemoving),
+        [](const player::core::events::SystemEvent& ev, void* user) -> bool {
+            (void)ev;
+            auto* bc = static_cast<DesktopBusCtx*>(user);
+            bc->pendingUnmount = true;
+            bc->musicPresenter->HandleStorageChanged();
+            return false;
+        },
+        &desktopBusCtx);
+
+    sysBus.Subscribe(
+        player::core::events::EventPriority::Service,
+        player::core::events::kEventMaskSd | player::core::events::kEventMaskHeadphones |
+            player::core::events::kEventMaskPower,
+        [](const player::core::events::SystemEvent& ev, void* user) -> bool {
+            auto* bc = static_cast<DesktopBusCtx*>(user);
+            using player::core::events::SystemEventKind;
+            switch (ev.kind) {
+                case SystemEventKind::SdInserted:
+                    bc->pendingMount = !bc->sdStorage->GetInfo().available;
+                    if (bc->sdStorage->GetInfo().available) {
+                        bc->musicPresenter->HandleStorageChanged();
+                        RefreshHomeStorageCache(*bc->internalStorage, *bc->sdStorage, *bc->telemetry);
+                    }
+                    break;
+                case SystemEventKind::SdRemoved:
+                    bc->musicPresenter->HandleStorageChanged();
+                    RefreshHomeStorageCache(*bc->internalStorage, *bc->sdStorage, *bc->telemetry);
+                    break;
+                case SystemEventKind::SdStatusChanged: {
+                    const auto cur = bc->sdStorage->GetInfo();
+                    if (ev.data.sdStatus.readOnly != cur.read_only) {
+                        bc->sdStorage->SetReadOnly(ev.data.sdStatus.readOnly);
+                    }
+                    if (ev.data.sdStatus.full != cur.simulated_full) {
+                        bc->sdStorage->SetSimulatedFull(ev.data.sdStatus.full);
+                    }
+                    bc->musicPresenter->HandleStorageChanged();
+                    RefreshHomeStorageCache(*bc->internalStorage, *bc->sdStorage, *bc->telemetry);
+                    LogInfo("Storage.ToggleFault",
+                            std::string("SD -> ") +
+                                player::platform::WindowsRemovableStorage::FormatHudStatus(
+                                    bc->sdStorage->GetInfo()));
+                    break;
+                }
+                case SystemEventKind::HeadphonesInserted:
+                    bc->simDevice->headphonesConnected = true;
+                    if (bc->settingsManager->Get().music_autoplay_on_headphones) {
+                        const auto st = bc->musicPresenter->PlaybackState();
+                        if (st == player::core::PlaybackState::Paused) {
+                            bc->musicPresenter->TogglePlayPause();
+                        } else if (st == player::core::PlaybackState::Stopped &&
+                                   bc->musicPresenter->TotalTrackCount() > 0U) {
+                            if (bc->musicState->isPagedLibrary) {
+                                bc->musicPresenter->PlayPagedTrackAt(0U);
+                            } else {
+                                bc->musicPresenter->PlaySubset({0}, 0, /*shuffleNow=*/false);
+                            }
+                        }
+                    }
+                    LogInfo("Device.Headphones", "Inserted");
+                    break;
+                case SystemEventKind::HeadphonesRemoved:
+                    bc->simDevice->headphonesConnected = false;
+                    bc->lastPausedOnUnplug =
+                        bc->settingsManager->Get().music_pause_on_unplug &&
+                        bc->musicPresenter->PlaybackState() == player::core::PlaybackState::Playing;
+                    if (bc->lastPausedOnUnplug) {
+                        bc->musicPresenter->TogglePlayPause();
+                    }
+                    LogInfo("Device.Headphones", "Removed");
+                    break;
+                case SystemEventKind::ChargingStarted:
+                    bc->simDevice->batteryOverride = true;
+                    bc->simDevice->batteryCharging = true;
+                    LogInfo("Device.Charging", "Charging started");
+                    break;
+                case SystemEventKind::ChargingStopped:
+                    bc->simDevice->batteryOverride = true;
+                    bc->simDevice->batteryCharging = false;
+                    LogInfo("Device.Charging", "Charging stopped");
+                    break;
+                case SystemEventKind::BatteryChanged:
+                    bc->simDevice->batteryOverride = true;
+                    bc->simDevice->batteryPercent = ev.data.battery.percent;
+                    LogInfo("Device.Battery", std::to_string(ev.data.battery.percent) + "%");
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        },
+        &desktopBusCtx);
+
+    sysBus.Subscribe(
+        player::core::events::EventPriority::Ui,
+        player::core::events::kEventMaskSd | player::core::events::kEventMaskHeadphones |
+            player::core::events::kEventMaskPower,
+        [](const player::core::events::SystemEvent& ev, void* user) -> bool {
+            auto* bc = static_cast<DesktopBusCtx*>(user);
+            using player::core::events::SystemEventKind;
+            IStatusBar& bar = **bc->activeBar;
+            IUiFeedback& fb = **bc->activeFeedback;
+            const auto& prof = bc->app->State().displayProfile;
+            switch (ev.kind) {
+                case SystemEventKind::SdInserted:
+                    if (bc->sdStorage->GetInfo().available) {
+                        bar.SetSdMounted(true);
+                        fb.ShowSdHud("microSD Mounted", "Library ready", FeedbackKind::Success, prof);
+                        LogInfo("Storage.ToggleFault",
+                                std::string("SD -> ") +
+                                    player::platform::WindowsRemovableStorage::FormatHudStatus(
+                                        bc->sdStorage->GetInfo()));
+                    }
+                    break;
+                case SystemEventKind::SdRemoved:
+                    bar.SetSdMounted(false);
+                    fb.ShowSdHud("microSD Removed", "Media paused", FeedbackKind::Error, prof);
+                    LogInfo("Storage.ToggleFault",
+                            std::string("SD -> ") +
+                                player::platform::WindowsRemovableStorage::FormatHudStatus(
+                                    bc->sdStorage->GetInfo()));
+                    break;
+                case SystemEventKind::HeadphonesInserted:
+                    bar.SetHeadphonesConnected(true);
+                    fb.ShowHeadphonesHud(true, "Audio output switched", prof);
+                    break;
+                case SystemEventKind::HeadphonesRemoved:
+                    bar.SetHeadphonesConnected(false);
+                    fb.ShowHeadphonesHud(
+                        false, bc->lastPausedOnUnplug ? "Playback paused" : "Speaker active", prof);
+                    break;
+                case SystemEventKind::ChargingStarted:
+                    bar.SetBatteryCharging(true);
+                    if (bc->power->IsDisplayOn()) {
+                        fb.ShowChargingHud(bc->simDevice->batteryPercent,
+                                           bc->settingsManager->Get().battery_saver_enabled, prof);
+                    }
+                    break;
+                case SystemEventKind::ChargingStopped:
+                    bar.SetBatteryCharging(false);
+                    break;
+                case SystemEventKind::BatteryChanged:
+                    bar.SetBatteryPercent(ev.data.battery.percent);
+                    break;
+                case SystemEventKind::LowBattery:
+                    if (bc->power->IsDisplayOn()) {
+                        fb.ShowLowBatteryHud(ev.data.battery.percent, prof);
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        },
+        &desktopBusCtx);
+
     uint64_t lastTickMs = clock.NowMs();
     uint64_t lastClockPollMs = lastTickMs;
     uint64_t lastBatteryPollMs = lastTickMs;
@@ -962,18 +1062,83 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
         player::platform::StorageFaultToggle fault{};
         while (input.ConsumeStorageFaultToggle(fault)) {
             if (!isPoweredOff) {
-                ApplyStorageFaultToggle(fault, sdStorage, uiCtx.musicPresenter, *activeBar,
-                                        *activeFeedback, app.State().displayProfile);
-                RefreshHomeStorageCache(internalStorage, sdStorage, telemetryCache);
+                const auto cur = sdStorage.GetInfo();
+                const uint64_t nowEv = clock.NowMs();
+                if (fault == player::platform::StorageFaultToggle::ToggleMounted) {
+                    player::core::events::RawHwEvent raw{};
+                    raw.source = player::core::events::RawHwSource::SdCardDetect;
+                    raw.value = cur.available ? 0 : 1;
+                    raw.timestampMs = nowEv;
+                    hwTranslator.Ingest(raw, sysBus);
+                    hwTranslator.Tick(nowEv, sysBus);
+                } else {
+                    const bool nextRo =
+                        (fault == player::platform::StorageFaultToggle::ToggleReadOnly)
+                            ? !cur.read_only
+                            : cur.read_only;
+                    const bool nextFull =
+                        (fault == player::platform::StorageFaultToggle::ToggleFull)
+                            ? !cur.simulated_full
+                            : cur.simulated_full;
+                    player::core::events::RawHwEvent raw{};
+                    raw.source = player::core::events::RawHwSource::SdFaultOverride;
+                    raw.value = (nextRo ? 1 : 0) | (nextFull ? 2 : 0);
+                    raw.timestampMs = nowEv;
+                    hwTranslator.Ingest(raw, sysBus);
+                    hwTranslator.Tick(nowEv, sysBus);
+                    if (cur.available) {
+                        if (fault == player::platform::StorageFaultToggle::ToggleReadOnly) {
+                            activeFeedback->ShowSdHud(
+                                nextRo ? "microSD Read-Only" : "microSD Writable",
+                                nextRo ? "Exports paused" : "Ready for exports",
+                                nextRo ? FeedbackKind::Warning : FeedbackKind::Success,
+                                app.State().displayProfile);
+                        } else {
+                            activeFeedback->ShowSdHud(
+                                nextFull ? "microSD Full" : "microSD Space OK",
+                                nextFull ? "Free up space to export" : "Ready for exports",
+                                nextFull ? FeedbackKind::Warning : FeedbackKind::Success,
+                                app.State().displayProfile);
+                        }
+                    }
+                }
+                sysBus.DispatchPending();
+                if (desktopBusCtx.pendingUnmount) {
+                    desktopBusCtx.pendingUnmount = false;
+                    sdStorage.SetMounted(false);
+                    sysBus.PublishImmediate(player::core::events::SystemEvent::MakeSimple(
+                        player::core::events::SystemEventKind::SdRemoved,
+                        player::core::events::EventSeverity::Info, nowEv));
+                }
+                if (desktopBusCtx.pendingMount) {
+                    desktopBusCtx.pendingMount = false;
+                    sdStorage.SetMounted(true);
+                    sysBus.PublishImmediate(player::core::events::SystemEvent::MakeSimple(
+                        player::core::events::SystemEventKind::SdInserted,
+                        player::core::events::EventSeverity::Info, nowEv));
+                }
             }
         }
 
         player::platform::DeviceStateToggle devToggle{};
         while (input.ConsumeDeviceStateToggle(devToggle)) {
             if (!isPoweredOff) {
-                ApplyDeviceStateToggle(devToggle, simDevice, app, power, settingsManager,
-                                       uiCtx.musicPresenter, states.music, *activeBar,
-                                       *activeFeedback);
+                const uint64_t nowEv = clock.NowMs();
+                player::core::events::RawHwEvent raw{};
+                raw.timestampMs = nowEv;
+                if (devToggle == player::platform::DeviceStateToggle::ToggleHeadphones) {
+                    raw.source = player::core::events::RawHwSource::HeadphoneDetect;
+                    raw.value = simDevice.headphonesConnected ? 0 : 1;
+                } else if (devToggle == player::platform::DeviceStateToggle::ToggleCharging) {
+                    raw.source = player::core::events::RawHwSource::ChargeDetect;
+                    raw.value = simDevice.batteryCharging ? 0 : 1;
+                } else {
+                    raw.source = player::core::events::RawHwSource::BatteryPercent;
+                    raw.value = static_cast<int32_t>(NextBatteryLevel(simDevice.batteryPercent));
+                }
+                hwTranslator.Ingest(raw, sysBus);
+                hwTranslator.Tick(nowEv, sysBus);
+                sysBus.DispatchPending();
             }
         }
 

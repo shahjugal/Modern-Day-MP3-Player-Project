@@ -1,7 +1,10 @@
 #include "Esp32Input.hpp"
 
+#include "application/events/HardwareEventTranslator.hpp"
+#include "application/events/SystemBus.hpp"
 #include "board_config.hpp"
 #include "driver/gpio.h"
+#include "esp_timer.h"
 
 #if !PLAYER_BOARD_PROFILE_QEMU
 #include "driver/pulse_cnt.h"
@@ -10,23 +13,29 @@
 namespace player::platform {
 namespace {
 
-constexpr uint64_t kDebounceMs = 20ULL;
 constexpr std::size_t kQueueDepth = 32U;
+constexpr std::size_t kRawQueueDepth = 32U;
+
+bool ReadPinActive(int gpio, bool activeLow) {
+    if (gpio < 0) {
+        return false;
+    }
+    const int lvl = gpio_get_level(static_cast<gpio_num_t>(gpio));
+    return activeLow ? (lvl == 0) : (lvl != 0);
+}
 
 }  // namespace
 
-Esp32Input::Esp32Input() : queue_(xQueueCreate(kQueueDepth, sizeof(InputEvent))) {
-    buttons_[0] = {board::kBtnSelectPin, InputEvent::Select, InputEvent::SelectLong, true};
-    buttons_[1] = {board::kBtnBackPin, InputEvent::Back, InputEvent::BackLong, true};
-    buttons_[2] = {board::kBtnPlayPausePin, InputEvent::PlayPause, InputEvent::PlayPause, false};
-    buttons_[3] = {board::kBtnNextPin, InputEvent::Next, InputEvent::NextLong, true};
-    buttons_[4] = {board::kBtnPrevPin, InputEvent::Prev, InputEvent::PrevLong, true};
-    buttons_[5] = {board::kBtnVolUpPin, InputEvent::VolUp, InputEvent::VolUpLong, true};
-    buttons_[6] = {board::kBtnVolDownPin, InputEvent::VolDown, InputEvent::VolDownLong, true};
-    buttons_[7] = {board::kBtnPowerPin, InputEvent::PowerShort, InputEvent::PowerLong, true};
-}
+Esp32Input::Esp32Input()
+    : queue_(xQueueCreate(kQueueDepth, sizeof(InputEvent))),
+      rawQueue_(xQueueCreate(kRawQueueDepth, sizeof(core::events::RawHwEvent))) {}
 
 Esp32Input::~Esp32Input() {
+    for (const IsrPinBinding& b : isrPins_) {
+        if (b.gpio >= 0 && b.owner != nullptr) {
+            gpio_isr_handler_remove(static_cast<gpio_num_t>(b.gpio));
+        }
+    }
 #if !PLAYER_BOARD_PROFILE_QEMU
     if (pcntUnit_ != nullptr) {
         pcnt_unit_stop(static_cast<pcnt_unit_handle_t>(pcntUnit_));
@@ -39,43 +48,74 @@ Esp32Input::~Esp32Input() {
         pcntUnit_ = nullptr;
     }
 #endif
+    if (rawQueue_ != nullptr) {
+        vQueueDelete(rawQueue_);
+        rawQueue_ = nullptr;
+    }
     if (queue_ != nullptr) {
         vQueueDelete(queue_);
         queue_ = nullptr;
     }
 }
 
+void IRAM_ATTR Esp32Input::GpioIsrTrampoline(void* arg) {
+    auto* b = static_cast<IsrPinBinding*>(arg);
+    if (b == nullptr || b->owner == nullptr || b->owner->rawQueue_ == nullptr || b->gpio < 0) {
+        return;
+    }
+    const int lvl = gpio_get_level(static_cast<gpio_num_t>(b->gpio));
+    core::events::RawHwEvent raw{};
+    raw.source = b->source;
+    raw.value = (b->activeLow ? (lvl == 0) : (lvl != 0)) ? 1 : 0;
+    raw.timestampMs = static_cast<uint64_t>(esp_timer_get_time() / 1000LL);
+    BaseType_t woken = pdFALSE;
+    xQueueSendFromISR(b->owner->rawQueue_, &raw, &woken);
+    if (woken == pdTRUE) {
+        portYIELD_FROM_ISR();
+    }
+}
+
+void Esp32Input::AttachPinIsr(int gpio, core::events::RawHwSource source, bool activeLow,
+                              std::size_t slot) {
+    if (gpio < 0 || slot >= (sizeof(isrPins_) / sizeof(isrPins_[0]))) {
+        return;
+    }
+    gpio_config_t cfg{};
+    cfg.pin_bit_mask = (1ULL << static_cast<uint32_t>(gpio));
+    cfg.mode = GPIO_MODE_INPUT;
+    cfg.pull_up_en = activeLow ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+    cfg.pull_down_en = activeLow ? GPIO_PULLDOWN_DISABLE : GPIO_PULLDOWN_ENABLE;
+    cfg.intr_type = GPIO_INTR_ANYEDGE;
+    gpio_config(&cfg);
+
+    if (!isrServiceInstalled_) {
+        const esp_err_t err = gpio_install_isr_service(0);
+        isrServiceInstalled_ = (err == ESP_OK || err == ESP_ERR_INVALID_STATE);
+    }
+    if (isrServiceInstalled_) {
+        isrPins_[slot] = IsrPinBinding{gpio, source, activeLow, this};
+        gpio_isr_handler_add(static_cast<gpio_num_t>(gpio), &Esp32Input::GpioIsrTrampoline,
+                             &isrPins_[slot]);
+    }
+}
+
 bool Esp32Input::Initialize() {
-    uint64_t mask = 0ULL;
-    for (const ButtonState& b : buttons_) {
-        if (b.gpio >= 0) {
-            mask |= (1ULL << static_cast<uint32_t>(b.gpio));
-        }
-    }
-    if (mask != 0ULL) {
-        gpio_config_t cfg{};
-        cfg.pin_bit_mask = mask;
-        cfg.mode = GPIO_MODE_INPUT;
-        cfg.pull_up_en = GPIO_PULLUP_ENABLE;
-        gpio_config(&cfg);
-    }
-    if constexpr (board::kHeadphoneDetectPin >= 0) {
-        gpio_config_t hpCfg{};
-        hpCfg.pin_bit_mask = (1ULL << static_cast<uint32_t>(board::kHeadphoneDetectPin));
-        hpCfg.mode = GPIO_MODE_INPUT;
-        hpCfg.pull_up_en = board::kHeadphoneDetectActiveLow ? GPIO_PULLUP_ENABLE
-                                                            : GPIO_PULLUP_DISABLE;
-        hpCfg.pull_down_en = board::kHeadphoneDetectActiveLow ? GPIO_PULLDOWN_DISABLE
-                                                              : GPIO_PULLDOWN_ENABLE;
-        gpio_config(&hpCfg);
-    }
-    // Ignore power button held at boot until user releases it once.
-    if (buttons_[7].gpio >= 0) {
-        const bool held = (gpio_get_level(static_cast<gpio_num_t>(buttons_[7].gpio)) == 0);
-        buttons_[7].ignoreUntilRelease = held;
-        buttons_[7].lastRaw = held;
-        buttons_[7].lastStable = held;
-    }
+    using core::events::RawHwSource;
+    AttachPinIsr(board::kBtnSelectPin, RawHwSource::BtnSelect, true, 0U);
+    AttachPinIsr(board::kBtnBackPin, RawHwSource::BtnBack, true, 1U);
+    AttachPinIsr(board::kBtnPlayPausePin, RawHwSource::BtnPlayPause, true, 2U);
+    AttachPinIsr(board::kBtnNextPin, RawHwSource::BtnNext, true, 3U);
+    AttachPinIsr(board::kBtnPrevPin, RawHwSource::BtnPrev, true, 4U);
+    AttachPinIsr(board::kBtnVolUpPin, RawHwSource::BtnVolUp, true, 5U);
+    AttachPinIsr(board::kBtnVolDownPin, RawHwSource::BtnVolDown, true, 6U);
+    AttachPinIsr(board::kBtnPowerPin, RawHwSource::BtnPower, true, 7U);
+    AttachPinIsr(board::kHeadphoneDetectPin, RawHwSource::HeadphoneDetect,
+                 board::kHeadphoneDetectActiveLow, 8U);
+    AttachPinIsr(board::kChargeDetectPin, RawHwSource::ChargeDetect,
+                 board::kChargeDetectActiveLow, 9U);
+    AttachPinIsr(board::kSdCardDetectPin, RawHwSource::SdCardDetect,
+                 board::kSdCardDetectActiveLow, 10U);
+    headphonesConnected_ = ReadInitialHeadphones();
 
 #if !PLAYER_BOARD_PROFILE_QEMU
     if (board::kEncAPin >= 0 && board::kEncBPin >= 0) {
@@ -108,7 +148,30 @@ bool Esp32Input::Initialize() {
         }
     }
 #endif
-    return queue_ != nullptr;
+    return queue_ != nullptr && rawQueue_ != nullptr;
+}
+
+bool Esp32Input::ReadInitialPowerHeld() const {
+    return ReadPinActive(board::kBtnPowerPin, true);
+}
+
+bool Esp32Input::ReadInitialHeadphones() const {
+    return ReadPinActive(board::kHeadphoneDetectPin, board::kHeadphoneDetectActiveLow);
+}
+
+bool Esp32Input::ReadInitialChargeDetect() const {
+    return ReadPinActive(board::kChargeDetectPin, board::kChargeDetectActiveLow);
+}
+
+bool Esp32Input::ReadInitialSdDetect() const {
+    return ReadPinActive(board::kSdCardDetectPin, board::kSdCardDetectActiveLow);
+}
+
+bool Esp32Input::PushRawEvent(const core::events::RawHwEvent& raw) {
+    if (rawQueue_ == nullptr) {
+        return false;
+    }
+    return xQueueSend(rawQueue_, &raw, 0) == pdTRUE;
 }
 
 bool Esp32Input::PushEvent(InputEvent ev) {
@@ -118,56 +181,29 @@ bool Esp32Input::PushEvent(InputEvent ev) {
     return xQueueSend(queue_, &ev, 0) == pdTRUE;
 }
 
-void Esp32Input::PollHardware(uint64_t nowMs) {
-    for (ButtonState& b : buttons_) {
-        if (b.gpio < 0) {
-            continue;
+void Esp32Input::PollHardware(uint64_t nowMs, core::events::HardwareEventTranslator& translator,
+                              core::events::SystemBus& bus) {
+    if (rawQueue_ != nullptr) {
+        core::events::RawHwEvent raw{};
+        while (xQueueReceive(rawQueue_, &raw, 0) == pdTRUE) {
+            translator.Ingest(raw, bus);
         }
-        const bool raw = (gpio_get_level(static_cast<gpio_num_t>(b.gpio)) == 0);
-        if (raw != b.lastRaw) {
-            b.lastRaw = raw;
-            b.rawChangedMs = nowMs;
-        }
-        if ((nowMs - b.rawChangedMs) >= kDebounceMs && raw != b.lastStable) {
-            b.lastStable = raw;
-            if (b.ignoreUntilRelease) {
-                if (!raw) {
-                    b.ignoreUntilRelease = false;
-                }
-                continue;
-            }
-            if (raw) {
-                b.pressedMs = nowMs;
-                b.longFired = false;
-            } else if (!b.longFired) {
-                PushEvent(b.shortEv);
-            }
-        }
-        if (!b.ignoreUntilRelease && b.lastStable && b.hasLong && !b.longFired &&
-            (nowMs - b.pressedMs) >= static_cast<uint64_t>(longPressMs_)) {
-            b.longFired = true;
-            PushEvent(b.longEv);
-        }
-    }
-    if (board::kHeadphoneDetectPin >= 0) {
-        const int lvl = gpio_get_level(static_cast<gpio_num_t>(board::kHeadphoneDetectPin));
-        headphonesConnected_ = board::kHeadphoneDetectActiveLow ? (lvl == 0) : (lvl != 0);
     }
 #if !PLAYER_BOARD_PROFILE_QEMU
     if (pcntUnit_ != nullptr) {
         int count = 0;
-        if (pcnt_unit_get_count(static_cast<pcnt_unit_handle_t>(pcntUnit_), &count) == ESP_OK) {
-            while (count - lastPcnt_ >= 2) {
-                PushEvent(InputEvent::RotateCW);
-                lastPcnt_ += 2;
-            }
-            while (lastPcnt_ - count >= 2) {
-                PushEvent(InputEvent::RotateCCW);
-                lastPcnt_ -= 2;
-            }
+        if (pcnt_unit_get_count(static_cast<pcnt_unit_handle_t>(pcntUnit_), &count) == ESP_OK &&
+            count != lastPcnt_) {
+            core::events::RawHwEvent rot{};
+            rot.source = core::events::RawHwSource::RotaryDelta;
+            rot.value = count - lastPcnt_;
+            rot.timestampMs = nowMs;
+            lastPcnt_ = count;
+            translator.Ingest(rot, bus);
         }
     }
 #endif
+    translator.Tick(nowMs, bus);
 }
 
 bool Esp32Input::PollEvent(InputEvent& out) {

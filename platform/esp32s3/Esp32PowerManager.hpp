@@ -36,6 +36,10 @@ public:
 
     void NotifyUserActivity() override;
     void Tick() override;
+    void SetExternalTelemetry(uint8_t batteryPercent, bool charging) {
+        cachedBatteryPct_ = (batteryPercent > 100U) ? 100U : batteryPercent;
+        cachedCharging_ = charging;
+    }
 
 private:
     IClock& clock_;

@@ -51,7 +51,8 @@ if (-not $NoSd) {
 Write-Host ("Host bridge (UART1 port {0}): clock synced to PC local time; audio={1}" -f $bridgePort, ($(if ($useAudio) { 'Windows winmm PCM' } else { 'OFF' })))
 Write-Host 'Click THIS console window to send keys (not the 320x240 SDL window):'
 Write-Host '  Arrows/j/k/w/s=scroll  e/Enter=select  E=long-select  b/q/Esc/Bksp=back  B=home'
-Write-Host '  Space=play/pause  [/]=prev/next  {/}=seek-/+  -/=/+=vol  p=sleep  P=off  d=SD  r=stats'
+Write-Host '  Space=play/pause  [/]=prev/next  {/}=seek-/+  -/=/+=vol  p=sleep  P=off'
+Write-Host '  h=headphones  c=charging  v=battery%  d=SD hot-plug  r=stats'
 try {
     wsl -d Ubuntu -- bash -c "stty -icanon -echo 2>/dev/null; $qemuBin -machine $machineArg -m 8M -drive file=$flashImg,if=mtd,format=raw $sdDriveArg $displayArg -serial stdio -serial tcp:127.0.0.1:$bridgePort,server,nowait -monitor none; stty sane 2>/dev/null"
 } finally {

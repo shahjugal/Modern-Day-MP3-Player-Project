@@ -43,6 +43,12 @@ Pass `-DPLAYER_BOARD_PROFILE_QEMU=OFF` to CMake (`idf.py -DPLAYER_BOARD_PROFILE_
 | Buttons | `kBtnSelectPin`..`kBtnPowerPin` | Active-low internal pull-ups; Power wakes EXT1 |
 | Telemetry | `kBatteryAdcPin`, `kChargeDetectPin`, `kHeadphoneDetectPin` | 100k/100k divider default |
 
+### Phase 7 Event Pipeline Notes
+- All GPIO buttons and detect pins (`kBtn*`, `kHeadphoneDetectPin`, `kChargeDetectPin`, `kSdCardDetectPin`) attach `IRAM_ATTR` `GPIO_INTR_ANYEDGE` ISRs in `Esp32Input::Initialize()` pushing POD `RawHwEvent` records via `xQueueSendFromISR()`.
+- Shared `HardwareEventTranslator` + `SystemBus` (`core/application/events/`) debounce, coalesce (rotary + battery), retain state (`SdState`, `PowerState`, `HeadphoneState`, `ClockState`), and dispatch in strict `Safety -> Service -> Ui` order on `UiTask` (Core 1).
+- SD removal uses two-phase ordering (`SdRemoving` closes FatFs/MP3 streams -> `Unmount()` -> `SdRemoved` notifies library/UI).
+- Large blur buffers use `platform::LargeVector` (`platform/interfaces/include/platform/LargeBuffer.hpp`), routing to `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT` on N16R8 with internal fallback.
+
 ## 3. Hardware Verification & Profiling Matrix
 
 | Scenario | SRAM Free / Total | PSRAM Free / Total | LVGL Frag % | CPU % | Frame ms/f | Audio Underruns | Current (mA) |

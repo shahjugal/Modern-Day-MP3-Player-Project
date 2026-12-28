@@ -15,6 +15,8 @@ else()
 endif()
 
 set(CORE_SRCS
+    "${ROOT}/core/application/events/HardwareEventTranslator.cpp"
+    "${ROOT}/core/application/events/SystemBus.cpp"
     "${ROOT}/core/application/logging/LogCapture.cpp"
     "${ROOT}/core/application/logging/RotatingFileLogSink.cpp"
     "${ROOT}/core/application/music/ArtworkPolicy.cpp"

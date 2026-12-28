@@ -28,6 +28,8 @@ public:
     void Unmount();
     bool IsMounted() const { return mounted_.load(std::memory_order_acquire); }
     void PollCardDetect();
+    // Non-mutating card-detect check so the caller can run two-phase SdRemoving -> Unmount.
+    bool PollCardDetectDesired(bool& outWantMounted) const;
     void SetReadOnlyOverride(bool ro) { readOnly_.store(ro, std::memory_order_relaxed); }
 
     StorageError ReadFile(const std::string& relative_path, std::vector<uint8_t>& out_bytes,

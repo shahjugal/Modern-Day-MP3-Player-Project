@@ -4,6 +4,8 @@
 #include <cmath>
 #include <vector>
 
+#include "platform/LargeBuffer.hpp"
+
 namespace player::presentation {
 namespace {
 
@@ -66,8 +68,9 @@ bool BlurRgb565RegionGaussian(const uint8_t* srcPixels, uint16_t srcW, uint16_t 
     const int32_t maxSx = static_cast<int32_t>(srcW) - 1;
     const int32_t maxSy = static_cast<int32_t>(srcH) - 1;
 
-    // Pass 1: Horizontal separable convolution over padded row span.
-    std::vector<RgbTriplet> horiz(static_cast<std::size_t>(padH) * static_cast<std::size_t>(w));
+    // Pass 1: Horizontal separable convolution over padded row span (PSRAM-preferred on ESP32-S3).
+    platform::LargeVector<RgbTriplet> horiz(static_cast<std::size_t>(padH) *
+                                            static_cast<std::size_t>(w));
     for (int32_t py = 0; py < padH; ++py) {
         const int32_t sy = std::clamp<int32_t>(padTop + py, 0, maxSy);
         const std::size_t rowOff = static_cast<std::size_t>(sy) * srcW;
