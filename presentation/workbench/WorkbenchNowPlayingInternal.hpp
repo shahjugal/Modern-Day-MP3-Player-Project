@@ -5,7 +5,14 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "workbench/WorkbenchImageBuffer.hpp"
 #include "workbench/WorkbenchNowPlayingScreen.hpp"
+
+namespace player::presentation {
+
+struct WorkbenchNowPlayingScreen::CoverStorage : WorkbenchImageBuffer {};
+
+}  // namespace player::presentation
 
 namespace player::presentation::wb_np {
 
@@ -138,6 +145,36 @@ inline lv_obj_t* MakeTransparentBox(lv_obj_t* parent, lv_flex_flow_t flow, int32
     lv_obj_set_flex_flow(box, flow);
     lv_obj_set_scrollable(box, false);
     return box;
+}
+
+inline uint32_t ScaleHex(uint32_t hex, uint32_t pct) {
+    const uint32_t r = std::min<uint32_t>(255U, (((hex >> 16U) & 0xFFU) * pct) / 100U);
+    const uint32_t g = std::min<uint32_t>(255U, (((hex >> 8U) & 0xFFU) * pct) / 100U);
+    const uint32_t b = std::min<uint32_t>(255U, ((hex & 0xFFU) * pct) / 100U);
+    return (r << 16U) | (g << 8U) | b;
+}
+
+inline void ScrimPairFor(core::NowPlayingLayout layout, uint8_t& outTop, uint8_t& outBot) {
+    switch (layout) {
+        case core::NowPlayingLayout::FloatingCapsule:
+            outTop = 185U;
+            outBot = 170U;
+            return;
+        case core::NowPlayingLayout::BottomDock:
+            outTop = 165U;
+            outBot = 232U;
+            return;
+        case core::NowPlayingLayout::Waveform:
+            outTop = 190U;
+            outBot = 185U;
+            return;
+        case core::NowPlayingLayout::VinylSplit:
+            outTop = 200U;
+            outBot = 200U;
+            return;
+    }
+    outTop = 175U;
+    outBot = 210U;
 }
 
 }  // namespace player::presentation::wb_np

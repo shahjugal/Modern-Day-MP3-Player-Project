@@ -47,6 +47,7 @@ set(PLAYER_PRESENTATION_UI_SRCS
     common/components/StatusBar.cpp
     common/fs/LvglStorageBridge.cpp
     common/navigation/Navigator.cpp
+    common/navigation/NavigatorLifecycle.cpp
     common/theme/Theme.cpp
     shell/AppRegistry.cpp
     shell/ShellHostController.cpp
@@ -60,6 +61,7 @@ set(PLAYER_PRESENTATION_UI_SRCS
     music/MusicMenuScreen.cpp
     music/MusicLibraryScreen.cpp
     music/MusicPresenter.cpp
+    music/MusicPresenterMedia.cpp
     music/ThumbnailCache.cpp
     music/NowPlayingScreen.cpp
     music/PlaylistPickerScreen.cpp
@@ -69,7 +71,9 @@ set(PLAYER_PRESENTATION_UI_SRCS
     music/layouts/NowPlayingStandardLayout.cpp
     music/layouts/NowPlayingWideLayout.cpp
     settings/SettingsPresenter.cpp
+    settings/SettingsPresenterTelemetry.cpp
     settings/SettingsScreen.cpp
+    settings/SettingsScreenDetails.cpp
     settings/layouts/SettingsQvgaLayout.cpp
     settings/layouts/SettingsCompactLayout.cpp
     settings/layouts/SettingsStandardLayout.cpp
@@ -79,25 +83,35 @@ set(PLAYER_PRESENTATION_UI_SRCS
     workbench/WorkbenchHomeLayouts.cpp
     workbench/WorkbenchHomeMedia.cpp
     workbench/WorkbenchHomeScreen.cpp
+    workbench/WorkbenchHomeTiles.cpp
     workbench/WorkbenchLoadingOverlay.cpp
     workbench/WorkbenchMediaIcons.cpp
+    workbench/WorkbenchMusicLibraryVirtual.cpp
     workbench/WorkbenchMusicListHelpers.cpp
     workbench/WorkbenchMusicListScreens.cpp
     workbench/WorkbenchMusicMenuScreen.cpp
     workbench/WorkbenchPlaylistPickerScreen.cpp
+    workbench/WorkbenchNowPlayingArtwork.cpp
+    workbench/WorkbenchNowPlayingControls.cpp
     workbench/WorkbenchNowPlayingLayouts.cpp
     workbench/WorkbenchNowPlayingOverlays.cpp
     workbench/WorkbenchNowPlayingScreen.cpp
     workbench/WorkbenchSettingsPanes.cpp
     workbench/WorkbenchSettingsScreen.cpp
+    workbench/WorkbenchSettingsActions.cpp
+    workbench/WorkbenchSettingsSystemPanes.cpp
     workbench/WorkbenchSlotPickerCarousel.cpp
     workbench/WorkbenchSlotPickerOverlay.cpp
     workbench/WorkbenchStatusBar.cpp
+    workbench/WorkbenchStatusBarState.cpp
     workbench/WorkbenchTheme.cpp
     workbench/WorkbenchToast.cpp
     workbench/WorkbenchVolumeHud.cpp
+    workbench/WorkbenchHardwareBanner.cpp
     workbench/WorkbenchWallpapers.cpp
     workbench/workout/WorkbenchBodyPartIcons.cpp
+    workbench/workout/WorkbenchWorkoutActiveRightPane.cpp
+    workbench/workout/WorkbenchWorkoutActiveRows.cpp
     workbench/workout/WorkbenchWorkoutActiveScreen.cpp
     workbench/workout/WorkbenchWorkoutExercisesScreen.cpp
     workbench/workout/WorkbenchWorkoutHistoryScreen.cpp
