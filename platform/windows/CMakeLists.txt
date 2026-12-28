@@ -1,6 +1,7 @@
 # Pure Win32/local-filesystem storage target with zero SDL2/LVGL dependencies.
 add_library(player_windows_storage STATIC
     LocalDirectoryStorage.cpp
+    LocalDirectoryStorageStreams.cpp
     WindowsInternalStorage.cpp
     WindowsRemovableStorage.cpp
 )

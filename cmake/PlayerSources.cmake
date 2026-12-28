@@ -10,18 +10,27 @@ set(PLAYER_CORE_SRCS
     application/music/FlacDecoder.cpp
     application/music/FlacParser.cpp
     application/music/Id3Parser.cpp
+    application/music/Id3TagHelpers.cpp
+    application/music/LibraryIndexSorter.cpp
     application/music/LibraryIndexStore.cpp
     application/music/LibraryIndexWriter.cpp
     application/music/Mp3Decoder.cpp
     application/music/MultiCodecDecoder.cpp
     application/music/MusicLibraryService.cpp
+    application/music/MusicLibraryState.cpp
     application/music/PlaybackService.cpp
+    application/music/PlaybackServiceEngine.cpp
+    application/settings/SettingsCodec.cpp
     application/settings/SettingsManager.cpp
+    application/workout/WorkoutDateTime.cpp
     application/workout/WorkoutDefaults.cpp
     application/workout/WorkoutJson.cpp
     application/workout/WorkoutService.cpp
+    application/workout/WorkoutServiceSession.cpp
     application/workout/WorkoutStore.cpp
     application/workout/WorkoutStoreCodec.cpp
+    application/workout/WorkoutStoreIndex.cpp
+    application/workout/WorkoutTransferImport.cpp
     application/workout/WorkoutTransferService.cpp
     src/App.cpp
     src/DisplayProfile.cpp
