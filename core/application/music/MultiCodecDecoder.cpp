@@ -5,7 +5,9 @@ namespace player::core {
 bool MultiCodecDecoder::Open(platform::IByteStream& stream) {
     Close();
     uint64_t pos = 0ULL;
-    if (stream.Seek(0, platform::SeekOrigin::Set, pos) != platform::StorageError::Ok) {
+    const platform::StorageError seekErr = stream.Seek(0, platform::SeekOrigin::Set, pos);
+    if (seekErr != platform::StorageError::Ok) {
+        last_error_ = seekErr;
         return false;
     }
     uint8_t magic[4]{};
@@ -13,6 +15,7 @@ bool MultiCodecDecoder::Open(platform::IByteStream& stream) {
     const platform::StorageError rErr = stream.Read(magic, sizeof(magic), got);
     stream.Seek(0, platform::SeekOrigin::Set, pos);
     if (rErr != platform::StorageError::Ok) {
+        last_error_ = rErr;
         return false;
     }
     const bool isFlac = (got == 4U && magic[0] == 'f' && magic[1] == 'L' &&
@@ -20,6 +23,7 @@ bool MultiCodecDecoder::Open(platform::IByteStream& stream) {
     platform::IAudioDecoder& chosen = isFlac ? static_cast<platform::IAudioDecoder&>(flac_)
                                              : static_cast<platform::IAudioDecoder&>(mp3_);
     if (!chosen.Open(stream)) {
+        last_error_ = chosen.LastStreamError();
         return false;
     }
     active_ = &chosen;
@@ -47,7 +51,7 @@ uint64_t MultiCodecDecoder::GetDurationMs() const {
 }
 
 platform::StorageError MultiCodecDecoder::LastStreamError() const {
-    return (active_ != nullptr) ? active_->LastStreamError() : platform::StorageError::Ok;
+    return (active_ != nullptr) ? active_->LastStreamError() : last_error_;
 }
 
 void MultiCodecDecoder::Close() {
@@ -55,6 +59,7 @@ void MultiCodecDecoder::Close() {
         active_->Close();
         active_ = nullptr;
     }
+    last_error_ = platform::StorageError::Ok;
 }
 
 }  // namespace player::core

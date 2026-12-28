@@ -65,10 +65,10 @@ inline void Apply(lv_obj_t* popup, lv_obj_t* screenRoot, const WorkbenchTheme& t
                 const int32_t srcW = static_cast<int32_t>(snap->header.w);
                 const int32_t srcH = static_cast<int32_t>(snap->header.h);
                 const int32_t stride = static_cast<int32_t>(snap->header.stride);
-                const int32_t cropX0 = std::clamp(area.x1 - r, 0, srcW - 1);
-                const int32_t cropY0 = std::clamp(area.y1 - r, 0, srcH - 1);
-                const int32_t cropX1 = std::clamp(area.x2 + r, 0, srcW - 1);
-                const int32_t cropY1 = std::clamp(area.y2 + r, 0, srcH - 1);
+                const int32_t cropX0 = std::clamp<int32_t>(area.x1 - r, 0, srcW - 1);
+                const int32_t cropY0 = std::clamp<int32_t>(area.y1 - r, 0, srcH - 1);
+                const int32_t cropX1 = std::clamp<int32_t>(area.x2 + r, 0, srcW - 1);
+                const int32_t cropY1 = std::clamp<int32_t>(area.y2 + r, 0, srcH - 1);
                 const int32_t cw = cropX1 - cropX0 + 1;
                 const int32_t ch = cropY1 - cropY0 + 1;
 

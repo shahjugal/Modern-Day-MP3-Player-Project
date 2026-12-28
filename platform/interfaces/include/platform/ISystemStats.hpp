@@ -21,6 +21,13 @@ struct SystemStats {
     bool hasProcessStats = false;
     bool hasGpu = false;
     uint8_t gpuUsagePercent = 0;
+    // ESP32-S3 live hardware profiling fields (populated when hasLiveHardwareStats == true).
+    uint32_t audioUnderruns = 0;
+    uint32_t audioPumpMaxUs = 0;
+    uint32_t uiTaskStackFreeBytes = 0;
+    uint32_t audioTaskStackFreeBytes = 0;
+    uint32_t ioTaskStackFreeBytes = 0;
+    const char* resetReason = "";
 };
 
 class ISystemStats {

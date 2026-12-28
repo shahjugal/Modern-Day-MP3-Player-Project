@@ -89,7 +89,7 @@ std::string FormatSessionCsvRows(const WorkoutSession& s, bool metric) {
         for (std::size_t idx = 0; idx < ex.sets.size(); ++idx) {
             const LoggedSet& st = ex.sets[idx];
             if (!st.completed) continue;
-            const double wVal = GramsToDisplay(std::max(0, st.weightG), metric);
+            const double wVal = GramsToDisplay(std::max<int32_t>(0, st.weightG), metric);
             out += titleStr + "," + startStr + "," + endStr + "," + descStr + "," + exTitle + "," +
                    superStr + "," + notesStr + "," + std::to_string(idx) + "," +
                    ToHevyString(st.type) + "," +

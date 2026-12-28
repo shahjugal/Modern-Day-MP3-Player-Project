@@ -520,71 +520,83 @@ LibraryStatus MusicLibraryService::ScanAndRebuildCache() {
 
 void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std::size_t depth,
                                                  std::vector<Track>& out_tracks) {
-    if (depth > kMaxScanDepth || out_tracks.size() >= kMaxTracks) {
-        return;
-    }
-    std::vector<platform::StorageEntry> entries;
-    if (sd_storage_.ListDirectory(rel_dir, entries) != platform::StorageError::Ok) {
-        return;
-    }
+    struct ScanFrame {
+        std::string dir;
+        std::size_t depth;
+    };
+    std::vector<ScanFrame> stack;
+    stack.push_back({rel_dir, depth});
 
-    std::vector<std::string> subdirs;
-    std::vector<platform::StorageEntry> mp3_files;
-    std::unordered_map<std::string, std::string> files_ci;
-    for (const platform::StorageEntry& entry : entries) {
-        if (IsIgnoredEntryName(entry.name)) {
+    while (!stack.empty() && out_tracks.size() < kMaxTracks) {
+        ScanFrame cur = std::move(stack.back());
+        stack.pop_back();
+        if (cur.depth > kMaxScanDepth) {
             continue;
         }
-        if (entry.is_directory) {
-            subdirs.push_back(entry.relative_path);
+        std::vector<platform::StorageEntry> entries;
+        if (sd_storage_.ListDirectory(cur.dir, entries) != platform::StorageError::Ok) {
             continue;
         }
-        files_ci[ToLowerAscii(entry.name)] = entry.relative_path;
-        if (HasExtensionCi(entry.name, ".mp3") || HasExtensionCi(entry.name, ".flac")) {
-            mp3_files.push_back(entry);
-        }
-    }
 
-    const std::string folder_cover =
-        FindFirstMatchingFile(files_ci, kCoverNames.data(), kCoverNames.size());
-    const std::string folder_gif =
-        FindFirstMatchingFile(files_ci, kFolderGifNames.data(), kFolderGifNames.size());
-
-    for (const platform::StorageEntry& mp3 : mp3_files) {
-        if (out_tracks.size() >= kMaxTracks) {
-            scan_capped_ = true;
-            return;
+        std::vector<std::string> subdirs;
+        std::vector<platform::StorageEntry> mp3_files;
+        std::unordered_map<std::string, std::string> files_ci;
+        for (const platform::StorageEntry& entry : entries) {
+            if (IsIgnoredEntryName(entry.name)) {
+                continue;
+            }
+            if (entry.is_directory) {
+                subdirs.push_back(entry.relative_path);
+                continue;
+            }
+            files_ci[ToLowerAscii(entry.name)] = entry.relative_path;
+            if (HasExtensionCi(entry.name, ".mp3") || HasExtensionCi(entry.name, ".flac")) {
+                mp3_files.push_back(entry);
+            }
         }
-        ParsedTrackTags tags;
-        const bool is_flac = HasExtensionCi(mp3.name, ".flac");
-        const bool parsed = is_flac ? FlacParser::ParseFile(sd_storage_, mp3.relative_path,
-                                                            mp3.size_bytes, tags)
-                                    : Id3Parser::ParseFile(sd_storage_, mp3.relative_path,
-                                                           mp3.size_bytes, tags);
-        if (!parsed) {
-            continue;
-        }
-        Track track;
-        track.id = ComputeTrackId(mp3.relative_path);
-        track.relative_path = mp3.relative_path;
-        track.title = std::move(tags.title);
-        track.artist = std::move(tags.artist);
-        track.album_artist =
-            !tags.album_artist.empty() ? std::move(tags.album_artist) : track.artist;
-        track.album = std::move(tags.album);
-        track.genre = std::move(tags.genre);
-        track.track_number = tags.track_number;
-        track.year = tags.year;
-        track.duration_ms = tags.duration_ms;
-        track.file_size_bytes = mp3.size_bytes;
-        track.cover_path = folder_cover;
-        track.gif_path = ResolveTrackGif(mp3.name, files_ci, folder_gif);
-        track.has_embedded_art = tags.has_embedded_art;
-        out_tracks.push_back(std::move(track));
-    }
 
-    for (const std::string& sub : subdirs) {
-        ScanDirectoryRecursive(sub, depth + 1, out_tracks);
+        const std::string folder_cover =
+            FindFirstMatchingFile(files_ci, kCoverNames.data(), kCoverNames.size());
+        const std::string folder_gif =
+            FindFirstMatchingFile(files_ci, kFolderGifNames.data(), kFolderGifNames.size());
+
+        for (const platform::StorageEntry& mp3 : mp3_files) {
+            if (out_tracks.size() >= kMaxTracks) {
+                scan_capped_ = true;
+                return;
+            }
+            ParsedTrackTags tags;
+            const bool is_flac = HasExtensionCi(mp3.name, ".flac");
+            const bool parsed = is_flac ? FlacParser::ParseFile(sd_storage_, mp3.relative_path,
+                                                                mp3.size_bytes, tags)
+                                        : Id3Parser::ParseFile(sd_storage_, mp3.relative_path,
+                                                               mp3.size_bytes, tags);
+            if (!parsed) {
+                continue;
+            }
+            Track track;
+            track.id = ComputeTrackId(mp3.relative_path);
+            track.relative_path = mp3.relative_path;
+            track.title = std::move(tags.title);
+            track.artist = std::move(tags.artist);
+            track.album_artist =
+                !tags.album_artist.empty() ? std::move(tags.album_artist) : track.artist;
+            track.album = std::move(tags.album);
+            track.genre = std::move(tags.genre);
+            track.track_number = tags.track_number;
+            track.year = tags.year;
+            track.duration_ms = tags.duration_ms;
+            track.file_size_bytes = mp3.size_bytes;
+            track.cover_path = folder_cover;
+            track.gif_path = ResolveTrackGif(mp3.name, files_ci, folder_gif);
+            track.has_embedded_art = tags.has_embedded_art;
+            out_tracks.push_back(std::move(track));
+        }
+
+        // Push in reverse so traversal order matches recursive DFS.
+        for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it) {
+            stack.push_back({std::move(*it), cur.depth + 1U});
+        }
     }
 }
 

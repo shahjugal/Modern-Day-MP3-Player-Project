@@ -1,0 +1,55 @@
+# Modern Player — ESP32-S3 (N16R8) sdkconfig defaults (ESP-IDF v5.4 LTS).
+CONFIG_IDF_TARGET="esp32s3"
+
+# Flash: 16 MB DIO, custom partition table with 4 MB LittleFS internal storage + coredump.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# PSRAM: 8 MB Octal @ 80 MHz; keep allocations <=16 KB in internal DMA-capable SRAM.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+
+# FreeRTOS: 1 kHz tick, larger main task stack for C++ startup/seeding, runtime stats, TWDT 5s.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+
+# Disable radios (offline player: saves >120 KB internal SRAM and battery).
+CONFIG_ESP_WIFI_ENABLED=n
+CONFIG_BT_ENABLED=n
+
+# Power management (DFS Light Sleep support when display off / audio paused).
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+
+# Embedded C++ flags (exceptions & RTTI off; guarded cleanly with __cpp_exceptions).
+CONFIG_COMPILER_CXX_EXCEPTIONS=n
+CONFIG_COMPILER_CXX_RTTI=n
+
+# FATFS long Unicode filenames + 512B sectors (microSD native; internal flash uses LittleFS,
+# so lowering WL sector size shrinks FF_MAX_SS 4096->512 and saves ~58 KB contiguous SRAM).
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255
+CONFIG_FATFS_SECTOR_512=y
+CONFIG_WL_SECTOR_SIZE_512=y
+
+# Core dump to flash partition for post-mortem debugging.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+
+# Console / logging.
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y

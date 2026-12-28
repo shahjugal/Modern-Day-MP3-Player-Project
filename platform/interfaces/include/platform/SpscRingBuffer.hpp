@@ -13,7 +13,8 @@ template <typename T>
 class SpscRingBuffer {
 public:
     explicit SpscRingBuffer(std::size_t capacity)
-        : buffer_(capacity + 1U), capacity_(capacity + 1U) {}
+        : buffer_(capacity == static_cast<std::size_t>(-1) ? 1U : capacity + 1U),
+          capacity_(capacity == static_cast<std::size_t>(-1) ? 1U : capacity + 1U) {}
 
     std::size_t Capacity() const { return capacity_ > 0U ? capacity_ - 1U : 0U; }
 

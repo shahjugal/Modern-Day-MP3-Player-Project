@@ -1165,7 +1165,7 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
         }
 
         const auto renderStart = std::chrono::steady_clock::now();
-        display.RenderTick();
+        const uint32_t nextWaitMs = display.RenderTickMs();
         const auto renderEnd = std::chrono::steady_clock::now();
         const double renderUs =
             std::chrono::duration<double, std::micro>(renderEnd - renderStart).count();
@@ -1217,6 +1217,7 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
         states.music.animatedArtworkEnabled =
             settingsManager.Get().animated_artwork_enabled && !batterySaverActive;
         states.music.displayAwake = power.IsDisplayOn();
+        wbBar.SetDisplayAwake(power.IsDisplayOn());
         uiCtx.wbTheme.SetAccent(uiCtx.settingsState.accent);
         activeBar->SetPlaying(states.music.isPlaying);
         activeBar->SetSdMounted(states.music.sdAvailable);
@@ -1260,6 +1261,8 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
             mix(static_cast<uint32_t>(app.State().displayProfile.width));
             mix(static_cast<uint32_t>(app.State().displayProfile.height));
             mix(static_cast<uint32_t>(settingsManager.Get().now_playing_layout));
+            mix(static_cast<uint32_t>(states.music.animatedArtworkEnabled ? 1U : 0U));
+            mix(static_cast<uint32_t>(states.music.displayAwake ? 1U : 0U));
             if (!isHome && states.music.HasAnyTracks()) {
                 mix(states.music.CurrentTrack().id);
             }
@@ -1287,7 +1290,7 @@ void RunEventLoop(player::platform::WindowsClock& clock, player::platform::Windo
             display.SetTitle(lastTitle);
         }
 
-        clock.SleepMs(5);
+        clock.SleepMs(std::clamp<uint32_t>(nextWaitMs, 1U, 5U));
     }
 }
 

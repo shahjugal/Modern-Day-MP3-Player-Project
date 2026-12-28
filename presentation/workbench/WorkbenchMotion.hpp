@@ -95,12 +95,12 @@ inline void ObjHeightExecCb(void* obj, int32_t v) {
 
 inline void ImageOpaExecCb(void* obj, int32_t v) {
     lv_obj_set_style_image_opa(static_cast<lv_obj_t*>(obj),
-                               static_cast<lv_opa_t>(std::clamp(v, 0, 255)), LV_PART_MAIN);
+                               static_cast<lv_opa_t>(std::clamp<int32_t>(v, 0, 255)), LV_PART_MAIN);
 }
 
 inline void TextOpaExecCb(void* obj, int32_t v) {
     lv_obj_set_style_text_opa(static_cast<lv_obj_t*>(obj),
-                              static_cast<lv_opa_t>(std::clamp(v, 0, 255)), LV_PART_MAIN);
+                              static_cast<lv_opa_t>(std::clamp<int32_t>(v, 0, 255)), LV_PART_MAIN);
 }
 
 inline void CancelTranslate(lv_obj_t* obj) {

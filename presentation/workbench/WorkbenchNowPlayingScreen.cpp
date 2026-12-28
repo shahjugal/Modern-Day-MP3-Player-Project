@@ -201,6 +201,13 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
     }
 
     ApplyArtworkAndBackdrop();
+    if (bgGif_ != nullptr) {
+        if (flipped_ || pickingPlaylist_) {
+            lv_gif_pause(bgGif_);
+        } else {
+            lv_gif_resume(bgGif_);
+        }
+    }
     UpdateDynamicTextAndStates();
     if (playBtn_ != nullptr && !flipped_ && !pickingPlaylist_) {
         for (std::size_t i = 0; i < focusables_.size(); ++i) {
@@ -1783,11 +1790,23 @@ bool WorkbenchNowPlayingScreen::LoadCoverIntoArtBox(const TrackInfo& tr,
     return true;
 }
 
+void WorkbenchNowPlayingScreen::OnHide() {
+    if (bgGif_ != nullptr) {
+        lv_gif_pause(bgGif_);
+    }
+}
+
+void WorkbenchNowPlayingScreen::OnShow() {
+    if (bgGif_ != nullptr && !flipped_ && !pickingPlaylist_) {
+        lv_gif_resume(bgGif_);
+    }
+}
+
 void WorkbenchNowPlayingScreen::ApplyArtworkAndBackdrop() {
     StopAmbientTimer();
     ClearArtwork();
     artAttempted_ = true;
-    if (state_.tracks.empty() || !state_.sdAvailable) {
+    if (!state_.HasAnyTracks() || !state_.sdAvailable) {
         lastTrackId_ = 0U;
         lastAlbum_.clear();
         lastCoverKey_.clear();

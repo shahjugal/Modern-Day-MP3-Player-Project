@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -86,6 +87,14 @@ public:
     // Returns true if audio samples were written or playback transitioned tracks.
     bool PumpOnce();
 
+    // Lock-free profiling stats for ESP32-S3 Developer Info (safe to poll from UI task).
+    uint32_t AudioPumpMaxUs() const { return max_pump_us_.load(std::memory_order_relaxed); }
+    uint32_t AudioPumpCalls() const { return pump_calls_.load(std::memory_order_relaxed); }
+    void ResetAudioPumpStats() {
+        max_pump_us_.store(0U, std::memory_order_relaxed);
+        pump_calls_.store(0U, std::memory_order_relaxed);
+    }
+
     PlaybackSnapshot GetSnapshot() const;
 
 private:
@@ -139,6 +148,8 @@ private:
 
     VolumeChangedCallback on_volume_changed_;
     std::mt19937 rng_;
+    std::atomic<uint32_t> max_pump_us_{0U};
+    std::atomic<uint32_t> pump_calls_{0U};
 };
 
 }  // namespace player::core

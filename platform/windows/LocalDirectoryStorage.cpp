@@ -436,7 +436,7 @@ namespace {
 // removal cuts off active audio decoding immediately.
 class StorageReadStream final : public IByteStream {
 public:
-    static constexpr std::size_t kBufferBytes = 16U * 1024U;
+    static constexpr std::size_t kBufferBytes = 64U * 1024U;
 
     StorageReadStream(const LocalDirectoryStorage& owner, std::string norm_rel, uint64_t file_size)
         : owner_(owner), norm_rel_(std::move(norm_rel)), size_(file_size) {}

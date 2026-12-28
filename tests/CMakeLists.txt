@@ -8,6 +8,7 @@ add_executable(player_unit_tests
     unit/MusicLibraryTest.cpp
     unit/MusicViewStateTest.cpp
     unit/NavigationStackTest.cpp
+    unit/PcmMixerTest.cpp
     unit/PlaybackServiceTest.cpp
     unit/SettingsManagerTest.cpp
     unit/SettingsViewStateTest.cpp

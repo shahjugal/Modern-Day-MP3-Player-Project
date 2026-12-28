@@ -83,7 +83,7 @@ inline int32_t DisplayToGrams(double value, bool metric) {
 
 // Steps in the active display unit (x10 tenths) so kg/lb increments never accumulate rounding drift.
 inline int32_t StepWeightG(int32_t weightG, bool metric, int stepDeltaX10) {
-    const double dispX10 = GramsToDisplay(std::max(0, weightG), metric) * 10.0;
+    const double dispX10 = GramsToDisplay(std::max<int32_t>(0, weightG), metric) * 10.0;
     const long long curX10 = std::llround(dispX10);
     const long long nextX10 = std::max<long long>(0LL, curX10 + stepDeltaX10);
     return DisplayToGrams(static_cast<double>(nextX10) / 10.0, metric);
@@ -128,7 +128,7 @@ inline std::string FormatDecimalClean(double value, int maxDecimals) {
 }
 
 inline std::string FormatWeight(int32_t weightG, bool metric, ExerciseType type) {
-    const int32_t safeG = std::max(0, weightG);
+    const int32_t safeG = std::max<int32_t>(0, weightG);
     if (safeG == 0 && (type == ExerciseType::BodyweightReps ||
                        type == ExerciseType::WeightedBodyweight ||
                        type == ExerciseType::AssistedBodyweight)) {
@@ -163,7 +163,7 @@ inline uint64_t ComputeWorkingVolumeG(ExerciseType type, const LoggedSet& set) {
     if (type == ExerciseType::BodyweightReps && set.weightG <= 0) {
         return 0U;
     }
-    const uint64_t wg = static_cast<uint64_t>(std::max(0, set.weightG));
+    const uint64_t wg = static_cast<uint64_t>(std::max<int32_t>(0, set.weightG));
     return wg * static_cast<uint64_t>(set.reps);
 }
 
@@ -189,7 +189,7 @@ inline void EvaluateSetPrs(ExerciseType type, LoggedSet& set, const ExercisePr& 
         return;
     }
     if (type == ExerciseType::AssistedBodyweight) {
-        const int32_t assistG = std::max(0, set.weightG);
+        const int32_t assistG = std::max<int32_t>(0, set.weightG);
         if (pr.lowestAssistG < 0) {
             set.isPrWeight = true;
             set.isPrReps = (set.reps > pr.bestReps);
@@ -207,7 +207,7 @@ inline void EvaluateSetPrs(ExerciseType type, LoggedSet& set, const ExercisePr& 
         set.isPrReps = (set.reps > pr.bestReps);
         return;
     }
-    const int32_t wg = std::max(0, set.weightG);
+    const int32_t wg = std::max<int32_t>(0, set.weightG);
     const int32_t est1Rm = Estimate1RmG(wg, set.reps);
     const uint64_t vol = ComputeWorkingVolumeG(type, set);
     if (wg > pr.bestWeightG) {
@@ -230,7 +230,7 @@ inline void ApplySetToPr(ExerciseType type, const LoggedSet& set, ExercisePr& pr
         return;
     }
     if (type == ExerciseType::AssistedBodyweight) {
-        const int32_t assistG = std::max(0, set.weightG);
+        const int32_t assistG = std::max<int32_t>(0, set.weightG);
         if (pr.lowestAssistG < 0 || assistG < pr.lowestAssistG) {
             pr.lowestAssistG = assistG;
             pr.bestReps = std::max(pr.bestReps, set.reps);
@@ -243,7 +243,7 @@ inline void ApplySetToPr(ExerciseType type, const LoggedSet& set, ExercisePr& pr
         pr.bestReps = std::max(pr.bestReps, set.reps);
         return;
     }
-    const int32_t wg = std::max(0, set.weightG);
+    const int32_t wg = std::max<int32_t>(0, set.weightG);
     const int32_t est1Rm = Estimate1RmG(wg, set.reps);
     const uint64_t vol = ComputeWorkingVolumeG(type, set);
     if (wg >= pr.bestWeightG && set.reps > pr.bestReps) {

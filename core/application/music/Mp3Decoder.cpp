@@ -4,12 +4,17 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 #ifdef _MSC_VER
 #pragma warning(push, 0)
 #endif
 #define DR_MP3_NO_STDIO
+#ifdef ESP_PLATFORM
+#define DRMP3_DATA_CHUNK_SIZE 4096
+#else
 #define DRMP3_DATA_CHUNK_SIZE 16384
+#endif
 #define DR_MP3_IMPLEMENTATION
 #include "dr_mp3.h"
 #ifdef _MSC_VER
@@ -57,7 +62,7 @@ uint64_t EstimateDurationMsFromFirstFrame(platform::IByteStream& stream, uint64_
         return 0ULL;
     }
 
-    std::array<uint8_t, kDurationProbeBytes> probe{};
+    std::vector<uint8_t> probe(kDurationProbeBytes);
     std::size_t got = 0;
     const platform::StorageError err = stream.Read(probe.data(), probe.size(), got);
     stream.Seek(static_cast<int64_t>(saved_pos), platform::SeekOrigin::Set, moved);

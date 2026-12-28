@@ -26,6 +26,7 @@ private:
     Mp3Decoder mp3_;
     FlacDecoder flac_;
     platform::IAudioDecoder* active_ = nullptr;
+    platform::StorageError last_error_ = platform::StorageError::Ok;
 };
 
 }  // namespace player::core

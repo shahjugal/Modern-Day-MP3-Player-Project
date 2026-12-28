@@ -1,0 +1,1163 @@
+#include <lvgl.h>
+#include <sys/select.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <ctime>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "BootDiagnostics.hpp"
+#include "Esp32Clock.hpp"
+#include "Esp32Display.hpp"
+#include "Esp32I2sAudio.hpp"
+#include "Esp32Input.hpp"
+#include "Esp32InternalStorage.hpp"
+#include "Esp32PowerManager.hpp"
+#include "Esp32RemovableStorage.hpp"
+#include "Esp32SystemStats.hpp"
+#include "application/logging/LogCapture.hpp"
+#include "application/logging/RotatingFileLogSink.hpp"
+#include "application/music/MultiCodecDecoder.hpp"
+#include "application/music/MusicLibraryService.hpp"
+#include "application/music/PlaybackService.hpp"
+#include "application/settings/SettingsManager.hpp"
+#include "application/workout/WorkoutService.hpp"
+#include "application/workout/WorkoutStore.hpp"
+#include "application/workout/WorkoutTransferService.hpp"
+#include "apps/MusicAppModule.hpp"
+#include "apps/SettingsAppModule.hpp"
+#include "apps/WorkoutAppModule.hpp"
+#include "board_config.hpp"
+#include "soc/uart_reg.h"
+#include "common/components/StatusBar.hpp"
+#include "common/fs/LvglStorageBridge.hpp"
+#include "common/navigation/Navigator.hpp"
+#include "common/theme/Theme.hpp"
+#include "core/App.hpp"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_task_wdt.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "home/HomeScreen.hpp"
+#include "music/MusicPresenter.hpp"
+#include "music/MusicViewState.hpp"
+#include "nvs_flash.h"
+#include "settings/ISettingsObserver.hpp"
+#include "settings/SettingsPresenter.hpp"
+#include "settings/SettingsViewState.hpp"
+#include "shell/AppRegistry.hpp"
+#include "shell/SystemSlotProviders.hpp"
+#include "workbench/UiScreenFactory.hpp"
+#include "workbench/WorkbenchHomeScreen.hpp"
+#include "workbench/WorkbenchLoadingOverlay.hpp"
+#include "workbench/WorkbenchMotion.hpp"
+#include "workbench/WorkbenchStatusBar.hpp"
+#include "workbench/WorkbenchTheme.hpp"
+#include "workbench/WorkbenchToast.hpp"
+#include "workbench/WorkbenchUiFeedback.hpp"
+#include "workbench/WorkbenchVolumeHud.hpp"
+#include "workbench/workout/WorkbenchWorkoutScreens.hpp"
+#include "workout/WorkoutViewState.hpp"
+
+namespace {
+
+using namespace player;
+using namespace player::platform;
+using namespace player::presentation;
+
+constexpr const char* kTag = "ModernPlayer";
+
+enum class IoCmd : uint8_t {
+    ExportLogs,
+};
+
+core::LogTimestamp MakeLogTimestamp();
+
+std::string GetSlotProviderId(const core::UserSettings& s, HomeSlotKey key) {
+    switch (key) {
+        case HomeSlotKey::PillWide0: return s.home_slot_pill_wide_0;
+        case HomeSlotKey::WidgetLarge0: return s.home_slot_widget_large_0;
+        case HomeSlotKey::WidgetMedium0: return s.home_slot_widget_medium_0;
+        case HomeSlotKey::PillSmall0: return s.home_slot_pill_small_0;
+        case HomeSlotKey::PillSmall1: return s.home_slot_pill_small_1;
+    }
+    return {};
+}
+
+void SetSlotProviderId(core::UserSettings& s, HomeSlotKey key, const std::string& id) {
+    switch (key) {
+        case HomeSlotKey::PillWide0: s.home_slot_pill_wide_0 = id; break;
+        case HomeSlotKey::WidgetLarge0: s.home_slot_widget_large_0 = id; break;
+        case HomeSlotKey::WidgetMedium0: s.home_slot_widget_medium_0 = id; break;
+        case HomeSlotKey::PillSmall0: s.home_slot_pill_small_0 = id; break;
+        case HomeSlotKey::PillSmall1: s.home_slot_pill_small_1 = id; break;
+    }
+}
+
+struct FirmwareContext {
+    Esp32Clock clock;
+    Esp32Display display{board::kDisplayWidth, board::kDisplayHeight};
+    Esp32Input input;
+    Esp32PowerManager power{clock, display};
+    Esp32InternalStorage internalStorage{board::kInternalMountPoint, board::kInternalPartitionLabel};
+    Esp32RemovableStorage sdStorage{board::kSdMountPoint};
+    // QEMU esp32s3 has no emulated Octal PSRAM (~336 KB SRAM total); use a compact audio ring.
+    Esp32I2sAudio audioOutput{PLAYER_BOARD_PROFILE_QEMU ? 4096U : Esp32I2sAudio::kDefaultRingSamples};
+    Esp32SystemStats sysStats;
+
+    core::LogCapture logCapture{&MakeLogTimestamp};
+    std::unique_ptr<core::RotatingFileLogSink> fileSink;
+    std::unique_ptr<core::SettingsManager> settingsManager;
+    std::unique_ptr<core::MusicLibraryService> musicLibrary;
+    core::MultiCodecDecoder decoder;
+    std::unique_ptr<core::PlaybackService> playback;
+    std::unique_ptr<core::WorkoutStore> workoutStore;
+    std::unique_ptr<core::WorkoutTransferService> workoutTransfer;
+    std::unique_ptr<core::WorkoutService> workoutService;
+
+    BootDiagReport bootDiag{};
+    QueueHandle_t ioQueue = nullptr;
+    TaskHandle_t uiTaskHandle = nullptr;
+    TaskHandle_t audioTaskHandle = nullptr;
+    TaskHandle_t ioTaskHandle = nullptr;
+    std::atomic<bool> shutdownRequested{false};
+    std::atomic<bool> toggleSdRequested{false};
+    std::atomic<bool> rebuildCacheRequested{false};
+    std::atomic<bool> audioTaskExited{false};
+    std::atomic<bool> ioTaskExited{false};
+};
+
+void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
+                                  core::WorkoutService& workoutService) {
+    core::WorkoutPrefs prefs{};
+    prefs.defaultRestSec = cfg.workout_rest_seconds;
+    prefs.restAdjustStepSec = cfg.workout_rest_adjust_step_sec;
+    prefs.useMetricUnits = cfg.workout_unit_metric;
+    prefs.preferCsvExport = (cfg.workout_export_format == core::WorkoutExportFormat::Csv);
+    prefs.autoStartRest = cfg.workout_auto_start_rest;
+    prefs.restCuesEnabled = cfg.workout_rest_cues_enabled;
+    prefs.weightStepKgX10 = cfg.workout_weight_step_kg_x10;
+    prefs.weightStepLbX10 = cfg.workout_weight_step_lb_x10;
+    workoutService.SetPrefs(prefs);
+}
+
+int16_t GetLocalUtcOffsetMinutes() {
+    const std::time_t now = std::time(nullptr);
+    if (now <= 1700000000) {
+        return 0;
+    }
+    struct tm localTm{};
+    struct tm utcTm{};
+    if (localtime_r(&now, &localTm) == nullptr || gmtime_r(&now, &utcTm) == nullptr) {
+        return 0;
+    }
+    const int64_t localDay = core::DaysFromCivil(localTm.tm_year + 1900,
+                                                 static_cast<unsigned>(localTm.tm_mon + 1),
+                                                 static_cast<unsigned>(localTm.tm_mday));
+    const int64_t utcDay = core::DaysFromCivil(utcTm.tm_year + 1900,
+                                               static_cast<unsigned>(utcTm.tm_mon + 1),
+                                               static_cast<unsigned>(utcTm.tm_mday));
+    const int64_t localMin = localDay * 1440LL + localTm.tm_hour * 60LL + localTm.tm_min;
+    const int64_t utcMin = utcDay * 1440LL + utcTm.tm_hour * 60LL + utcTm.tm_min;
+    return static_cast<int16_t>(std::clamp<int64_t>(localMin - utcMin, -840LL, 840LL));
+}
+
+core::WallClockTime MakeUtcWallClock() {
+    core::WallClockTime wt{};
+    const std::time_t now = std::time(nullptr);
+    if (now > 1700000000) {
+        wt.epochSecUtc = static_cast<uint64_t>(now);
+        wt.hasWallClock = true;
+    }
+    return wt;
+}
+
+core::LogTimestamp MakeLogTimestamp() {
+    core::LogTimestamp ts{};
+    const std::time_t now = std::time(nullptr);
+    if (now > 1700000000) {
+        struct tm utc{};
+        gmtime_r(&now, &utc);
+        ts.hasWallClock = true;
+        ts.year = static_cast<uint16_t>(utc.tm_year + 1900);
+        ts.month = static_cast<uint8_t>(utc.tm_mon + 1);
+        ts.day = static_cast<uint8_t>(utc.tm_mday);
+        ts.hour = static_cast<uint8_t>(utc.tm_hour);
+        ts.minute = static_cast<uint8_t>(utc.tm_min);
+        ts.second = static_cast<uint8_t>(utc.tm_sec);
+    }
+    return ts;
+}
+
+std::string FormatClockText(bool is24h) {
+    const std::time_t now = std::time(nullptr);
+    if (now <= 1700000000) {
+        return "--:--";
+    }
+    struct tm lt{};
+    localtime_r(&now, &lt);
+    char buf[16]{};
+    const int hour = is24h ? lt.tm_hour : ((lt.tm_hour % 12 == 0) ? 12 : (lt.tm_hour % 12));
+    std::snprintf(buf, sizeof(buf), is24h ? "%02d:%02d" : "%d:%02d", hour, lt.tm_min);
+    return buf;
+}
+
+void RegisterTaskWdt() {
+    esp_task_wdt_add(nullptr);
+}
+
+#if PLAYER_BOARD_PROFILE_QEMU
+void PollQemuConsoleKeys(FirmwareContext& ctx) {
+    Esp32Input& input = ctx.input;
+    Esp32SystemStats& stats = ctx.sysStats;
+    static bool s_prevWasCr = false;
+    int guard = 0;
+    while ((REG_READ(UART_STATUS_REG(0)) & UART_RXFIFO_CNT_M) > 0U && guard < 32) {
+        ++guard;
+        const uint8_t byte = static_cast<uint8_t>(REG_READ(UART_FIFO_REG(0)) & 0xFFU);
+        const char ch = static_cast<char>(byte);
+        if (ch == '\n' && s_prevWasCr) {
+            s_prevWasCr = false;
+            continue;
+        }
+        s_prevWasCr = (ch == '\r');
+        const char printable = (ch >= 32 && ch < 127) ? ch : '.';
+        ESP_LOGI(kTag, "QEMU key: 0x%02x ('%c')", static_cast<unsigned>(byte), printable);
+        switch (ch) {
+            case 'j':
+            case 's': input.PushEvent(InputEvent::RotateCW); break;
+            case 'k':
+            case 'w': input.PushEvent(InputEvent::RotateCCW); break;
+            case 'e':
+            case '\n':
+            case '\r': input.PushEvent(InputEvent::Select); break;
+            case 'E': input.PushEvent(InputEvent::SelectLong); break;
+            case 'b':
+            case 'q': input.PushEvent(InputEvent::Back); break;
+            case 'B': input.PushEvent(InputEvent::BackLong); break;
+            case ' ': input.PushEvent(InputEvent::PlayPause); break;
+            case '[': input.PushEvent(InputEvent::Prev); break;
+            case ']': input.PushEvent(InputEvent::Next); break;
+            case '-': input.PushEvent(InputEvent::VolDown); break;
+            case '=': input.PushEvent(InputEvent::VolUp); break;
+            case 'p': input.PushEvent(InputEvent::PowerShort); break;
+            case 'P': input.PushEvent(InputEvent::PowerLong); break;
+            case 'd': ctx.toggleSdRequested.store(true, std::memory_order_release); break;
+            case 'r': {
+                const SystemStats s = stats.Sample();
+                ESP_LOGI(kTag,
+                         "STAT | Reset=%s | SRAM=%u/%uKB | PSRAM=%u/%uKB | CPU=%u%% | "
+                         "Underruns=%u | PumpMax=%uus | StackFree UI=%uB Aud=%uB IO=%uB",
+                         s.resetReason,
+                         static_cast<unsigned>(s.internalRamUsedBytes / 1024U),
+                         static_cast<unsigned>(s.internalRamTotalBytes / 1024U),
+                         static_cast<unsigned>(s.psramUsedBytes / 1024U),
+                         static_cast<unsigned>(s.psramTotalBytes / 1024U),
+                         static_cast<unsigned>(s.cpuUsagePercent),
+                         static_cast<unsigned>(s.audioUnderruns),
+                         static_cast<unsigned>(s.audioPumpMaxUs),
+                         static_cast<unsigned>(s.uiTaskStackFreeBytes),
+                         static_cast<unsigned>(s.audioTaskStackFreeBytes),
+                         static_cast<unsigned>(s.ioTaskStackFreeBytes));
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+#endif
+
+// Core 0 (prio 6): real-time audio decode + I2S DMA feeding + TWDT heartbeat.
+void AudioPumpTask(void* arg) {
+    auto* ctx = static_cast<FirmwareContext*>(arg);
+    ctx->sysStats.SetAudioTaskHandle(xTaskGetCurrentTaskHandle());
+    RegisterTaskWdt();
+    while (!ctx->shutdownRequested.load(std::memory_order_acquire)) {
+        if (ctx->playback) {
+            ctx->playback->PumpOnce();
+            ctx->sysStats.SetAudioPumpMaxUs(ctx->playback->AudioPumpMaxUs());
+        }
+        ctx->audioOutput.PumpDmaChunk();
+        esp_task_wdt_reset();
+    }
+    ctx->audioOutput.PowerDownForSleep();
+    ctx->sysStats.ClearAudioTaskHandle();
+    ctx->audioTaskExited.store(true, std::memory_order_release);
+    esp_task_wdt_delete(nullptr);
+    vTaskDelete(nullptr);
+}
+
+// Core 0 (prio 2): blocking SD/LittleFS log export isolated from UI.
+void BackgroundIoTask(void* arg) {
+    auto* ctx = static_cast<FirmwareContext*>(arg);
+    ctx->sysStats.SetIoTaskHandle(xTaskGetCurrentTaskHandle());
+    RegisterTaskWdt();
+    IoCmd cmd{};
+    while (!ctx->shutdownRequested.load(std::memory_order_acquire)) {
+        if (ctx->ioQueue != nullptr &&
+            xQueueReceive(ctx->ioQueue, &cmd, pdMS_TO_TICKS(250)) == pdTRUE) {
+            if (cmd == IoCmd::ExportLogs && ctx->fileSink) {
+                const auto res = ctx->fileSink->ExportClosedHours(ctx->sdStorage);
+                ESP_LOGI(kTag, "Log export: %s (%u files)", ToString(res.error),
+                         static_cast<unsigned>(res.exportedFiles));
+            }
+        } else if (ctx->ioQueue == nullptr) {
+            vTaskDelay(pdMS_TO_TICKS(250));
+        }
+        esp_task_wdt_reset();
+    }
+    ctx->sysStats.ClearIoTaskHandle();
+    ctx->ioTaskExited.store(true, std::memory_order_release);
+    esp_task_wdt_delete(nullptr);
+    vTaskDelete(nullptr);
+}
+
+// Core 1 (prio 4): sole owner of LVGL (LV_OS_NONE), Navigator, input, power policy & profiling.
+void UiTask(void* arg) {
+    auto* ctx = static_cast<FirmwareContext*>(arg);
+    ctx->sysStats.SetUiTaskHandle(xTaskGetCurrentTaskHandle());
+    RegisterTaskWdt();
+
+    if (!ctx->display.Initialize()) {
+        ESP_LOGE(kTag, "Display initialization failed; aborting UI task");
+        ctx->sysStats.ClearUiTaskHandle();
+        esp_task_wdt_delete(nullptr);
+        vTaskDelete(nullptr);
+        return;
+    }
+    ctx->input.Initialize();
+#if PLAYER_BOARD_PROFILE_QEMU
+    ESP_LOGI(kTag, "QEMU UART0 FIFO poller ready (j/k/e/b/Space/[/]/-+=/p/r)");
+#endif
+    ctx->power.ConfigurePowerManagement();
+
+    {
+    LvglStorageBridge sdBridge(ctx->sdStorage);
+    sdBridge.Register();
+
+    core::App app(ctx->clock, ctx->display);
+    app.ApplyDisplayPreset(board::kDisplayWidth, board::kDisplayHeight);
+
+    Theme classicTheme(app.State().displayProfile.layoutClass, core::AccentColor::Cyan);
+    WorkbenchTheme wbTheme(app.State().displayProfile.layoutClass, core::AccentColor::Cyan);
+
+    lv_obj_t* screen = lv_screen_active();
+    lv_obj_add_style(screen, classicTheme.ScreenRoot(), LV_PART_MAIN);
+    lv_obj_set_scrollable(screen, false);
+
+    lv_obj_t* root = lv_obj_create(screen);
+    lv_obj_set_size(root, LV_PCT(100), LV_PCT(100));
+    lv_obj_add_style(root, classicTheme.ScreenRoot(), LV_PART_MAIN);
+    lv_obj_set_style_pad_row(root, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(root, false);
+
+    StatusBar classicBar(root, classicTheme, app.State().displayProfile);
+    WorkbenchStatusBar wbBar(root, wbTheme, app.State().displayProfile);
+
+    lv_obj_t* contentHost = lv_obj_create(root);
+    lv_obj_set_width(contentHost, LV_PCT(100));
+    lv_obj_set_flex_grow(contentHost, 1);
+    lv_obj_add_style(contentHost, classicTheme.ScreenRoot(), LV_PART_MAIN);
+    lv_obj_set_style_clip_corner(contentHost, true, LV_PART_MAIN);
+    lv_obj_set_scrollable(contentHost, false);
+
+    WorkbenchToast toast(screen, wbTheme);
+    WorkbenchVolumeHud volHud(screen, wbTheme);
+    WorkbenchLoadingOverlay loadingOverlay(screen, wbTheme);
+
+    MusicViewState musicState;
+    WorkoutViewState workoutState;
+    SettingsViewState settingsState;
+    MusicPresenter musicPresenter(*ctx->musicLibrary, *ctx->playback, ctx->sdStorage, musicState);
+    const core::LibraryStatus libStatus = musicPresenter.Initialize();
+    ESP_LOGI(kTag, "MUSIC_LIB: status=%s tracks=%u sd=%d", core::ToString(libStatus),
+             static_cast<unsigned>(musicPresenter.TotalTrackCount()),
+             ctx->sdStorage.IsMounted() ? 1 : 0);
+    SettingsPresenter settingsPresenter(*ctx->settingsManager, ctx->power, ctx->internalStorage,
+                                        ctx->sdStorage, app, classicTheme, musicState,
+                                        settingsState);
+    settingsPresenter.SetSystemStats(&ctx->sysStats);
+    settingsPresenter.ApplyLoadedSettings();
+
+    const core::UserSettings& loaded = ctx->settingsManager->Get();
+    const bool hasPsram = (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0U);
+    wbTheme.SetAccent(loaded.accent);
+    wbTheme.SetSurfaceStyle(ctx->bootDiag.safeModeRecommended ? core::SurfaceStyle::Solid
+                                                              : loaded.surface_style);
+    wbTheme.SetColorMode(loaded.color_mode);
+    wbTheme.SetStatusBarStyle(loaded.status_bar_style);
+    wbTheme.SetLargeText(loaded.large_text);
+    wbBar.SetAppearance(loaded.status_bar_style, loaded.status_bar_tint);
+    wbBar.SetStatusVisibility(loaded.show_status_battery_pct, loaded.show_status_sd,
+                              loaded.show_status_volume);
+    wbBar.RefreshThemeColors();
+    if (ctx->bootDiag.safeModeRecommended || !hasPsram) {
+        musicState.animatedArtworkEnabled = false;
+    }
+    musicState.displayAwake = ctx->power.IsDisplayOn();
+    wbBar.SetDisplayAwake(ctx->power.IsDisplayOn());
+    SyncWorkoutPrefsFromSettings(loaded, *ctx->workoutService);
+
+    bool useModern = (loaded.ui_style == core::UiStyle::Modern) &&
+                     !ctx->bootDiag.safeModeRecommended;
+    bool styleSwitchPending = false;
+    core::UiStyle requestedUiStyle = useModern ? core::UiStyle::Modern : core::UiStyle::Classic;
+    classicBar.SetVisible(!useModern);
+    wbBar.SetVisible(useModern);
+
+    UiFactoryContext uiCtx{useModern ? core::UiStyle::Modern : core::UiStyle::Classic,
+                           app,
+                           classicTheme,
+                           wbTheme,
+                           toast,
+                           musicState,
+                           workoutState,
+                           settingsState,
+                           musicPresenter,
+                           settingsPresenter};
+    uiCtx.loadingOverlay = &loadingOverlay;
+    uiCtx.getLocalTzOffsetMin = &GetLocalUtcOffsetMinutes;
+    uiCtx.onExportLogs = [ctx]() {
+        if (ctx->ioQueue != nullptr) {
+            const IoCmd cmd = IoCmd::ExportLogs;
+            xQueueSend(ctx->ioQueue, &cmd, 0);
+        }
+    };
+    uiCtx.onRebuildCache = [ctx]() {
+        ctx->rebuildCacheRequested.store(true, std::memory_order_release);
+    };
+    uiCtx.onClearCache = [ctx, &toast]() {
+        const auto err = ctx->musicLibrary->ClearCache();
+        toast.Show(err == StorageError::Ok ? "Cache cleared" : ToString(err),
+                   err == StorageError::Ok ? ToastKind::Success : ToastKind::Error);
+    };
+    uiCtx.onClearLogs = [ctx, &toast]() {
+        if (ctx->fileSink) {
+            ctx->fileSink->ClearLogs();
+            toast.Show("Logs cleared", ToastKind::Success);
+        }
+    };
+
+    AppRegistry registry;
+    MediaSessionRouter mediaRouter;
+    IStatusBar* activeBar =
+        useModern ? static_cast<IStatusBar*>(&wbBar) : static_cast<IStatusBar*>(&classicBar);
+    Navigator navigator(app, ctx->input, classicTheme, *activeBar, contentHost);
+    motion::SetEnabled(useModern && !loaded.reduce_motion);
+    navigator.SetAnimationsEnabled(useModern && !loaded.reduce_motion);
+    navigator.SetErrorCallback([ctx, &toast](const std::string& msg) {
+        ctx->logCapture.Error("UI.Recovery", msg);
+        toast.Show("Recovered from screen error", ToastKind::Error);
+    });
+
+    struct FirmwareSettingsObserver final : ISettingsObserver {
+        FirmwareContext& ctx;
+        WorkbenchTheme& wbTheme;
+        Theme& classicTheme;
+        WorkbenchStatusBar& wbBar;
+        StatusBar& classicBar;
+        WorkbenchToast& toast;
+        Navigator& navigator;
+        MusicViewState& musicState;
+        bool hasPsram;
+        bool& useModern;
+        bool& styleSwitchPending;
+        core::UiStyle& requestedUiStyle;
+
+        FirmwareSettingsObserver(FirmwareContext& c, WorkbenchTheme& wt, Theme& ct,
+                                 WorkbenchStatusBar& wb, StatusBar& cb, WorkbenchToast& t,
+                                 Navigator& n, MusicViewState& ms, bool psram, bool& modern,
+                                 bool& switchPending, core::UiStyle& nextStyle)
+            : ctx(c),
+              wbTheme(wt),
+              classicTheme(ct),
+              wbBar(wb),
+              classicBar(cb),
+              toast(t),
+              navigator(n),
+              musicState(ms),
+              hasPsram(psram),
+              useModern(modern),
+              styleSwitchPending(switchPending),
+              requestedUiStyle(nextStyle) {}
+
+        void OnVolumeApplied(uint8_t volume) override { ctx.audioOutput.SetVolume(volume); }
+        void OnUiStyleChanged(core::UiStyle nextStyle) override {
+            requestedUiStyle = ctx.bootDiag.safeModeRecommended ? core::UiStyle::Classic : nextStyle;
+            styleSwitchPending = true;
+        }
+        void OnLogCaptureLevelChanged(core::LogCaptureLevel level) override {
+            ctx.logCapture.SetCaptureLevel(level);
+        }
+        void OnHomeWallpaperChanged(core::HomeWallpaper) override {}
+        void OnSurfaceStyleChanged(core::SurfaceStyle style) override {
+            wbTheme.SetSurfaceStyle(ctx.bootDiag.safeModeRecommended ? core::SurfaceStyle::Solid
+                                                                     : style);
+        }
+        void OnColorModeChanged(core::ColorMode mode) override {
+            wbTheme.SetColorMode(mode);
+            classicTheme.SetColorMode(useModern ? mode : core::ColorMode::Dark);
+            wbBar.RefreshThemeColors();
+        }
+        void OnAccentChanged(core::AccentColor) override { wbBar.RefreshThemeColors(); }
+        void OnClockSettingsChanged() override {
+            const std::string clk = FormatClockText(ctx.settingsManager->Get().clock_24h);
+            wbBar.SetClockText(clk);
+            classicBar.SetClockText(clk);
+        }
+        void OnStatusOptionsChanged() override {
+            const auto& cfg = ctx.settingsManager->Get();
+            wbTheme.SetStatusBarStyle(cfg.status_bar_style);
+            wbBar.SetAppearance(cfg.status_bar_style, cfg.status_bar_tint);
+            wbBar.SetStatusVisibility(cfg.show_status_battery_pct, cfg.show_status_sd,
+                                      cfg.show_status_volume);
+            classicBar.SetStatusVisibility(cfg.show_status_sd);
+        }
+        void OnPolicySettingsChanged() override {
+            const auto& cfg = ctx.settingsManager->Get();
+            ctx.input.SetLongPressThresholdMs(cfg.long_press_ms);
+            wbTheme.SetLargeText(cfg.large_text);
+            classicTheme.SetLargeText(cfg.large_text);
+            const bool motionOn = (useModern && !cfg.reduce_motion);
+            motion::SetEnabled(motionOn);
+            navigator.SetAnimationsEnabled(motionOn);
+            if (ctx.fileSink) {
+                ctx.fileSink->SetAutoPrune(cfg.log_auto_prune);
+            }
+            musicState.experimentalListThumbnails = cfg.experimental_list_thumbnails;
+            if (ctx.bootDiag.safeModeRecommended || !hasPsram) {
+                musicState.animatedArtworkEnabled = false;
+            }
+            SyncWorkoutPrefsFromSettings(cfg, *ctx.workoutService);
+        }
+        void OnFactoryReset() override {
+            ctx.musicLibrary->ClearCache();
+            if (ctx.fileSink) {
+                ctx.fileSink->ClearLogs();
+            }
+        }
+        void OnToast(const std::string& msg, int kind) override {
+            toast.Show(msg, kind == 1 ? ToastKind::Success : ToastKind::Info);
+        }
+        void OnSaveError(const std::string& msg) override {
+            ctx.logCapture.Error("Settings.Save", msg);
+            toast.Show(msg, ToastKind::Error);
+        }
+    } fwSettingsObserver(*ctx, wbTheme, classicTheme, wbBar, classicBar, toast, navigator,
+                         musicState, hasPsram, useModern, styleSwitchPending, requestedUiStyle);
+    settingsPresenter.SetObserver(&fwSettingsObserver);
+
+    auto openNowPlaying = [&]() {
+        navigator.QueuePush(UiScreenFactory::MakeNowPlaying(
+            uiCtx, [&]() { navigator.QueuePush(UiScreenFactory::MakeQueueAndRate(uiCtx)); },
+            [&navigator]() { navigator.QueuePop(); }));
+    };
+    std::function<void(MusicCategory, const std::string&)> openMusicCategory;
+    openMusicCategory = [&](MusicCategory cat, const std::string& filter) {
+        navigator.QueuePush(UiScreenFactory::MakeMusicLibrary(
+            uiCtx, cat, filter, openNowPlaying,
+            [&openMusicCategory, cat](const std::string& sub) { openMusicCategory(cat, sub); },
+            [&]() {
+                navigator.QueuePush(
+                    UiScreenFactory::MakePlaylistPicker(uiCtx, [&]() { navigator.QueuePop(); }));
+            },
+            [&]() { navigator.QueuePop(); }));
+    };
+    auto openAppById = [&](const char* appId) {
+        if (IAppModule* mod = registry.FindModuleById(appId)) {
+            navigator.QueuePush(mod->MakeRootScreen(uiCtx.style, [&navigator]() {
+                navigator.QueuePop();
+            }));
+        }
+    };
+    std::function<void(WorkoutRoute, bool)> openWorkoutRoute;
+    openWorkoutRoute = [&](WorkoutRoute route, bool pickForActive) {
+#if PLAYER_BOARD_PROFILE_QEMU
+        ESP_LOGI(kTag, "WKOUT_NAV: route=%d pick=%d", static_cast<int>(route),
+                 pickForActive ? 1 : 0);
+#endif
+        auto makeCbs = [&](bool activeOrigin) {
+            WorkoutScreenCallbacks cbs{};
+            cbs.onBack = [&navigator]() { navigator.QueuePop(); };
+            cbs.onNavigate = [&openWorkoutRoute, activeOrigin](WorkoutRoute next) {
+                openWorkoutRoute(next, activeOrigin && next == WorkoutRoute::Exercises);
+            };
+            cbs.onReplaceWith = [&navigator, &uiCtx, ctx, &openWorkoutRoute](WorkoutRoute next) {
+                if (next == WorkoutRoute::Active) {
+                    WorkoutScreenCallbacks ac{};
+                    ac.onBack = [&navigator]() { navigator.QueuePop(); };
+                    ac.onNavigate = [&openWorkoutRoute](WorkoutRoute r) {
+                        openWorkoutRoute(r, r == WorkoutRoute::Exercises);
+                    };
+                    navigator.QueueReplaceTop(MakeWorkbenchWorkoutActiveScreen(
+                        uiCtx, *ctx->workoutService, std::move(ac)));
+                    return;
+                }
+                openWorkoutRoute(next, false);
+            };
+            cbs.onEditRoutine = [&navigator, &uiCtx, ctx, &openWorkoutRoute](
+                                    const core::Routine& draft) {
+                WorkoutScreenCallbacks ec{};
+                ec.onBack = [&navigator]() { navigator.QueuePop(); };
+                ec.onNavigate = [&openWorkoutRoute](WorkoutRoute next) {
+                    openWorkoutRoute(next, false);
+                };
+                navigator.QueuePush(MakeWorkbenchWorkoutCreateRoutineScreen(
+                    uiCtx, *ctx->workoutService, std::move(ec), &draft));
+            };
+            return cbs;
+        };
+        switch (route) {
+            case WorkoutRoute::Hub:
+                openAppById("workout");
+                return;
+            case WorkoutRoute::Active:
+                navigator.QueuePush(
+                    MakeWorkbenchWorkoutActiveScreen(uiCtx, *ctx->workoutService, makeCbs(true)));
+                return;
+            case WorkoutRoute::CreateRoutine:
+                navigator.QueuePush(MakeWorkbenchWorkoutCreateRoutineScreen(
+                    uiCtx, *ctx->workoutService, makeCbs(false)));
+                return;
+            case WorkoutRoute::Routines:
+                navigator.QueuePush(
+                    MakeWorkbenchWorkoutRoutinesScreen(uiCtx, *ctx->workoutService, makeCbs(false)));
+                return;
+            case WorkoutRoute::Exercises:
+                navigator.QueuePush(MakeWorkbenchWorkoutExercisesScreen(
+                    uiCtx, *ctx->workoutService, pickForActive, makeCbs(false)));
+                return;
+            case WorkoutRoute::History:
+                navigator.QueuePush(
+                    MakeWorkbenchWorkoutHistoryScreen(uiCtx, *ctx->workoutService, makeCbs(false)));
+                return;
+            case WorkoutRoute::Transfer:
+                navigator.QueuePush(MakeWorkbenchWorkoutTransferScreen(
+                    uiCtx, *ctx->workoutService, *ctx->workoutTransfer, makeCbs(false)));
+                return;
+        }
+    };
+
+    MusicModuleCallbacks musicCbs{};
+    musicCbs.onOpenNowPlaying = openNowPlaying;
+    musicCbs.onShuffleSongs = [&]() {
+        musicPresenter.ShuffleAll();
+        openNowPlaying();
+    };
+    musicCbs.onMenuAction = [&](MusicMenuAction action) {
+        switch (action) {
+            case MusicMenuAction::NowPlaying: openNowPlaying(); return;
+            case MusicMenuAction::Albums: openMusicCategory(MusicCategory::Albums, {}); return;
+            case MusicMenuAction::Artists: openMusicCategory(MusicCategory::Artists, {}); return;
+            case MusicMenuAction::Genres: openMusicCategory(MusicCategory::Genres, {}); return;
+            case MusicMenuAction::AllSongs: openMusicCategory(MusicCategory::AllSongs, {}); return;
+            case MusicMenuAction::RecentlyPlayed:
+                openMusicCategory(MusicCategory::RecentlyPlayed, {});
+                return;
+            case MusicMenuAction::Playlists: openMusicCategory(MusicCategory::Playlists, {}); return;
+            case MusicMenuAction::ShuffleAll:
+                musicPresenter.ShuffleAll();
+                openNowPlaying();
+                return;
+            case MusicMenuAction::RescanLibrary:
+                musicPresenter.RescanLibrary();
+                return;
+        }
+    };
+    WorkoutModuleCallbacks workoutCbs{};
+    workoutCbs.onOpenWorkout = [&]() { openAppById("workout"); };
+    workoutCbs.onNavigate = [&](WorkoutRoute route) { openWorkoutRoute(route, false); };
+
+    auto runWorkoutExport = [ctx, &toast](bool csv) {
+        const auto nowUtc = MakeUtcWallClock();
+        const uint64_t stamp = nowUtc.hasWallClock ? nowUtc.epochSecUtc : 0U;
+        const auto res = csv ? ctx->workoutTransfer->ExportCsvSync(
+                                   stamp, ctx->workoutService->Prefs().useMetricUnits,
+                                   ctx->workoutService->History())
+                             : ctx->workoutTransfer->ExportJsonSync(
+                                   stamp, ctx->workoutService->Exercises(),
+                                   ctx->workoutService->Routines(),
+                                   ctx->workoutService->History());
+        ESP_LOGI(kTag, "WKOUT_EXPORT: kind=%s err=%s path=%s", csv ? "csv" : "json",
+                 ToString(res.error), res.outputPath.c_str());
+        toast.Show(res.error == StorageError::Ok ? (csv ? "CSV exported" : "JSON exported")
+                                                 : ToString(res.error),
+                   res.error == StorageError::Ok ? ToastKind::Success : ToastKind::Error);
+    };
+    uiCtx.onExportWorkoutJson = [runWorkoutExport]() { runWorkoutExport(false); };
+    uiCtx.onExportWorkoutCsv = [runWorkoutExport]() { runWorkoutExport(true); };
+    uiCtx.onOpenWorkoutImport = [&openWorkoutRoute]() {
+        openWorkoutRoute(WorkoutRoute::Transfer, false);
+    };
+
+    MusicAppModule musicModule(uiCtx, std::move(musicCbs));
+    WorkoutAppModule workoutModule(uiCtx, std::move(workoutCbs), ctx->workoutService.get(),
+                                   ctx->workoutTransfer.get());
+    SettingsAppModule settingsModule(uiCtx);
+    SystemSlotProviders systemProviders(wbTheme);
+    registry.RegisterModule(&musicModule);
+    registry.RegisterModule(&workoutModule);
+    registry.RegisterModule(&settingsModule);
+    for (IHomeSlotProvider* p : systemProviders.All()) {
+        registry.RegisterSystemSlotProvider(p);
+    }
+    mediaRouter.RegisterDefault(musicModule.MediaSession());
+
+    WorkbenchHomeCallbacks homeCbs{};
+    homeCbs.onSelectApp = openAppById;
+    homeCbs.onSelectEntry = [&](core::ShellEntry entry) {
+        const char* id = (entry == core::ShellEntry::Music)
+                             ? "music"
+                             : ((entry == core::ShellEntry::Workout) ? "workout" : "settings");
+        openAppById(id);
+    };
+#if PLAYER_BOARD_PROFILE_QEMU
+    navigator.SetNavigationLogCallback(
+        [](const std::string& msg) { ESP_LOGI(kTag, "NAV: %s", msg.c_str()); });
+    navigator.SetEventLogCallback([](InputEvent ev) {
+        ESP_LOGI(kTag, "EVT: %s", core::App::InputEventName(ev));
+    });
+#endif
+    navigator.SetInputInterceptCallback([&](InputEvent ev) -> bool {
+        if (ev == InputEvent::PowerShort) {
+            ctx->power.ToggleDisplay();
+            const bool on = ctx->power.IsDisplayOn();
+            app.SetDisplayOn(on);
+            musicState.displayAwake = on;
+            wbBar.SetDisplayAwake(on);
+            ESP_LOGI(kTag, "PWR: Display=%s", on ? "ON" : "OFF");
+            return true;
+        }
+        if (ev == InputEvent::PowerLong) {
+            ESP_LOGI(kTag, "PWR: Shutdown requested");
+            ctx->shutdownRequested.store(true, std::memory_order_release);
+            return true;
+        }
+        if (!ctx->power.IsDisplayOn()) {
+            ESP_LOGI(kTag, "PWR: Ignored %s during sleep", core::App::InputEventName(ev));
+            return true;
+        }
+        ctx->power.NotifyUserActivity();
+        if (ev == InputEvent::VolUp || ev == InputEvent::VolDown ||
+            ev == InputEvent::VolUpLong || ev == InputEvent::VolDownLong) {
+            const auto& cfg = ctx->settingsManager->Get();
+            const int step = std::max<int>(1, static_cast<int>(cfg.volume_step));
+            const int cap = std::clamp<int>(static_cast<int>(cfg.max_volume_cap), 10, 100);
+            const bool isLong = (ev == InputEvent::VolUpLong || ev == InputEvent::VolDownLong);
+            const bool isUp = (ev == InputEvent::VolUp || ev == InputEvent::VolUpLong);
+            const int delta = (isUp ? 1 : -1) * step * (isLong ? 2 : 1);
+            const int cur = static_cast<int>(app.State().volumePercent);
+            const int next = std::clamp<int>(cur + delta, 0, cap);
+            app.SetVolume(static_cast<uint8_t>(next));
+            settingsPresenter.OnExternalVolumeChanged(static_cast<uint8_t>(next));
+            volHud.ShowVolume(static_cast<uint8_t>(next), ctx->input.IsHeadphonesConnected(),
+                              (next == cur), app.State().displayProfile);
+            ESP_LOGI(kTag, "VOL: %d%%", next);
+            return true;
+        }
+        if (ev == InputEvent::PlayPause || ev == InputEvent::Next || ev == InputEvent::Prev) {
+            const int seekMs = static_cast<int>(ctx->settingsManager->Get().music_seek_step_seconds) * 1000;
+            return mediaRouter.Dispatch(ev, seekMs);
+        }
+        return false;
+    });
+    homeCbs.onOpenNowPlaying = [&]() {
+        navigator.QueuePush(UiScreenFactory::MakeNowPlaying(
+            uiCtx, [&]() { navigator.QueuePush(UiScreenFactory::MakeQueueAndRate(uiCtx)); },
+            [&navigator]() { navigator.QueuePop(); }));
+    };
+    homeCbs.onShuffleSongs = [&]() {
+        musicPresenter.ShuffleAll();
+        homeCbs.onOpenNowPlaying();
+    };
+    homeCbs.onGetSlotProviderId = [ctx](HomeSlotKey key) {
+        return GetSlotProviderId(ctx->settingsManager->Get(), key);
+    };
+    homeCbs.onSaveSlotProviderId = [ctx](HomeSlotKey key, const std::string& id) {
+        core::UserSettings next = ctx->settingsManager->Get();
+        SetSlotProviderId(next, key, id);
+        ctx->settingsManager->Update(next);
+        ctx->settingsManager->Save();
+    };
+    auto makeHomeScreen = [&]() -> std::unique_ptr<IScreen> {
+        if (useModern) {
+            return std::make_unique<WorkbenchHomeScreen>(
+                app, wbTheme, musicState, workoutState, settingsState, &musicPresenter, homeCbs,
+                &registry);
+        }
+        auto classicHome = std::make_unique<HomeScreen>(app, classicTheme, musicState);
+        classicHome->SetEntrySelectedCallback(homeCbs.onSelectEntry);
+        return classicHome;
+    };
+    navigator.ResetToRoot(makeHomeScreen());
+
+    uint64_t lastTickMs = ctx->clock.NowMs();
+    uint64_t lastTelemetryMs = lastTickMs;
+    uint64_t lastHeartbeatMs = lastTickMs;
+    uint64_t idleOffAccumMs = 0ULL;
+    uint64_t bootStartMs = lastTickMs;
+    ESP_LOGI(kTag, "UiTask loop started | FreeSRAM=%uB | MinSRAM=%uB",
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
+
+    while (!ctx->shutdownRequested.load(std::memory_order_acquire)) {
+        const uint64_t nowMs = ctx->clock.NowMs();
+        const uint64_t dtMs = (nowMs >= lastTickMs) ? (nowMs - lastTickMs) : 0ULL;
+        lastTickMs = nowMs;
+
+        ctx->input.PollHardware(nowMs);
+#if PLAYER_BOARD_PROFILE_QEMU
+        PollQemuConsoleKeys(*ctx);
+#endif
+        ctx->sdStorage.PollCardDetect();
+        if (ctx->rebuildCacheRequested.exchange(false, std::memory_order_acq_rel)) {
+            ctx->playback->Stop();
+            const auto st = musicPresenter.RescanLibrary();
+            toast.Show(st == core::LibraryStatus::Ok ? "Cache rebuilt" : "Cache rebuild failed",
+                       st == core::LibraryStatus::Ok ? ToastKind::Success : ToastKind::Error);
+        }
+#if PLAYER_BOARD_PROFILE_QEMU
+        if (ctx->toggleSdRequested.exchange(false, std::memory_order_acq_rel)) {
+            if (ctx->sdStorage.IsMounted()) {
+                // Stop playback & release SD read streams BEFORE unmounting FatFs.
+                ctx->playback->HandleStorageRemoved();
+                ctx->sdStorage.Unmount();
+                musicPresenter.SyncFromPlayback();
+                volHud.ShowSdStatus("SD Card", "Removed", 0xFF453AU, false,
+                                    app.State().displayProfile);
+                ESP_LOGI(kTag, "SD_STATE: mounted=0");
+            } else {
+                const bool mounted = ctx->sdStorage.TryMount();
+                if (mounted) {
+                    musicPresenter.RescanLibrary();
+                    volHud.ShowSdStatus("SD Card", "Mounted", 0x30D158U, true,
+                                        app.State().displayProfile);
+                } else {
+                    volHud.ShowSdStatus("SD Card", "Not found", 0xFF9F0AU, false,
+                                        app.State().displayProfile);
+                }
+                ESP_LOGI(kTag, "SD_STATE: mounted=%d tracks=%u", mounted ? 1 : 0,
+                         static_cast<unsigned>(musicPresenter.TotalTrackCount()));
+            }
+        }
+#endif
+        ctx->workoutService->Tick(dtMs);
+        ctx->power.Tick();
+        const bool dispOnNow = ctx->power.IsDisplayOn();
+        app.SetDisplayOn(dispOnNow);
+        musicState.displayAwake = dispOnNow;
+        wbBar.SetDisplayAwake(dispOnNow);
+        BootDiagnostics::MarkHealthyIfReady(nowMs - bootStartMs);
+
+        // When the display is asleep, Esp32Display::RenderTickMs() skips lv_timer_handler(),
+        // so drain input directly here to pocket-lock keys and allow PowerShort wake.
+        if (!dispOnNow) {
+            InputEvent ev{};
+            while (ctx->input.PollEvent(ev)) {
+                if (ev == InputEvent::PowerShort) {
+                    ctx->power.SetDisplayOn(true);
+                    app.SetDisplayOn(true);
+                    musicState.displayAwake = true;
+                    wbBar.SetDisplayAwake(true);
+                    ESP_LOGI(kTag, "PWR: Display=ON");
+                    break;
+                }
+                if (ev == InputEvent::PowerLong) {
+                    ESP_LOGI(kTag, "PWR: Shutdown requested");
+                    ctx->shutdownRequested.store(true, std::memory_order_release);
+                    break;
+                }
+                ESP_LOGI(kTag, "PWR: Ignored %s during sleep", core::App::InputEventName(ev));
+            }
+            if (ctx->shutdownRequested.load(std::memory_order_acquire)) {
+                break;
+            }
+        }
+
+        const auto& cfg = ctx->settingsManager->Get();
+        const bool batterySaverLow = cfg.battery_saver_enabled && !ctx->power.Status().isCharging &&
+                                     ctx->power.Status().batteryPercent < 20U;
+        musicState.animatedArtworkEnabled =
+            cfg.animated_artwork_enabled && !batterySaverLow && hasPsram &&
+            !ctx->bootDiag.safeModeRecommended;
+        if (cfg.auto_power_off_min > 0U && !ctx->power.IsDisplayOn() &&
+            !ctx->workoutService->HasActiveSession() &&
+            musicPresenter.PlaybackState() != core::PlaybackState::Playing) {
+            idleOffAccumMs += dtMs;
+            if (idleOffAccumMs >= static_cast<uint64_t>(cfg.auto_power_off_min) * 60000ULL) {
+                ctx->shutdownRequested.store(true, std::memory_order_release);
+                break;
+            }
+        } else {
+            idleOffAccumMs = 0ULL;
+        }
+
+        if (styleSwitchPending) {
+            styleSwitchPending = false;
+            const auto& scfg = ctx->settingsManager->Get();
+            useModern = (requestedUiStyle == core::UiStyle::Modern) &&
+                        !ctx->bootDiag.safeModeRecommended;
+            uiCtx.style = useModern ? core::UiStyle::Modern : core::UiStyle::Classic;
+            wbTheme.SetAccent(scfg.accent);
+            wbTheme.SetSurfaceStyle(ctx->bootDiag.safeModeRecommended ? core::SurfaceStyle::Solid
+                                                                      : scfg.surface_style);
+            wbTheme.SetColorMode(scfg.color_mode);
+            wbTheme.SetLargeText(scfg.large_text);
+            wbTheme.SetStatusBarStyle(scfg.status_bar_style);
+            classicTheme.SetColorMode(useModern ? scfg.color_mode : core::ColorMode::Dark);
+            classicTheme.SetLargeText(scfg.large_text);
+            wbBar.SetAppearance(scfg.status_bar_style, scfg.status_bar_tint);
+            wbBar.RefreshThemeColors();
+            classicBar.SetVisible(!useModern);
+            wbBar.SetVisible(useModern);
+            activeBar = useModern ? static_cast<IStatusBar*>(&wbBar)
+                                  : static_cast<IStatusBar*>(&classicBar);
+            navigator.SetStatusBar(*activeBar);
+            const std::string clk = FormatClockText(scfg.clock_24h);
+            activeBar->SetClockText(clk);
+            activeBar->SetSdMounted(musicState.sdAvailable);
+            activeBar->SetPlaying(musicState.isPlaying);
+            activeBar->SetVolumePercent(app.State().volumePercent);
+            activeBar->SetRestTimerText(ctx->workoutService->RestTimerBarText(),
+                                        ctx->workoutService->IsRestPaused());
+            motion::SetEnabled(useModern && !scfg.reduce_motion);
+            navigator.SetAnimationsEnabled(useModern && !scfg.reduce_motion);
+            navigator.ResetToRoot(makeHomeScreen());
+            ESP_LOGI(kTag, "UI_STYLE: %s", core::ToString(uiCtx.style));
+        }
+
+        const uint32_t nextWaitMs = ctx->display.RenderTickMs();
+        navigator.FlushPending();
+        musicPresenter.SyncFromPlayback();
+        activeBar->SetSdMounted(musicState.sdAvailable);
+        activeBar->SetPlaying(musicState.isPlaying);
+        activeBar->SetVolumePercent(app.State().volumePercent);
+        activeBar->SetRestTimerText(ctx->workoutService->RestTimerBarText(),
+                                    ctx->workoutService->IsRestPaused());
+        navigator.SyncActive();
+
+#if PLAYER_BOARD_PROFILE_QEMU
+        {
+            static core::PlaybackState s_lastPb = core::PlaybackState::Stopped;
+            static std::string s_lastTrack;
+            static std::string s_lastStatusMsg;
+            static int s_lastWkActive = -1;
+            static int s_lastWkSaveErr = -1;
+            static std::size_t s_lastWkHist = 999999U;
+            const auto pbSt = musicPresenter.PlaybackState();
+            const std::string curTitle =
+                musicState.hasActiveTrack ? musicState.activeTrack.title : std::string{};
+            if (pbSt != s_lastPb || curTitle != s_lastTrack) {
+                s_lastPb = pbSt;
+                s_lastTrack = curTitle;
+                ESP_LOGI(kTag, "MEDIA: state=%s track=%s vol=%u", core::ToString(pbSt),
+                         s_lastTrack.c_str(), static_cast<unsigned>(app.State().volumePercent));
+            }
+            if (musicState.statusMessage != s_lastStatusMsg) {
+                s_lastStatusMsg = musicState.statusMessage;
+                if (!s_lastStatusMsg.empty()) {
+                    ESP_LOGI(kTag, "MEDIA_ERR: %s (FreeSRAM=%uB Largest=%uB)",
+                             s_lastStatusMsg.c_str(),
+                             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                             static_cast<unsigned>(
+                                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+                }
+            }
+            const int wkActive = ctx->workoutService->HasActiveSession() ? 1 : 0;
+            const int wkSaveErr = ctx->workoutService->SaveFailed() ? 1 : 0;
+            const std::size_t wkHist = ctx->workoutService->History().size();
+            if (wkActive != s_lastWkActive || wkSaveErr != s_lastWkSaveErr ||
+                wkHist != s_lastWkHist) {
+                s_lastWkActive = wkActive;
+                s_lastWkSaveErr = wkSaveErr;
+                s_lastWkHist = wkHist;
+                ESP_LOGI(kTag, "WKOUT_STATE: active=%d unsaved=%d saveErr=%d history=%u",
+                         wkActive, ctx->workoutService->HasUnsavedChanges() ? 1 : 0, wkSaveErr,
+                         static_cast<unsigned>(wkHist));
+            }
+        }
+#endif
+
+        if (!ctx->shutdownRequested.load(std::memory_order_acquire) &&
+            (nowMs - lastTelemetryMs) >= 1000ULL) {
+            lastTelemetryMs = nowMs;
+            const std::string clk = FormatClockText(cfg.clock_24h);
+            wbBar.SetClockText(clk);
+            classicBar.SetClockText(clk);
+            settingsPresenter.RefreshLiveTelemetry();
+        }
+        if (!ctx->shutdownRequested.load(std::memory_order_acquire) &&
+            (nowMs - lastHeartbeatMs) >= 10000ULL) {
+            lastHeartbeatMs = nowMs;
+            const SystemStats s = ctx->sysStats.Sample();
+            ESP_LOGI(kTag,
+                     "HB | Reset=%s | SRAM=%u/%uKB | PSRAM=%u/%uKB | CPU=%u%% | Underruns=%u | "
+                     "StackFree UI=%uB Aud=%uB IO=%uB | U0=%u",
+                     s.resetReason,
+                     static_cast<unsigned>(s.internalRamUsedBytes / 1024U),
+                     static_cast<unsigned>(s.internalRamTotalBytes / 1024U),
+                     static_cast<unsigned>(s.psramUsedBytes / 1024U),
+                     static_cast<unsigned>(s.psramTotalBytes / 1024U),
+                     static_cast<unsigned>(s.cpuUsagePercent),
+                     static_cast<unsigned>(s.audioUnderruns),
+                     static_cast<unsigned>(s.uiTaskStackFreeBytes),
+                     static_cast<unsigned>(s.audioTaskStackFreeBytes),
+                     static_cast<unsigned>(s.ioTaskStackFreeBytes),
+                     static_cast<unsigned>(REG_READ(UART_STATUS_REG(0)) & UART_RXFIFO_CNT_M));
+        }
+
+        esp_task_wdt_reset();
+        ctx->clock.SleepMs(std::clamp<uint32_t>(nextWaitMs, 1U, 16U));
+    }
+    settingsPresenter.SetObserver(nullptr);
+    }
+
+    // Wait for Core-0 audio/IO tasks to finish cleanly (feeding TWDT) before flushing storage
+    // so we never race an active SD export or cut power mid-write.
+    ctx->shutdownRequested.store(true, std::memory_order_release);
+    bool core0Clean = false;
+    for (int i = 0; i < 400; ++i) {  // Up to 10s for blocking SD export / I2S teardown.
+        if (ctx->audioTaskExited.load(std::memory_order_acquire) &&
+            ctx->ioTaskExited.load(std::memory_order_acquire)) {
+            core0Clean = true;
+            break;
+        }
+        esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(25));
+    }
+    if (!core0Clean) {
+        ESP_LOGW(kTag, "Core-0 tasks did not exit within 10s; forcing audio power-down");
+        ctx->audioOutput.PowerDownForSleep();
+    }
+
+    // Orderly flush before entering Deep Sleep.
+    ctx->workoutService->FlushCheckpoint();
+    ctx->settingsManager->Save();
+    if (ctx->fileSink) {
+        ctx->fileSink->Flush();
+    }
+    ctx->sysStats.ClearUiTaskHandle();
+    ctx->power.EnterDeepSleepNow();
+    esp_task_wdt_delete(nullptr);
+    vTaskDelete(nullptr);
+}
+
+}  // namespace
+
+extern "C" void app_main(void) {
+    esp_err_t nvsErr = nvs_flash_init();
+    if (nvsErr == ESP_ERR_NVS_NO_FREE_PAGES || nvsErr == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        const esp_err_t eraseErr = nvs_flash_erase();
+        if (eraseErr != ESP_OK) {
+            ESP_LOGE(kTag, "nvs_flash_erase failed: %s", esp_err_to_name(eraseErr));
+        }
+        nvsErr = nvs_flash_init();
+    }
+    if (nvsErr != ESP_OK) {
+        ESP_LOGE(kTag, "nvs_flash_init failed: %s", esp_err_to_name(nvsErr));
+    }
+
+    // Instantiate inside app_main() so FreeRTOS objects, heap buffers, and GPIOs never run
+    // during static C++ constructors before system/NVS startup.
+    static FirmwareContext ctx;
+    FirmwareContext& g_ctx = ctx;
+
+    g_ctx.bootDiag = BootDiagnostics::RecordBoot();
+    ESP_LOGI(kTag, "Modern Player ESP32-S3 boot | Reset=%s | Streak=%u | SafeMode=%d | DeepWake=%d",
+             g_ctx.bootDiag.resetReasonText,
+             static_cast<unsigned>(g_ctx.bootDiag.consecutiveAbnormalBoots),
+             g_ctx.bootDiag.safeModeRecommended ? 1 : 0,
+             g_ctx.bootDiag.wokeFromDeepSleep ? 1 : 0);
+
+    if (!g_ctx.internalStorage.Mount(/*formatIfFailed=*/true)) {
+        ESP_LOGE(kTag, "Internal LittleFS mount failed; settings/workouts will run degraded");
+    }
+    const bool sdOk = g_ctx.sdStorage.TryMount();
+    ESP_LOGI(kTag, "SD_STATE: mounted=%d", sdOk ? 1 : 0);
+
+    g_ctx.fileSink =
+        std::make_unique<core::RotatingFileLogSink>(g_ctx.internalStorage, &MakeLogTimestamp);
+    g_ctx.logCapture.AddSink(g_ctx.fileSink.get());
+
+    g_ctx.settingsManager = std::make_unique<core::SettingsManager>(g_ctx.internalStorage);
+    const core::SettingsLoadStatus loadSt = g_ctx.settingsManager->Load();
+    if (loadSt == core::SettingsLoadStatus::NotFoundUsedDefaults &&
+        !g_ctx.bootDiag.safeModeRecommended) {
+        // Default fresh ESP32-S3 devices to Modern UI while preserving Classic defaults in core.
+        core::UserSettings defaults = g_ctx.settingsManager->Get();
+        defaults.ui_style = core::UiStyle::Modern;
+        g_ctx.settingsManager->Update(defaults);
+    }
+    if (g_ctx.bootDiag.safeModeRecommended) {
+        ESP_LOGW(kTag, "Safe-mode fallback active: Classic UI, GIFs off, Solid surface");
+    }
+
+    g_ctx.musicLibrary =
+        std::make_unique<core::MusicLibraryService>(g_ctx.sdStorage, g_ctx.internalStorage);
+    // start_worker_thread=false: Core-0 AudioPumpTask drives PumpOnce() with explicit stack & TWDT.
+    g_ctx.playback = std::make_unique<core::PlaybackService>(
+        g_ctx.sdStorage, *g_ctx.musicLibrary, g_ctx.decoder, g_ctx.audioOutput, g_ctx.clock,
+        /*start_worker_thread=*/false);
+
+    g_ctx.workoutStore = std::make_unique<core::WorkoutStore>(g_ctx.internalStorage);
+    g_ctx.workoutTransfer =
+        std::make_unique<core::WorkoutTransferService>(*g_ctx.workoutStore, g_ctx.sdStorage);
+    g_ctx.workoutService = std::make_unique<core::WorkoutService>(
+        *g_ctx.workoutStore, &MakeUtcWallClock,
+        [&g_ctx](SfxKind k) { g_ctx.audioOutput.PlaySfx(k); });
+    g_ctx.workoutService->Init();
+    ESP_LOGI(kTag, "BOOT_WKOUT: active=%d routines=%u exercises=%u history=%u",
+             g_ctx.workoutService->HasActiveSession() ? 1 : 0,
+             static_cast<unsigned>(g_ctx.workoutService->Routines().size()),
+             static_cast<unsigned>(g_ctx.workoutService->Exercises().size()),
+             static_cast<unsigned>(g_ctx.workoutService->History().size()));
+
+    g_ctx.ioQueue = xQueueCreate(8, sizeof(IoCmd));
+    if (g_ctx.ioQueue == nullptr) {
+        ESP_LOGE(kTag, "Failed to create BackgroundIoTask queue");
+    }
+    g_ctx.sysStats.SetAudioSource(&g_ctx.audioOutput);
+
+    ESP_LOGI(kTag, "Heap before tasks: free=%uB min=%uB internal=%uB",
+             static_cast<unsigned>(esp_get_free_heap_size()),
+             static_cast<unsigned>(esp_get_minimum_free_heap_size()),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+
+    const BaseType_t rAud = xTaskCreatePinnedToCore(&AudioPumpTask, "audio_pump",
+                                                    board::kAudioTaskStackBytes, &g_ctx,
+                                                    board::kAudioTaskPriority,
+                                                    &g_ctx.audioTaskHandle, board::kAudioCoreId);
+    const BaseType_t rIo = xTaskCreatePinnedToCore(&BackgroundIoTask, "bg_io",
+                                                   board::kIoTaskStackBytes, &g_ctx,
+                                                   board::kIoTaskPriority, &g_ctx.ioTaskHandle,
+                                                   board::kIoCoreId);
+    const BaseType_t rUi = xTaskCreatePinnedToCore(&UiTask, "ui_lvgl", board::kUiTaskStackBytes,
+                                                   &g_ctx, board::kUiTaskPriority,
+                                                   &g_ctx.uiTaskHandle, board::kUiCoreId);
+    if (rAud != pdPASS) {
+        ESP_LOGE(kTag, "AudioPumpTask creation failed");
+        g_ctx.audioTaskHandle = nullptr;
+        g_ctx.audioTaskExited.store(true, std::memory_order_release);
+    }
+    if (rIo != pdPASS) {
+        ESP_LOGE(kTag, "BackgroundIoTask creation failed");
+        g_ctx.ioTaskHandle = nullptr;
+        g_ctx.ioTaskExited.store(true, std::memory_order_release);
+    }
+    if (rUi != pdPASS) {
+        ESP_LOGE(kTag, "UiTask creation failed");
+        g_ctx.uiTaskHandle = nullptr;
+    }
+    ESP_LOGI(kTag, "Tasks created: audio=%ld io=%ld ui=%ld | FreeAfter=%uB",
+             static_cast<long>(rAud), static_cast<long>(rIo), static_cast<long>(rUi),
+             static_cast<unsigned>(esp_get_free_heap_size()));
+    // Each task self-registers/clears its own handle in sysStats to avoid dangling-handle races.
+}

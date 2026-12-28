@@ -483,6 +483,7 @@ void Navigator::SyncActive() {
     if (screen == nullptr) {
         return;
     }
+#if defined(__cpp_exceptions)
     try {
         screen->SyncFromState();
     } catch (const std::exception& ex) {
@@ -502,6 +503,9 @@ void Navigator::SyncActive() {
         }
         return;
     }
+#else
+    screen->SyncFromState();
+#endif
     // Re-bind encoder input group if an active screen rebuilt its view/group dynamically.
     if (indev_ != nullptr && lv_indev_get_group(indev_) != screen->Group()) {
         lv_indev_set_group(indev_, screen->Group());
@@ -632,6 +636,7 @@ void Navigator::MountActiveView(bool restoreFocus) {
     lv_obj_add_style(activeViewRoot_, theme_.ScreenRoot(), LV_PART_MAIN);
     lv_obj_set_scrollable(activeViewRoot_, false);
 
+#if defined(__cpp_exceptions)
     try {
         top->screen->BuildView(activeViewRoot_, profile_);
         if (restoreFocus) {
@@ -687,6 +692,19 @@ void Navigator::MountActiveView(bool restoreFocus) {
             return;
         }
     }
+#else
+    top->screen->BuildView(activeViewRoot_, profile_);
+    if (restoreFocus) {
+        top->screen->SetFocusIndex(top->savedFocusIndex);
+    }
+    if (indev_ != nullptr) {
+        lv_indev_set_group(indev_, top->screen->Group());
+    }
+    if (statusBar_ != nullptr) {
+        statusBar_->SetTitle(top->screen->Title());
+    }
+    top->screen->OnShow();
+#endif
     lv_obj_invalidate(contentHost_);
 }
 

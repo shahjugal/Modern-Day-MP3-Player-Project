@@ -99,4 +99,6 @@ This document preserves architectural decisions, user goals, future extensibilit
 2. Design and agree the final LLD together (App Registry, Widget Slots, Media Session, Multi-Voice SFX, Theme Presentation lifecycle).
 3. Refactor the shell/OS boundaries incrementally while keeping all `108` tests passing (plus new contract tests).
 4. Implement the full **Workout** app as the first app registered through the new contracts (with Workout widget + multi-voice beep SFX).
-5. Proceed to **Phase 5/6 (ESP32-S3 N16R8)**: I2S audio, FreeRTOS task & watchdog isolation for hard fault recovery, deep-sleep power-off, and live hardware profiling.
+5. Proceed to **Phase 6 (ESP32-S3 N16R8 Bring-Up)**: I2S audio, FreeRTOS task & watchdog isolation, deep-sleep power-off, and live hardware profiling.
+6. **Phase 7 (ESP32-S3 Optimization)**: SRAM/PSRAM/IRAM/flash footprint reduction, render latency, DMA/SD tuning, and power-draw optimization against hardware/QEMU benchmarks.
+7. **Phase 8 (C++23 / C++26 Migration Evaluation)**: Evaluate migrating from C++17 to C++23 (or C++26 once MSVC/GCC toolchains align) focusing on `<span>`, `<expected>`, designated initializers, and `consteval` tables while gating out flash-heavy features (e.g. `<format>`/`<print>` on ESP32).

@@ -10,3 +10,12 @@ device_storage/
 !tests/visual/golden/
 !tests/visual/golden/*.bmp
 sessionResume.txt
+
+# ESP-IDF generated build artifacts
+esp32s3/build/
+esp32s3/managed_components/
+esp32s3/sdkconfig
+esp32s3/sdkconfig.old
+esp32s3/dependencies.lock
+__pycache__/
+*.pyc

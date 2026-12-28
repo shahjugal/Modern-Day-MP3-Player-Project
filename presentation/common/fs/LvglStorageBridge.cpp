@@ -130,7 +130,11 @@ void LvglStorageBridge::Register() {
     }
     lv_fs_drv_init(&g_sd_drv);
     g_sd_drv.letter = kDriveLetter;
+#if defined(PLAYER_BOARD_PROFILE_QEMU) && PLAYER_BOARD_PROFILE_QEMU
+    g_sd_drv.cache_size = 2048U;
+#else
     g_sd_drv.cache_size = 4096U;
+#endif
     g_sd_drv.user_data = &storage_;
     g_sd_drv.ready_cb = &SdReadyCb;
     g_sd_drv.open_cb = &SdOpenCb;

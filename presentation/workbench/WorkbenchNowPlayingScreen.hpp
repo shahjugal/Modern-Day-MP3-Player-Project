@@ -39,6 +39,8 @@ public:
     std::string Title() const override { return "Now Playing"; }
     void BuildView(lv_obj_t* root, const core::DisplayProfile& profile) override;
     void DestroyView() override;
+    void OnHide() override;
+    void OnShow() override;
 
     lv_group_t* Group() const override { return group_; }
     std::size_t FocusIndex() const override;

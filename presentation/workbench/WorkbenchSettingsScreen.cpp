@@ -634,6 +634,15 @@ void WorkbenchSettingsScreen::RefreshLiveLabelsInPlace() {
     if (live_.devGpu != nullptr) {
         lv_label_set_text(live_.devGpu, settings_.gpuUsageText.c_str());
     }
+    if (live_.devAudioHealth != nullptr) {
+        lv_label_set_text(live_.devAudioHealth, settings_.audioHealthText.c_str());
+    }
+    if (live_.devTaskStacks != nullptr) {
+        lv_label_set_text(live_.devTaskStacks, settings_.taskStacksText.c_str());
+    }
+    if (live_.devResetReason != nullptr) {
+        lv_label_set_text(live_.devResetReason, settings_.resetReasonText.c_str());
+    }
     if (live_.infoPerf != nullptr) {
         lv_label_set_text(live_.infoPerf, settings_.cpuRenderText.c_str());
     }
@@ -644,12 +653,14 @@ void WorkbenchSettingsScreen::RefreshLiveLabelsInPlace() {
         const uint32_t totalKb = static_cast<uint32_t>(mon.total_size / 1024U);
         if (live_.infoMem != nullptr) {
             char memBuf[48]{};
-            std::snprintf(memBuf, sizeof(memBuf), "%u / %u KB (UI)", usedKb, totalKb);
+            std::snprintf(memBuf, sizeof(memBuf), "%u / %u KB (UI)",
+                          static_cast<unsigned>(usedKb), static_cast<unsigned>(totalKb));
             lv_label_set_text(live_.infoMem, memBuf);
         }
         if (live_.devLvglHeap != nullptr) {
             char heapBuf[64]{};
-            std::snprintf(heapBuf, sizeof(heapBuf), "%u / %u KB (%u%% frag)", usedKb, totalKb,
+            std::snprintf(heapBuf, sizeof(heapBuf), "%u / %u KB (%u%% frag)",
+                          static_cast<unsigned>(usedKb), static_cast<unsigned>(totalKb),
                           static_cast<unsigned>(mon.frag_pct));
             lv_label_set_text(live_.devLvglHeap, heapBuf);
         }

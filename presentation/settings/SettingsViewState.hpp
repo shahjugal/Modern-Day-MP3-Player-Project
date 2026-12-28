@@ -103,6 +103,10 @@ struct SettingsViewState {
     std::string hostRamText = "N/A";
     std::string processCpuText = "N/A";
     std::string gpuUsageText = "N/A (No GPU)";
+    bool hasLiveHardwareStats = false;
+    std::string audioHealthText;
+    std::string taskStacksText;
+    std::string resetReasonText;
 
     static const std::array<SettingsCategory, 6>& AllCategories();
     static const char* CategoryTitle(SettingsCategory category);

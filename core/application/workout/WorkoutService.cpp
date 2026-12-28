@@ -266,7 +266,7 @@ std::string WorkoutService::SaveSessionAsRoutine(const WorkoutSession& session) 
             RoutineSetTemplate tmpl{};
             tmpl.type = ls.type;
             tmpl.targetReps = ls.reps;
-            tmpl.targetWeightG = std::max(0, ls.weightG);
+            tmpl.targetWeightG = std::max<int32_t>(0, ls.weightG);
             re.sets.push_back(tmpl);
         }
         if (!re.sets.empty()) {
@@ -572,7 +572,7 @@ bool WorkoutService::StartFromRoutine(const std::string& routineId) {
             LoggedSet ls{};
             ls.type = re.sets[i].type;
             ls.reps = re.sets[i].targetReps;
-            ls.weightG = std::max(0, re.sets[i].targetWeightG);
+            ls.weightG = std::max<int32_t>(0, re.sets[i].targetWeightG);
             PrefillSetDefaults(le, i, ls);
             le.sets.push_back(ls);
         }

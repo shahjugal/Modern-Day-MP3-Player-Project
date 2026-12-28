@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.3.0"
+  joltwallet/littlefs: "^1.16.4"
+  espressif/esp_lcd_qemu_rgb: "^1.0.2"

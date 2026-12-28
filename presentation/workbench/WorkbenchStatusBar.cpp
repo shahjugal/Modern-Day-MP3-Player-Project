@@ -897,7 +897,7 @@ void WorkbenchStatusBar::RefreshRestPillStyle() {
 
 void WorkbenchStatusBar::EqTimerCb(lv_timer_t* timer) {
     auto* self = static_cast<WorkbenchStatusBar*>(lv_timer_get_user_data(timer));
-    if (self == nullptr || !self->isPlaying_) {
+    if (self == nullptr || !self->isPlaying_ || !self->displayAwake_) {
         return;
     }
     StepMiniEqBars(self->eqBars_, self->eqPhase_);

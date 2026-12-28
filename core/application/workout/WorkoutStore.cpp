@@ -96,7 +96,7 @@ void SerializeLoggedSetJson(std::string& out, std::size_t idx, const LoggedSet& 
     AppendKvUInt(out, "index", static_cast<uint64_t>(idx), false);
     AppendKvStr(out, "type", ToHevyString(s.type), true);
     out += ",\"weight_kg\":";
-    out += FormatDecimalClean(static_cast<double>(std::max(0, s.weightG)) / 1000.0, 3);
+    out += FormatDecimalClean(static_cast<double>(std::max<int32_t>(0, s.weightG)) / 1000.0, 3);
     AppendKvUInt(out, "reps", s.reps, true);
     out += ",\"distance_meters\":null,\"duration_seconds\":null,\"rpe\":";
     if (s.rpeX10 > 0U) {

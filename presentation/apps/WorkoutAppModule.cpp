@@ -925,7 +925,7 @@ public:
                         lv_obj_set_style_bg_opa(
                             chip,
                             s.completed ? static_cast<lv_opa_t>(theme_.IsLightMode() ? 26U : 46U)
-                                        : LV_OPA_COVER,
+                                        : static_cast<lv_opa_t>(LV_OPA_COVER),
                             LV_PART_MAIN);
                         lv_obj_set_style_border_color(
                             chip,

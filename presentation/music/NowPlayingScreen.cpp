@@ -351,7 +351,7 @@ void NowPlayingScreen::ApplyTrackAndModeText() {
     if (widgets_.titleLabel == nullptr) {
         return;
     }
-    if (state_.tracks.empty()) {
+    if (!state_.HasAnyTracks()) {
         if (hasSynced_ && lastStatus_ == state_.statusMessage) {
             return;
         }

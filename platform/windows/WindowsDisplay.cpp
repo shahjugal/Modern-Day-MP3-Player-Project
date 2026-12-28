@@ -164,14 +164,19 @@ void WindowsDisplay::SetPower(bool on) {
 }
 
 void WindowsDisplay::RenderTick() {
+    (void)RenderTickMs();
+}
+
+uint32_t WindowsDisplay::RenderTickMs() {
     if (!initialized_) {
-        return;
+        return 16U;
     }
-    lv_timer_handler();
+    const uint32_t waitMs = lv_timer_handler();
     if (frameDirty_) {
         Present();
         frameDirty_ = false;
     }
+    return waitMs;
 }
 
 bool WindowsDisplay::AllocateSurfaceAndBuffers(uint16_t width, uint16_t height) {

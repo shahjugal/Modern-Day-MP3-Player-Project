@@ -703,13 +703,31 @@ bool SettingsPresenter::RefreshLiveTelemetry() {
 
     if (systemStats_ != nullptr) {
         const platform::SystemStats sys = systemStats_->Sample();
+        viewState_.hasLiveHardwareStats = sys.hasLiveHardwareStats;
         if (sys.hasLiveHardwareStats) {
             viewState_.internalRamText =
                 FormatBytesPair(sys.internalRamUsedBytes, sys.internalRamTotalBytes);
             viewState_.psramText = FormatBytesPair(sys.psramUsedBytes, sys.psramTotalBytes);
+            char audioBuf[64]{};
+            std::snprintf(audioBuf, sizeof(audioBuf), "%u underruns | %.1f ms max",
+                          static_cast<unsigned>(sys.audioUnderruns),
+                          static_cast<double>(sys.audioPumpMaxUs) / 1000.0);
+            viewState_.audioHealthText = audioBuf;
+            char stackBuf[64]{};
+            std::snprintf(stackBuf, sizeof(stackBuf), "UI %uK | Aud %uK | IO %uK",
+                          static_cast<unsigned>(sys.uiTaskStackFreeBytes / 1024U),
+                          static_cast<unsigned>(sys.audioTaskStackFreeBytes / 1024U),
+                          static_cast<unsigned>(sys.ioTaskStackFreeBytes / 1024U));
+            viewState_.taskStacksText = stackBuf;
+            viewState_.resetReasonText =
+                (sys.resetReason != nullptr && sys.resetReason[0] != '\0') ? sys.resetReason
+                                                                           : "Unknown";
         } else {
             viewState_.internalRamText = "512 KB (ESP32 target)";
             viewState_.psramText = "8 MB (ESP32 target)";
+            viewState_.audioHealthText.clear();
+            viewState_.taskStacksText.clear();
+            viewState_.resetReasonText.clear();
         }
         if (sys.hasProcessStats) {
             char procBuf[32]{};
@@ -726,9 +744,11 @@ bool SettingsPresenter::RefreshLiveTelemetry() {
 
     const std::string key = viewState_.internalUsageText + "|" + viewState_.sdUsageText + "|" +
                             viewState_.sdStatusText + "|" + viewState_.settingsLoadStatus + "|" +
+                            viewState_.internalRamText + "|" + viewState_.psramText + "|" +
                             viewState_.processRamText + "|" + viewState_.hostRamText + "|" +
                             viewState_.processCpuText + "|" + viewState_.gpuUsageText + "|" +
-                            viewState_.saveToast;
+                            viewState_.audioHealthText + "|" + viewState_.taskStacksText + "|" +
+                            viewState_.resetReasonText + "|" + viewState_.saveToast;
     if (key == lastSnapshotKey_) {
         return false;
     }

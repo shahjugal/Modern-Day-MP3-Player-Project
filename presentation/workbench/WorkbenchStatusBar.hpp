@@ -40,6 +40,7 @@ public:
     void CaptureGlassBackdrop(lv_obj_t* contentHost, uint32_t contentSig);
     void ClearGlassBlur();
     void SetVisible(bool visible);
+    void SetDisplayAwake(bool awake) { displayAwake_ = awake; }
     void RefreshThemeColors();
     void SetEqClickCallback(std::function<void()> cb) { onEqClick_ = std::move(cb); }
 
@@ -129,6 +130,7 @@ private:
     lv_timer_t* eqTimer_ = nullptr;
     uint8_t eqPhase_ = 0;
     bool isPlaying_ = false;
+    bool displayAwake_ = true;
     bool hasPlayingState_ = false;
     uint32_t lastEqHex_ = 0;
     bool lastSdMounted_ = true;

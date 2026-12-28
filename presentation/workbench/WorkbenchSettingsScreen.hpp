@@ -95,6 +95,9 @@ private:
         lv_obj_t* devProcCpu = nullptr;
         lv_obj_t* devUiCpu = nullptr;
         lv_obj_t* devGpu = nullptr;
+        lv_obj_t* devAudioHealth = nullptr;
+        lv_obj_t* devTaskStacks = nullptr;
+        lv_obj_t* devResetReason = nullptr;
         lv_obj_t* internalUsage = nullptr;
         lv_obj_t* internalBar = nullptr;
         lv_obj_t* sdUsage = nullptr;

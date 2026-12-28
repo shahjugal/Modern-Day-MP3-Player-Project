@@ -69,13 +69,13 @@ bool BlurRgb565RegionGaussian(const uint8_t* srcPixels, uint16_t srcW, uint16_t 
     // Pass 1: Horizontal separable convolution over padded row span.
     std::vector<RgbTriplet> horiz(static_cast<std::size_t>(padH) * static_cast<std::size_t>(w));
     for (int32_t py = 0; py < padH; ++py) {
-        const int32_t sy = std::clamp(padTop + py, 0, maxSy);
+        const int32_t sy = std::clamp<int32_t>(padTop + py, 0, maxSy);
         const std::size_t rowOff = static_cast<std::size_t>(sy) * srcW;
         const std::size_t dstRow = static_cast<std::size_t>(py) * w;
         for (int32_t px = 0; px < static_cast<int32_t>(w); ++px) {
             uint32_t accR = 0U, accG = 0U, accB = 0U;
             for (int32_t k = -r; k <= r; ++k) {
-                const int32_t sx = std::clamp(x + px + k, 0, maxSx);
+                const int32_t sx = std::clamp<int32_t>(x + px + k, 0, maxSx);
                 const uint16_t p = ReadRgb565(srcPixels, rowOff + static_cast<std::size_t>(sx));
                 const uint32_t wt = kernel[static_cast<std::size_t>(k + r)];
                 accR += static_cast<uint32_t>(((p >> 11U) & 0x1FU) * 255U / 31U) * wt;

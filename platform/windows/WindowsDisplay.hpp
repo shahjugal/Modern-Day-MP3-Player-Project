@@ -32,6 +32,7 @@ public:
     void SetBacklight(uint8_t levelPercent) override;
     void SetPower(bool on) override;
     void RenderTick() override;
+    uint32_t RenderTickMs();
 
     void Resize(uint16_t width, uint16_t height);
     void SetTitle(const std::string& title);

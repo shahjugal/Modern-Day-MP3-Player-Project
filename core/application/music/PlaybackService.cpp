@@ -80,6 +80,7 @@ void PlaybackService::WorkerLoop() {
             should_pump = true;
         }
         if (should_pump) {
+#if defined(__cpp_exceptions)
             try {
                 if (!PumpOnce()) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -99,6 +100,11 @@ void PlaybackService::WorkerLoop() {
                 state_ = PlaybackState::Stopped;
                 last_error_ = "Audio fault: unknown error";
             }
+#else
+            if (!PumpOnce()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+#endif
         }
     }
 }
@@ -459,8 +465,8 @@ void PlaybackService::ApplyAudioDspLocked(int16_t* pcm, std::size_t frames) {
         }
         const int32_t outL = (((s[0] * gainL) >> 8) * fadeQ8) >> 8;
         const int32_t outR = (((s[1] * gainR) >> 8) * fadeQ8) >> 8;
-        pcm[i * 2U] = static_cast<int16_t>(std::clamp(outL, -32768, 32767));
-        pcm[i * 2U + 1U] = static_cast<int16_t>(std::clamp(outR, -32768, 32767));
+        pcm[i * 2U] = static_cast<int16_t>(std::clamp<int32_t>(outL, -32768, 32767));
+        pcm[i * 2U + 1U] = static_cast<int16_t>(std::clamp<int32_t>(outR, -32768, 32767));
     }
 }
 
@@ -481,8 +487,20 @@ void PlaybackService::SetVolumeChangedCallback(VolumeChangedCallback cb) {
 }
 
 bool PlaybackService::PumpOnce() {
+    const auto pumpStart = std::chrono::steady_clock::now();
     uint32_t recent_id = 0;
     bool did_work = false;
+    auto recordTiming = [this, pumpStart]() {
+        const auto us = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - pumpStart)
+                .count());
+        pump_calls_.fetch_add(1U, std::memory_order_relaxed);
+        uint32_t prev = max_pump_us_.load(std::memory_order_relaxed);
+        while (us > prev &&
+               !max_pump_us_.compare_exchange_weak(prev, us, std::memory_order_relaxed)) {
+        }
+    };
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (state_ != PlaybackState::Playing || active_stream_ == nullptr) {
@@ -499,16 +517,19 @@ bool PlaybackService::PumpOnce() {
             position_ms_ = (duration_ms_ > 0ULL) ? std::min(pos, duration_ms_) : pos;
             ApplyAudioDspLocked(pcm_buffer_.data(), frames);
             audio_output_.WriteSamples(pcm_buffer_.data(), frames * kOutputChannels);
+            recordTiming();
             return true;
         }
         const platform::StorageError err = decoder_.LastStreamError();
         if (err != platform::StorageError::Ok) {
             HandleStreamErrorLocked(err);
+            recordTiming();
             return false;
         }
         did_work = AdvanceAfterEofLocked(recent_id);
     }
     NotifyRecentPlayed(recent_id);
+    recordTiming();
     return did_work;
 }
 

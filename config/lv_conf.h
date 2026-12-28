@@ -18,7 +18,9 @@
 
 #if LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN
     /* Sized for RGB565 GIF canvas (~307 KB @ 480x320) + cover decode buffers within PSRAM budget. */
-    #define LV_MEM_SIZE (4 * 1024 * 1024U)
+    #ifndef LV_MEM_SIZE
+        #define LV_MEM_SIZE (4 * 1024 * 1024U)
+    #endif
 #endif
 
 /*============================================================================
@@ -33,6 +35,12 @@
 /* Keep LVGL's built-in SDL backend disabled; we use a thin custom SDL2 display bridge. */
 #define LV_USE_SDL 0
 #define LV_USE_OS LV_OS_NONE
+
+#if defined(ESP_PLATFORM)
+    /* On ESP32-S3, route LVGL's heap to Octal PSRAM when enabled so internal SRAM stays DMA-free. */
+    #undef LV_USE_STDLIB_MALLOC
+    #define LV_USE_STDLIB_MALLOC LV_STDLIB_CLIB
+#endif
 
 /*============================================================================
  * LOGGING
@@ -72,7 +80,12 @@
 #define LV_USE_BUTTON 1
 #define LV_USE_BUTTONMATRIX 1
 #define LV_USE_GIF 1
-#define LV_GIF_CACHE_DECODE_DATA 0
+#if defined(PLAYER_BOARD_PROFILE_QEMU) && PLAYER_BOARD_PROFILE_QEMU
+    /* Non-PSRAM QEMU has ~336 KB SRAM total; keep GIF decode cache off there only. */
+    #define LV_GIF_CACHE_DECODE_DATA 0
+#else
+    #define LV_GIF_CACHE_DECODE_DATA 1
+#endif
 #define LV_USE_IMAGE 1
 #define LV_USE_LABEL 1
 #define LV_USE_LIST 1

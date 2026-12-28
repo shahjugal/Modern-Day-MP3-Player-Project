@@ -431,7 +431,8 @@ void WorkbenchSettingsScreen::BuildDeviceInfoPane() {
     char memBuf[48]{};
     const uint32_t usedKb = static_cast<uint32_t>((mon.total_size - mon.free_size) / 1024U);
     const uint32_t totalKb = static_cast<uint32_t>(mon.total_size / 1024U);
-    std::snprintf(memBuf, sizeof(memBuf), "%u / %u KB (UI)", usedKb, totalKb);
+    std::snprintf(memBuf, sizeof(memBuf), "%u / %u KB (UI)", static_cast<unsigned>(usedKb),
+                  static_cast<unsigned>(totalKb));
     live_.infoMem = AddInfoLine(card, "Memory", memBuf);
     live_.infoPerf = AddInfoLine(card, "Performance", settings_.cpuRenderText);
 
@@ -572,14 +573,20 @@ void WorkbenchSettingsScreen::BuildDeveloperPane() {
     char heapBuf[64]{};
     const uint32_t usedKb = static_cast<uint32_t>((mon.total_size - mon.free_size) / 1024U);
     const uint32_t totalKb = static_cast<uint32_t>(mon.total_size / 1024U);
-    std::snprintf(heapBuf, sizeof(heapBuf), "%u / %u KB (%u%% frag)", usedKb, totalKb,
-                  static_cast<unsigned>(mon.frag_pct));
+    std::snprintf(heapBuf, sizeof(heapBuf), "%u / %u KB (%u%% frag)", static_cast<unsigned>(usedKb),
+                  static_cast<unsigned>(totalKb), static_cast<unsigned>(mon.frag_pct));
     live_.devLvglHeap = AddInfoLine(memCard, "LVGL Heap", heapBuf);
 
     lv_obj_t* computeCard = AddFocusableInfoCard("COMPUTE");
     live_.devProcCpu = AddInfoLine(computeCard, "CPU (Proc)", settings_.processCpuText);
     live_.devUiCpu = AddInfoLine(computeCard, "CPU (UI)", settings_.cpuRenderText);
     live_.devGpu = AddInfoLine(computeCard, "GPU", settings_.gpuUsageText);
+    if (settings_.hasLiveHardwareStats) {
+        lv_obj_t* hwCard = AddFocusableInfoCard("HARDWARE");
+        live_.devAudioHealth = AddInfoLine(hwCard, "Audio Pump", settings_.audioHealthText);
+        live_.devTaskStacks = AddInfoLine(hwCard, "Stack Free", settings_.taskStacksText);
+        live_.devResetReason = AddInfoLine(hwCard, "Boot Reset", settings_.resetReasonText);
+    }
 }
 
 lv_obj_t* WorkbenchSettingsScreen::AddFocusableInfoCard(const char* sectionTitle) {

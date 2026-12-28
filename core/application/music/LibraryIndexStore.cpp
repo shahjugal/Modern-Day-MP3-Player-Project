@@ -154,7 +154,8 @@ platform::StorageError FingerprintDirRecursive(const platform::IRemovableStorage
 // 4 KB sliding cache over music_strings.bin to keep sequential prefix scans fast.
 class PoolPrefixReader {
 public:
-    explicit PoolPrefixReader(platform::IByteStream& stream) : stream_(stream) {
+    explicit PoolPrefixReader(platform::IByteStream& stream)
+        : stream_(stream), buf_(4096U) {
         totalSize_ = stream_.Size();
     }
 
@@ -197,10 +198,10 @@ private:
             uint64_t pos = 0;
             std::size_t got = 0;
             const std::size_t want = static_cast<std::size_t>(
-                std::min<uint64_t>(sizeof(buf_), totalSize_ - off));
+                std::min<uint64_t>(buf_.size(), totalSize_ - off));
             if (stream_.Seek(static_cast<int64_t>(off), platform::SeekOrigin::Set, pos) !=
                     platform::StorageError::Ok ||
-                stream_.Read(buf_, want, got) != platform::StorageError::Ok || got == 0U) {
+                stream_.Read(buf_.data(), want, got) != platform::StorageError::Ok || got == 0U) {
                 return false;
             }
             bufStart_ = off;
@@ -214,7 +215,7 @@ private:
     uint64_t totalSize_ = 0;
     uint64_t bufStart_ = 0;
     std::size_t bufLen_ = 0;
-    uint8_t buf_[4096]{};
+    std::vector<uint8_t> buf_;
 };
 
 struct SortKey {
@@ -276,7 +277,7 @@ platform::StorageError BuildSingleSortedIndex(const IndexStorageRef& storage,
     PoolPrefixReader pool(strStream);
 
     static constexpr uint32_t kChunkRecs = 64U;
-    uint8_t buf[kChunkRecs * LibraryIndexWriter::kRecordBytes]{};
+    std::vector<uint8_t> buf(kChunkRecs * LibraryIndexWriter::kRecordBytes);
     uint64_t pos = 0;
     if (recStream.Seek(0, platform::SeekOrigin::Set, pos) != platform::StorageError::Ok) {
         return platform::StorageError::IoError;
@@ -285,11 +286,12 @@ platform::StorageError BuildSingleSortedIndex(const IndexStorageRef& storage,
         const uint32_t batch = std::min(kChunkRecs, trackCount - base);
         const std::size_t want = static_cast<std::size_t>(batch) * LibraryIndexWriter::kRecordBytes;
         std::size_t got = 0;
-        if (recStream.Read(buf, want, got) != platform::StorageError::Ok || got != want) {
+        if (recStream.Read(buf.data(), want, got) != platform::StorageError::Ok || got != want) {
             return platform::StorageError::IoError;
         }
         for (uint32_t i = 0; i < batch; ++i) {
-            const uint8_t* rec = buf + static_cast<std::size_t>(i) * LibraryIndexWriter::kRecordBytes;
+            const uint8_t* rec =
+                buf.data() + static_cast<std::size_t>(i) * LibraryIndexWriter::kRecordBytes;
             SortKey k{};
             const uint32_t strOff = GetLe32(rec + offField);
             const uint16_t strLen = GetLe16(rec + lenField);
@@ -327,15 +329,15 @@ platform::StorageError BuildSingleSortedIndex(const IndexStorageRef& storage,
         return oErr == platform::StorageError::Ok ? platform::StorageError::IoError : oErr;
     }
 
-    uint8_t chunk[LibraryIndexWriter::kFlushChunkBytes]{};
+    std::vector<uint8_t> chunk(LibraryIndexWriter::kFlushChunkBytes);
     std::size_t fill = 0;
     for (const SortKey& k : keys) {
-        PutLe32(chunk + fill, k.recIdx);
+        PutLe32(chunk.data() + fill, k.recIdx);
         fill += 4U;
-        if (fill < sizeof(chunk)) {
+        if (fill < chunk.size()) {
             continue;
         }
-        const platform::StorageError wErr = out->Write(chunk, fill);
+        const platform::StorageError wErr = out->Write(chunk.data(), fill);
         if (wErr != platform::StorageError::Ok) {
             out->Abort();
             return wErr;
@@ -343,7 +345,7 @@ platform::StorageError BuildSingleSortedIndex(const IndexStorageRef& storage,
         fill = 0;
     }
     if (fill > 0U) {
-        const platform::StorageError wErr = out->Write(chunk, fill);
+        const platform::StorageError wErr = out->Write(chunk.data(), fill);
         if (wErr != platform::StorageError::Ok) {
             out->Abort();
             return wErr;
@@ -381,24 +383,24 @@ platform::StorageError BuildSingleGroupIndex(const IndexStorageRef& storage,
     }
 
     PoolPrefixReader pool(strStream);
-    uint8_t ordChunk[LibraryIndexWriter::kFlushChunkBytes]{};
-    uint8_t outChunk[LibraryIndexWriter::kFlushChunkBytes]{};
+    std::vector<uint8_t> ordChunk(LibraryIndexWriter::kFlushChunkBytes);
+    std::vector<uint8_t> outChunk(LibraryIndexWriter::kFlushChunkBytes);
     std::size_t outFill = 0;
 
     auto emitGroup = [&](uint32_t firstOrd, uint32_t count, uint32_t repRec, uint32_t coverRec,
                          uint32_t flags) -> platform::StorageError {
-        if (outFill + LibraryIndexWriter::kGroupRecordBytes > sizeof(outChunk)) {
-            const platform::StorageError wErr = out->Write(outChunk, outFill);
+        if (outFill + LibraryIndexWriter::kGroupRecordBytes > outChunk.size()) {
+            const platform::StorageError wErr = out->Write(outChunk.data(), outFill);
             if (wErr != platform::StorageError::Ok) {
                 return wErr;
             }
             outFill = 0;
         }
-        PutLe32(outChunk + outFill + 0, firstOrd);
-        PutLe32(outChunk + outFill + 4, count);
-        PutLe32(outChunk + outFill + 8, repRec);
-        PutLe32(outChunk + outFill + 12, coverRec);
-        PutLe32(outChunk + outFill + 16, flags);
+        PutLe32(outChunk.data() + outFill + 0, firstOrd);
+        PutLe32(outChunk.data() + outFill + 4, count);
+        PutLe32(outChunk.data() + outFill + 8, repRec);
+        PutLe32(outChunk.data() + outFill + 12, coverRec);
+        PutLe32(outChunk.data() + outFill + 16, flags);
         outFill += LibraryIndexWriter::kGroupRecordBytes;
         return platform::StorageError::Ok;
     };
@@ -418,13 +420,14 @@ platform::StorageError BuildSingleGroupIndex(const IndexStorageRef& storage,
         const uint32_t batch = std::min(kOrdBatch, trackCount - base);
         const std::size_t want = static_cast<std::size_t>(batch) * 4U;
         std::size_t got = 0;
-        if (ordStream->Read(ordChunk, want, got) != platform::StorageError::Ok || got != want) {
+        if (ordStream->Read(ordChunk.data(), want, got) != platform::StorageError::Ok ||
+            got != want) {
             out->Abort();
             return platform::StorageError::IoError;
         }
         for (uint32_t i = 0; i < batch; ++i) {
             const uint32_t ordPos = base + i;
-            const uint32_t recIdx = GetLe32(ordChunk + static_cast<std::size_t>(i) * 4U);
+            const uint32_t recIdx = GetLe32(ordChunk.data() + static_cast<std::size_t>(i) * 4U);
             uint64_t pos = 0;
             std::size_t rgot = 0;
             const uint64_t rOff = static_cast<uint64_t>(recIdx) * LibraryIndexWriter::kRecordBytes;
@@ -479,7 +482,7 @@ platform::StorageError BuildSingleGroupIndex(const IndexStorageRef& storage,
         }
     }
     if (outFill > 0U) {
-        const platform::StorageError wErr = out->Write(outChunk, outFill);
+        const platform::StorageError wErr = out->Write(outChunk.data(), outFill);
         if (wErr != platform::StorageError::Ok) {
             out->Abort();
             return wErr;
@@ -1279,16 +1282,18 @@ bool LibraryIndexStore::FindTrackById(uint32_t trackId, Track& out, uint32_t* ou
         }
     }
     static constexpr uint32_t kChunkRecs = 64U;
-    uint8_t buf[kChunkRecs * LibraryIndexWriter::kRecordBytes]{};
+    std::vector<uint8_t> buf(kChunkRecs * LibraryIndexWriter::kRecordBytes);
     for (uint32_t base = 0; base < count_; base += kChunkRecs) {
         const uint32_t batch = std::min(kChunkRecs, count_ - base);
         const uint64_t off = static_cast<uint64_t>(base) * LibraryIndexWriter::kRecordBytes;
         const std::size_t bytes = static_cast<std::size_t>(batch) * LibraryIndexWriter::kRecordBytes;
-        if (!ReadBytesAt(LibraryIndexWriter::kRecordsPath, recStream_.get(), off, buf, bytes)) {
+        if (!ReadBytesAt(LibraryIndexWriter::kRecordsPath, recStream_.get(), off, buf.data(),
+                         bytes)) {
             return false;
         }
         for (uint32_t i = 0; i < batch; ++i) {
-            const uint8_t* rec = buf + static_cast<std::size_t>(i) * LibraryIndexWriter::kRecordBytes;
+            const uint8_t* rec =
+                buf.data() + static_cast<std::size_t>(i) * LibraryIndexWriter::kRecordBytes;
             if (GetLe32(rec) == trackId) {
                 if (!DecodeTrackRecord(rec, out)) {
                     return false;
