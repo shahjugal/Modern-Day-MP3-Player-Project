@@ -27,7 +27,6 @@ public:
     bool TryMount();
     void Unmount();
     bool IsMounted() const { return mounted_.load(std::memory_order_acquire); }
-    void PollCardDetect();
     // Non-mutating card-detect check so the caller can run two-phase SdRemoving -> Unmount.
     bool PollCardDetectDesired(bool& outWantMounted) const;
     void SetReadOnlyOverride(bool ro) { readOnly_.store(ro, std::memory_order_relaxed); }

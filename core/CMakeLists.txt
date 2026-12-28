@@ -8,6 +8,7 @@ add_library(player_core STATIC
     application/music/FlacParser.cpp
     application/music/Id3Parser.cpp
     application/music/LibraryIndexStore.cpp
+    application/music/LibraryIndexWriter.cpp
     application/music/Mp3Decoder.cpp
     application/music/MultiCodecDecoder.cpp
     application/music/MusicLibraryService.cpp
@@ -17,6 +18,7 @@ add_library(player_core STATIC
     application/workout/WorkoutJson.cpp
     application/workout/WorkoutService.cpp
     application/workout/WorkoutStore.cpp
+    application/workout/WorkoutStoreCodec.cpp
     application/workout/WorkoutTransferService.cpp
     src/App.cpp
     src/DisplayProfile.cpp
