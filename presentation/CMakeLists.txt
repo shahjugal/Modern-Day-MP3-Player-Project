@@ -118,6 +118,8 @@ target_include_directories(player_presentation
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}/assets
     SYSTEM PRIVATE
         ${lvgl_SOURCE_DIR}/src/libs
 )

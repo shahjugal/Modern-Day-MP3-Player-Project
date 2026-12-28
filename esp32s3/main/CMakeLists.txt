@@ -147,6 +147,7 @@ idf_component_register(
         "${ROOT}/core"
         "${ROOT}/presentation/include"
         "${ROOT}/presentation"
+        "${ROOT}/assets"
         "${PLAYER_DR_LIBS_DIR}"
         "${PLAYER_LVGL_DIR}/src/libs"
     REQUIRES
