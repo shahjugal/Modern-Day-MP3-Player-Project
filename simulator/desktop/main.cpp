@@ -387,21 +387,23 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                                       ? static_cast<IStatusBar&>(wbBar)
                                       : static_cast<IStatusBar&>(classicBar);
                 HandleGlobalTransport(ev, mediaRouter, settingsManager, bar);
-                if (IsVolumeEvent(ev)) {
+                auto handleVolumeChange = [&]() {
                     const uint8_t step = settingsManager.Get().volume_step;
                     const uint8_t cap = settingsManager.Get().max_volume_cap;
                     const uint8_t prevVol = settingsManager.Get().volume;
                     uint8_t nextVol = app.State().volumePercent;
-                    if (step != 5U || ev == player::platform::InputEvent::VolUpLong ||
-                        ev == player::platform::InputEvent::VolDownLong) {
+                    const bool customStep = (step != 5U ||
+                                             ev == player::platform::InputEvent::VolUpLong ||
+                                             ev == player::platform::InputEvent::VolDownLong);
+                    if (customStep) {
                         const bool isLong = (ev == player::platform::InputEvent::VolUpLong ||
                                              ev == player::platform::InputEvent::VolDownLong);
-                        const bool up = (ev == player::platform::InputEvent::VolUp ||
-                                         ev == player::platform::InputEvent::VolUpLong);
-                        const int mag = static_cast<int>(step) * (isLong ? 2 : 1);
-                        const int delta = up ? mag : -mag;
-                        nextVol = static_cast<uint8_t>(std::clamp(static_cast<int>(prevVol) + delta,
-                                                                  0, static_cast<int>(cap)));
+                        const bool isUp = (ev == player::platform::InputEvent::VolUp ||
+                                           ev == player::platform::InputEvent::VolUpLong);
+                        const int magnitude = static_cast<int>(step) * (isLong ? 2 : 1);
+                        const int delta = isUp ? magnitude : -magnitude;
+                        nextVol = static_cast<uint8_t>(
+                            std::clamp(static_cast<int>(prevVol) + delta, 0, static_cast<int>(cap)));
                     } else {
                         nextVol = std::min(nextVol, cap);
                     }
@@ -412,6 +414,9 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
                         volHud.ShowVolume(app.State().volumePercent, simDevice.headphonesConnected,
                                           atLimit, app.State().displayProfile);
                     }
+                };
+                if (IsVolumeEvent(ev)) {
+                    handleVolumeChange();
                 }
             }
             LogInfo("Input.Event", std::string(player::core::App::InputEventName(ev)) +

@@ -19,57 +19,6 @@ bool EndsWithJsonCi(const std::string& name) {
     return low.size() > 5U && low.compare(low.size() - 5U, 5U, ".json") == 0;
 }
 
-std::string MakeSlugId(const std::string& title) {
-    std::string slug;
-    slug.reserve(32U);
-    for (char ch : title) {
-        const unsigned char u = static_cast<unsigned char>(ch);
-        if (std::isalnum(u) != 0) {
-            slug.push_back(static_cast<char>(std::tolower(u)));
-        } else if (!slug.empty() && slug.back() != '_') {
-            slug.push_back('_');
-        }
-        if (slug.size() >= 28U) break;
-    }
-    while (!slug.empty() && slug.back() == '_') slug.pop_back();
-    return slug.empty() ? ("ex_" + FormatHex8(Fnv1a32Str(title))) : slug;
-}
-
-bool ValidateJsonStreamPass1(platform::IByteStream& stream, std::string& outErr) {
-    uint64_t pos = 0U;
-    if (stream.Seek(0, platform::SeekOrigin::Set, pos) != platform::StorageError::Ok) {
-        outErr = "Failed rewinding import file";
-        return false;
-    }
-    JsonPullReader r(stream, WorkoutLimits::kMaxBackupImportBytes);
-    JsonToken tok = JsonToken::None;
-    if (!r.NextValue(tok) || tok != JsonToken::ObjectStart) {
-        outErr = (r.Error() == JsonError::TooLarge) ? "Import file exceeds 4 MB cap"
-                                                    : "Import JSON must start with '{'";
-        return false;
-    }
-    if (!r.SkipValue(tok) || r.Error() != JsonError::Ok) {
-        switch (r.Error()) {
-            case JsonError::TooLarge: outErr = "Import file exceeds safety limit"; break;
-            case JsonError::TooDeep: outErr = "Import JSON nested too deeply"; break;
-            case JsonError::Truncated: outErr = "Import JSON is truncated"; break;
-            case JsonError::IoError: outErr = "I/O error reading import file"; break;
-            default: outErr = "Malformed JSON syntax in import file"; break;
-        }
-        return false;
-    }
-    // Reject trailing garbage after root object.
-    if (r.NextValue(tok) && tok != JsonToken::EndOfDoc) {
-        outErr = "Unexpected trailing content after JSON root";
-        return false;
-    }
-    if (r.Error() != JsonError::Ok) {
-        outErr = "Malformed trailing bytes in import file";
-        return false;
-    }
-    return true;
-}
-
 std::string FormatSessionCsvRows(const WorkoutSession& s, bool metric) {
     const std::string startStr = CsvEscapeField(FormatHevyCsvTimestamp(s.startEpochSec));
     const std::string endStr =

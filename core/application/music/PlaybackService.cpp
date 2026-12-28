@@ -7,16 +7,6 @@
 namespace player::core {
 namespace {
 
-std::string FormatStreamError(platform::StorageError err) {
-    if (err == platform::StorageError::NotPresent) {
-        return "SD card removed";
-    }
-    if (err == platform::StorageError::NotFound) {
-        return "Track file not found";
-    }
-    return std::string("Audio read error: ") + platform::ToString(err);
-}
-
 uint32_t SeedRng(platform::IClock& clock) {
     const uint64_t ms = clock.NowMs();
     return static_cast<uint32_t>(ms ^ (ms >> 32U) ^ 0x9E3779B9U);

@@ -383,7 +383,7 @@ void UiTask(void* arg) {
                 nowMs));
             ESP_LOGI(kTag, "SD_STATE: mounted=0");
         }
-        if (busCtx.pendingSdMount) {
+        auto handlePendingSdMount = [&]() {
             busCtx.pendingSdMount = false;
             const bool mounted = ctx->sdStorage.TryMount();
             if (mounted) {
@@ -396,6 +396,9 @@ void UiTask(void* arg) {
             }
             ESP_LOGI(kTag, "SD_STATE: mounted=%d tracks=%u", mounted ? 1 : 0,
                      static_cast<unsigned>(musicPresenter.TotalTrackCount()));
+        };
+        if (busCtx.pendingSdMount) {
+            handlePendingSdMount();
         }
         if (ctx->rebuildCacheRequested.exchange(false, std::memory_order_acq_rel)) {
             ctx->playback->Stop();
@@ -421,16 +424,17 @@ void UiTask(void* arg) {
         musicState.animatedArtworkEnabled =
             cfg.animated_artwork_enabled && !batterySaverLow && hasPsram &&
             !ctx->bootDiag.safeModeRecommended;
-        if (cfg.auto_power_off_min > 0U && !ctx->power.IsDisplayOn() &&
+        const bool canAutoPowerOff =
+            cfg.auto_power_off_min > 0U && !ctx->power.IsDisplayOn() &&
             !ctx->workoutService->HasActiveSession() &&
-            musicPresenter.PlaybackState() != core::PlaybackState::Playing) {
-            idleOffAccumMs += dtMs;
-            if (idleOffAccumMs >= static_cast<uint64_t>(cfg.auto_power_off_min) * 60000ULL) {
-                ctx->shutdownRequested.store(true, std::memory_order_release);
-                break;
-            }
-        } else {
-            idleOffAccumMs = 0ULL;
+            musicPresenter.PlaybackState() != core::PlaybackState::Playing;
+        idleOffAccumMs = canAutoPowerOff ? (idleOffAccumMs + dtMs) : 0ULL;
+        const bool idleExpired =
+            canAutoPowerOff &&
+            idleOffAccumMs >= static_cast<uint64_t>(cfg.auto_power_off_min) * 60000ULL;
+        if (idleExpired) {
+            ctx->shutdownRequested.store(true, std::memory_order_release);
+            break;
         }
 
         if (styleSwitchPending) {
@@ -494,15 +498,15 @@ void UiTask(void* arg) {
                 ESP_LOGI(kTag, "MEDIA: state=%s track=%s vol=%u", core::ToString(pbSt),
                          s_lastTrack.c_str(), static_cast<unsigned>(app.State().volumePercent));
             }
-            if (musicState.statusMessage != s_lastStatusMsg) {
+            const bool statusChanged = (musicState.statusMessage != s_lastStatusMsg);
+            if (statusChanged) {
                 s_lastStatusMsg = musicState.statusMessage;
-                if (!s_lastStatusMsg.empty()) {
-                    ESP_LOGI(kTag, "MEDIA_ERR: %s (FreeSRAM=%uB Largest=%uB)",
-                             s_lastStatusMsg.c_str(),
-                             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-                             static_cast<unsigned>(
-                                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
-                }
+            }
+            if (statusChanged && !s_lastStatusMsg.empty()) {
+                ESP_LOGI(kTag, "MEDIA_ERR: %s (FreeSRAM=%uB Largest=%uB)", s_lastStatusMsg.c_str(),
+                         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                         static_cast<unsigned>(
+                             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
             }
             const int wkActive = ctx->workoutService->HasActiveSession() ? 1 : 0;
             const int wkSaveErr = ctx->workoutService->SaveFailed() ? 1 : 0;

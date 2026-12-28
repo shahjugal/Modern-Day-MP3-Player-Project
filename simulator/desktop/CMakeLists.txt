@@ -1,6 +1,7 @@
 add_executable(modern_player_sim
     main.cpp
     DesktopEventLoop.cpp
+    DesktopEventLoopActions.cpp
     DesktopInputPolicy.cpp
     DesktopMaintenance.cpp
     DesktopNavRouting.cpp

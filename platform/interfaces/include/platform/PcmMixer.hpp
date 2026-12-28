@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -130,20 +131,12 @@ public:
         const std::size_t aligned_samples = frame_count * ch;
         if (music_paused) {
             std::fill(out, out + sample_count, int16_t{0});
-            if (!want_duck && duck_gain_q15_ < kGainScaleQ15) {
-                const int64_t recovered =
-                    static_cast<int64_t>(duck_gain_q15_) +
-                    static_cast<int64_t>(frame_count) * kDuckReleasePerFrame;
-                duck_gain_q15_ =
-                    static_cast<int32_t>(std::min<int64_t>(kGainScaleQ15, recovered));
-            }
+            RecoverDuckGainWhilePaused(frame_count, want_duck);
         } else {
             const std::size_t read_count = ring.Read(out, aligned_samples);
             if (read_count < sample_count) {
                 std::fill(out + read_count, out + sample_count, int16_t{0});
-                if (read_count < aligned_samples) {
-                    underrun = true;
-                }
+                underrun = (read_count < aligned_samples);
             }
             ApplyGainAndDuckInPlace(out, frame_count, ch, want_duck);
         }
@@ -296,59 +289,81 @@ private:
         return want_duck;
     }
 
-    void ApplyGainAndDuckInPlace(int16_t* out, std::size_t frame_count, std::size_t ch,
-                                 bool want_duck) {
-        const int32_t target =
-            ComputeTargetGainQ15(volume_percent_.load(std::memory_order_relaxed),
-                                 muted_.load(std::memory_order_relaxed));
-        const int32_t duck_target = want_duck ? kDuckTargetQ15 : kGainScaleQ15;
+    void RecoverDuckGainWhilePaused(const std::size_t frameCount, const bool wantDuck) {
+        if (wantDuck || duck_gain_q15_ >= kGainScaleQ15) {
+            return;
+        }
+        const int64_t recovered = static_cast<int64_t>(duck_gain_q15_) +
+                                  static_cast<int64_t>(frameCount) * kDuckReleasePerFrame;
+        duck_gain_q15_ = static_cast<int32_t>(std::min<int64_t>(kGainScaleQ15, recovered));
+    }
 
-        for (std::size_t f = 0; f < frame_count; ++f) {
-            if (duck_gain_q15_ != duck_target) {
-                const int32_t d = duck_target - duck_gain_q15_;
-                duck_gain_q15_ += (d > 0) ? std::min(d, kDuckReleasePerFrame)
-                                          : -std::min(-d, kDuckAttackPerFrame);
+    int32_t StepActiveVoiceMix(const uint32_t sampleRate) {
+        int32_t mixedSample = 0;
+        for (SfxVoice& voice : voices_) {
+            const uint8_t activeKind = voice.activeKind.load(std::memory_order_relaxed);
+            if (activeKind == 0U || voice.framesLeft == 0U) {
+                continue;
             }
-            const bool apply_duck = (duck_gain_q15_ != kGainScaleQ15);
-            for (std::size_t c = 0; c < ch; ++c) {
-                const std::size_t idx = f * ch + c;
-                const int32_t delta = target - current_gain_q15_;
-                current_gain_q15_ += (delta > 0) ? std::min(delta, kGainStepPerSample)
-                                                 : -std::min(-delta, kGainStepPerSample);
-                int32_t scaled = (static_cast<int32_t>(out[idx]) * current_gain_q15_) >> 15;
-                if (apply_duck) {
-                    scaled = (scaled * duck_gain_q15_) >> 15;
-                }
-                out[idx] = static_cast<int16_t>(std::clamp<int32_t>(scaled, -32768, 32767));
+            const uint32_t framePos = voice.totalFrames - voice.framesLeft;
+            mixedSample += StepVoiceSample(static_cast<SfxKind>(activeKind), framePos,
+                                           voice.totalFrames, sampleRate, voice.phaseAcc);
+            --voice.framesLeft;
+            if (voice.framesLeft == 0U) {
+                voice.activeKind.store(0U, std::memory_order_release);
             }
+        }
+        return mixedSample;
+    }
+
+    void ApplyMasterGainFrame(int16_t* outSamples, const std::size_t frameIndex,
+                              const std::size_t channels, const int32_t targetGainQ15,
+                              const bool applyDuck) {
+        for (std::size_t channelIdx = 0U; channelIdx < channels; ++channelIdx) {
+            const std::size_t sampleIdx = frameIndex * channels + channelIdx;
+            const int32_t delta = targetGainQ15 - current_gain_q15_;
+            current_gain_q15_ += (delta > 0) ? std::min(delta, kGainStepPerSample)
+                                             : -std::min(-delta, kGainStepPerSample);
+            int32_t scaled = (static_cast<int32_t>(outSamples[sampleIdx]) * current_gain_q15_) >> 15;
+            if (applyDuck) {
+                scaled = (scaled * duck_gain_q15_) >> 15;
+            }
+            outSamples[sampleIdx] = static_cast<int16_t>(std::clamp<int32_t>(scaled, -32768, 32767));
         }
     }
 
-    void MixSfxVoicesInPlace(int16_t* out, std::size_t frame_count, std::size_t ch, uint32_t sr,
-                             int32_t master_gain_q15) {
-        for (std::size_t f = 0; f < frame_count; ++f) {
-            int32_t mix = 0;
-            for (SfxVoice& v : voices_) {
-                const uint8_t active = v.activeKind.load(std::memory_order_relaxed);
-                if (active == 0U || v.framesLeft == 0U) {
-                    continue;
-                }
-                const uint32_t pos = v.totalFrames - v.framesLeft;
-                mix += StepVoiceSample(static_cast<SfxKind>(active), pos, v.totalFrames, sr,
-                                       v.phaseAcc);
-                --v.framesLeft;
-                if (v.framesLeft == 0U) {
-                    v.activeKind.store(0U, std::memory_order_release);
-                }
+    void ApplyGainAndDuckInPlace(int16_t* outSamples, const std::size_t frameCount,
+                                 const std::size_t channels, const bool wantDuck) {
+        const int32_t targetGain =
+            ComputeTargetGainQ15(volume_percent_.load(std::memory_order_relaxed),
+                                 muted_.load(std::memory_order_relaxed));
+        const int32_t duckTarget = wantDuck ? kDuckTargetQ15 : kGainScaleQ15;
+
+        for (std::size_t frameIndex = 0U; frameIndex < frameCount; ++frameIndex) {
+            if (duck_gain_q15_ != duckTarget) {
+                const int32_t duckDelta = duckTarget - duck_gain_q15_;
+                duck_gain_q15_ += (duckDelta > 0) ? std::min(duckDelta, kDuckReleasePerFrame)
+                                                  : -std::min(-duckDelta, kDuckAttackPerFrame);
             }
-            if (mix == 0 || master_gain_q15 == 0) {
+            const bool applyDuck = (duck_gain_q15_ != kGainScaleQ15);
+            ApplyMasterGainFrame(outSamples, frameIndex, channels, targetGain, applyDuck);
+        }
+    }
+
+    void MixSfxVoicesInPlace(int16_t* outSamples, const std::size_t frameCount,
+                             const std::size_t channels, const uint32_t sampleRate,
+                             const int32_t masterGainQ15) {
+        for (std::size_t frameIndex = 0U; frameIndex < frameCount; ++frameIndex) {
+            const int32_t mixedSample = StepActiveVoiceMix(sampleRate);
+            if (mixedSample == 0 || masterGainQ15 == 0) {
                 continue;
             }
-            const int32_t scaled = (mix * master_gain_q15) >> 15;
-            for (std::size_t c = 0; c < ch; ++c) {
-                const std::size_t idx = f * ch + c;
-                const int32_t summed = static_cast<int32_t>(out[idx]) + scaled;
-                out[idx] = static_cast<int16_t>(std::clamp<int32_t>(summed, -32768, 32767));
+            const int32_t scaled = (mixedSample * masterGainQ15) >> 15;
+            for (std::size_t channelIdx = 0U; channelIdx < channels; ++channelIdx) {
+                const std::size_t sampleIdx = frameIndex * channels + channelIdx;
+                const int32_t summed = static_cast<int32_t>(outSamples[sampleIdx]) + scaled;
+                outSamples[sampleIdx] =
+                    static_cast<int16_t>(std::clamp<int32_t>(summed, -32768, 32767));
             }
         }
     }
@@ -356,7 +371,7 @@ private:
     std::atomic<uint8_t> volume_percent_{65U};
     std::atomic<bool> muted_{false};
     std::atomic<uint8_t> next_voice_{0U};
-    SfxVoice voices_[kMaxSfxVoices]{};
+    std::array<SfxVoice, kMaxSfxVoices> voices_{};
     int32_t current_gain_q15_ = 0;
     int32_t duck_gain_q15_ = kGainScaleQ15;
 };

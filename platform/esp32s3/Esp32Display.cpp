@@ -219,40 +219,47 @@ uint32_t Esp32Display::RenderTickMs() {
     if (dt > 0U) {
         lv_tick_inc(dt);
     }
+    auto applyPendingSleepBlank = [&]() {
+        pendingSleepBlank_ = false;
+        lv_obj_t* topLayer = lv_layer_top();
+        if (topLayer == nullptr) {
+            return;
+        }
+        if (sleepCurtain_ == nullptr) {
+            sleepCurtain_ = lv_obj_create(topLayer);
+            lv_obj_set_scrollable(sleepCurtain_, false);
+            lv_obj_set_clickable(sleepCurtain_, false);
+            lv_obj_set_style_bg_color(sleepCurtain_, lv_color_black(), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(sleepCurtain_, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_border_width(sleepCurtain_, 0, LV_PART_MAIN);
+            lv_obj_set_style_outline_width(sleepCurtain_, 0, LV_PART_MAIN);
+            lv_obj_set_style_radius(sleepCurtain_, 0, LV_PART_MAIN);
+            lv_obj_set_style_pad_all(sleepCurtain_, 0, LV_PART_MAIN);
+        }
+        lv_obj_set_pos(sleepCurtain_, 0, 0);
+        lv_obj_set_size(sleepCurtain_, width_, height_);
+        lv_obj_set_hidden(sleepCurtain_, false);
+        lv_obj_move_foreground(sleepCurtain_);
+        lv_refr_now(disp_);
+    };
+    auto applyPendingWakeRedraw = [&]() {
+        pendingWakeRedraw_ = false;
+        if (sleepCurtain_ != nullptr) {
+            lv_obj_set_hidden(sleepCurtain_, true);
+        }
+        if (lv_screen_active() != nullptr) {
+            lv_obj_invalidate(lv_screen_active());
+        }
+        if (lv_layer_top() != nullptr) {
+            lv_obj_invalidate(lv_layer_top());
+        }
+    };
     if (disp_ != nullptr && lv_is_initialized()) {
         if (pendingSleepBlank_) {
-            pendingSleepBlank_ = false;
-            lv_obj_t* top = lv_layer_top();
-            if (top != nullptr) {
-                if (sleepCurtain_ == nullptr) {
-                    sleepCurtain_ = lv_obj_create(top);
-                    lv_obj_set_scrollable(sleepCurtain_, false);
-                    lv_obj_set_clickable(sleepCurtain_, false);
-                    lv_obj_set_style_bg_color(sleepCurtain_, lv_color_black(), LV_PART_MAIN);
-                    lv_obj_set_style_bg_opa(sleepCurtain_, LV_OPA_COVER, LV_PART_MAIN);
-                    lv_obj_set_style_border_width(sleepCurtain_, 0, LV_PART_MAIN);
-                    lv_obj_set_style_outline_width(sleepCurtain_, 0, LV_PART_MAIN);
-                    lv_obj_set_style_radius(sleepCurtain_, 0, LV_PART_MAIN);
-                    lv_obj_set_style_pad_all(sleepCurtain_, 0, LV_PART_MAIN);
-                }
-                lv_obj_set_pos(sleepCurtain_, 0, 0);
-                lv_obj_set_size(sleepCurtain_, width_, height_);
-                lv_obj_set_hidden(sleepCurtain_, false);
-                lv_obj_move_foreground(sleepCurtain_);
-                lv_refr_now(disp_);
-            }
+            applyPendingSleepBlank();
         }
         if (pendingWakeRedraw_) {
-            pendingWakeRedraw_ = false;
-            if (sleepCurtain_ != nullptr) {
-                lv_obj_set_hidden(sleepCurtain_, true);
-            }
-            if (lv_screen_active() != nullptr) {
-                lv_obj_invalidate(lv_screen_active());
-            }
-            if (lv_layer_top() != nullptr) {
-                lv_obj_invalidate(lv_layer_top());
-            }
+            applyPendingWakeRedraw();
         }
     }
     if (!poweredOn_) {
