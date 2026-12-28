@@ -1,19 +1,6 @@
 set(ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
 
-if(EXISTS "${ROOT}/build/windows-debug/_deps/lvgl-src/CMakeLists.txt")
-    set(PLAYER_LVGL_DIR "${ROOT}/build/windows-debug/_deps/lvgl-src")
-elseif(EXISTS "${ROOT}/build/windows-release/_deps/lvgl-src/CMakeLists.txt")
-    set(PLAYER_LVGL_DIR "${ROOT}/build/windows-release/_deps/lvgl-src")
-else()
-    set(PLAYER_LVGL_DIR "${CMAKE_CURRENT_LIST_DIR}/../components/lvgl")
-endif()
-
-if(EXISTS "${ROOT}/build/windows-debug/_deps/dr_libs-src/dr_mp3.h")
-    set(PLAYER_DR_LIBS_DIR "${ROOT}/build/windows-debug/_deps/dr_libs-src")
-else()
-    set(PLAYER_DR_LIBS_DIR "${ROOT}/build/windows-release/_deps/dr_libs-src")
-endif()
-
+include("${CMAKE_CURRENT_LIST_DIR}/../resolve_deps.cmake")
 include("${ROOT}/cmake/PlayerSources.cmake")
 
 set(CORE_SRCS ${PLAYER_CORE_SRCS})

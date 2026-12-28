@@ -100,14 +100,16 @@ public:
         if (file_ == nullptr || out == nullptr) {
             return StorageError::InvalidPath;
         }
-        if (max_bytes == 0U) {
-            return StorageError::Ok;
-        }
         xSemaphoreTake(mutex_, portMAX_DELAY);
         if (gen_.load(std::memory_order_acquire) != openGen_) {
             xSemaphoreGive(mutex_);
             return StorageError::NotPresent;
         }
+        if (max_bytes == 0U) {
+            xSemaphoreGive(mutex_);
+            return StorageError::Ok;
+        }
+        errno = 0;
         const std::size_t got = std::fread(out, 1U, max_bytes, file_);
         const int err = std::ferror(file_) ? (errno != 0 ? errno : EIO) : 0;
         pos_.fetch_add(got, std::memory_order_relaxed);
@@ -131,13 +133,14 @@ public:
             xSemaphoreGive(mutex_);
             return StorageError::NotPresent;
         }
+        errno = 0;
         const int rc = std::fseek(file_, static_cast<long>(offset), whence);
         const int err = (rc != 0) ? (errno != 0 ? errno : EIO) : 0;
         if (rc == 0) {
             const long p = std::ftell(file_);
             pos_.store((p >= 0) ? static_cast<uint64_t>(p) : 0U, std::memory_order_relaxed);
+            out_pos = pos_.load(std::memory_order_relaxed);
         }
-        out_pos = pos_.load(std::memory_order_relaxed);
         xSemaphoreGive(mutex_);
         return (rc == 0) ? StorageError::Ok : MapErrno(err);
     }
@@ -180,14 +183,16 @@ public:
         if (aborted_ || committed_ || file_ == nullptr) {
             return StorageError::IoError;
         }
-        if (data == nullptr || size == 0U) {
-            return StorageError::Ok;
-        }
         xSemaphoreTake(mutex_, portMAX_DELAY);
         if (gen_.load(std::memory_order_acquire) != openGen_) {
             xSemaphoreGive(mutex_);
             return StorageError::NotPresent;
         }
+        if (data == nullptr || size == 0U) {
+            xSemaphoreGive(mutex_);
+            return StorageError::Ok;
+        }
+        errno = 0;
         const std::size_t written = std::fwrite(data, 1U, size, file_);
         const int err = (written != size) ? (errno != 0 ? errno : EIO) : 0;
         xSemaphoreGive(mutex_);
@@ -206,13 +211,18 @@ public:
             return StorageError::NotPresent;
         }
         int ioErr = 0;
+        errno = 0;
         if (std::fflush(file_) != 0) {
             ioErr = errno != 0 ? errno : EIO;
         }
-        if (ioErr == 0 && fsync(fileno(file_)) != 0) {
-            ioErr = errno != 0 ? errno : EIO;
+        if (ioErr == 0) {
+            errno = 0;
+            if (fsync(fileno(file_)) != 0) {
+                ioErr = errno != 0 ? errno : EIO;
+            }
         }
         UntrackFileLocked(activeFiles_, file_);
+        errno = 0;
         if (std::fclose(file_) != 0 && ioErr == 0) {
             ioErr = errno != 0 ? errno : EIO;
         }
@@ -223,10 +233,12 @@ public:
             return MapErrno(ioErr);
         }
         // LittleFS rename() replaces atomically; FatFs rename() returns EEXIST when destination exists.
+        errno = 0;
         int renRc = std::rename(tmpPath_.c_str(), finalPath_.c_str());
         int renErr = (renRc != 0) ? (errno != 0 ? errno : EIO) : 0;
         if (unlinkOnEexist_ && renRc != 0 && renErr == EEXIST) {
             unlink(finalPath_.c_str());
+            errno = 0;
             renRc = std::rename(tmpPath_.c_str(), finalPath_.c_str());
             renErr = (renRc != 0) ? (errno != 0 ? errno : EIO) : 0;
         }

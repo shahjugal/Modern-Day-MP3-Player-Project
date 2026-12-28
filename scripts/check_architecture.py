@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce layer include boundaries, PlayerSources.cmake integrity, and no-exceptions/RTTI safety."""
+"""Enforce layer include boundaries, PlayerSources.cmake completeness, and no-exceptions/RTTI safety."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ RULES = [
     (
         "core",
         re.compile(
-            r'#\s*include\s*[<"](lvgl|freertos|esp_|driver/|windows\.h|SDL|presentation|workbench|apps/|shell/)'
+            r'#\s*include\s*[<"](lvgl|freertos|esp_|driver/|windows\.h|SDL|presentation/|workbench/|apps/|shell/)'
         ),
         "core must stay platform- and UI-agnostic",
     ),
@@ -34,37 +34,154 @@ RULES = [
 SOURCE_MANIFEST_RE = re.compile(
     r"set\(\s*(PLAYER_[A-Z_]+_SRCS)\s*(.*?)\s*\)", re.DOTALL
 )
+PP_DIRECTIVE_RE = re.compile(r"^\s*#\s*(ifdef|ifndef|if|elifdef|elifndef|elif|else|endif)\b(.*)$")
 INCLUDE_EXTS = {".h", ".hpp", ".c", ".cc", ".cpp"}
+
 # Explicit allowlist for platform PSRAM hook guarded strictly by #ifdef ESP_PLATFORM.
 ALLOW_ESP_PLATFORM_GUARDED = {
     "platform/interfaces/include/platform/LargeBuffer.hpp": {"esp_heap_caps.h"},
 }
 
 
-def _track_pp_stack(line: str, stack: list[str]) -> str | None:
-    stripped = line.strip()
-    if stripped.startswith("#ifdef "):
-        stack.append(stripped[7:].strip())
-    elif stripped.startswith("#ifndef "):
-        stack.append("!" + stripped[8:].strip())
-    elif stripped.startswith("#if "):
-        stack.append(stripped[4:].strip())
-    elif stripped.startswith("#elif "):
+def _strip_comments_and_strings(text: str, strip_strings: bool) -> str:
+    """Strip C/C++ comments (and optionally string/char literals) while preserving line numbers."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_line_comment = False
+    in_block_comment = False
+    in_str = False
+    in_chr = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+                out.append("\n")
+            i += 1
+        elif in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+        elif in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+            elif ch == '"':
+                in_str = False
+                out.append('"' if not strip_strings else " ")
+                i += 1
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                elif not strip_strings:
+                    out.append(ch)
+                i += 1
+        elif in_chr:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+            elif ch == "'":
+                in_chr = False
+                out.append("'" if not strip_strings else " ")
+                i += 1
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                elif not strip_strings:
+                    out.append(ch)
+                i += 1
+        else:
+            if ch == "/" and nxt == "/":
+                in_line_comment = True
+                i += 2
+            elif ch == "/" and nxt == "*":
+                in_block_comment = True
+                i += 2
+            elif ch == '"':
+                in_str = True
+                if not strip_strings:
+                    out.append(ch)
+                i += 1
+            elif ch == "'":
+                in_chr = True
+                if not strip_strings:
+                    out.append(ch)
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+
+def _eval_simple_positive_guard(expr: str, token: str) -> bool:
+    """Return True only when expr strictly guarantees token is defined."""
+    norm = re.sub(r"\s+", " ", expr.strip())
+    while norm.startswith("(") and norm.endswith(")"):
+        depth = 0
+        wraps = True
+        for idx, ch in enumerate(norm):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(norm) - 1:
+                    wraps = False
+                    break
+        if wraps:
+            norm = norm[1:-1].strip()
+        else:
+            break
+    # Split only top-level conjunctions; never accept || or negated forms.
+    parts = [p.strip() for p in re.split(r"&&", norm)]
+    for part in parts:
+        p = part.strip()
+        while p.startswith("(") and p.endswith(")"):
+            p = p[1:-1].strip()
+        if p == token or p == f"defined({token})" or p == f"defined {token}":
+            return True
+    return False
+
+
+def _track_pp_stack(line: str, stack: list[tuple[str, bool]]) -> bool:
+    """Track preprocessor frames as (expr, active_branch_negated). Returns True if directive line."""
+    m = PP_DIRECTIVE_RE.match(line)
+    if not m:
+        return False
+    kind, rest = m.group(1), m.group(2).strip()
+    if kind == "ifdef":
+        stack.append((f"defined({rest})", False))
+    elif kind == "ifndef":
+        stack.append((f"defined({rest})", True))
+    elif kind == "if":
+        if re.fullmatch(r"!\s*defined\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\s*\)", rest):
+            tok = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\)", rest).group(1)
+            stack.append((f"defined({tok})", True))
+        else:
+            stack.append((rest, False))
+    elif kind in ("elif", "elifdef", "elifndef"):
         if stack:
-            stack[-1] = stripped[6:].strip()
-    elif stripped.startswith("#else"):
+            if kind == "elifdef":
+                stack[-1] = (f"defined({rest})", False)
+            elif kind == "elifndef":
+                stack[-1] = (f"defined({rest})", True)
+            else:
+                stack[-1] = (rest, False)
+    elif kind == "else":
         if stack:
-            stack[-1] = "!" + stack[-1]
-    elif stripped.startswith("#endif"):
+            expr, neg = stack[-1]
+            stack[-1] = (expr, not neg)
+    elif kind == "endif":
         if stack:
             stack.pop()
-    else:
-        return None
-    return stripped
+    return True
 
 
-def _in_guard(stack: list[str], token: str) -> bool:
-    return any(cond == token or (not cond.startswith("!") and token in cond) for cond in stack)
+def _in_strict_guard(stack: list[tuple[str, bool]], token: str) -> bool:
+    return any((not neg) and _eval_simple_positive_guard(expr, token) for expr, neg in stack)
 
 
 def check_include_boundaries() -> list[str]:
@@ -78,14 +195,16 @@ def check_include_boundaries() -> list[str]:
                 continue
             rel = path.relative_to(ROOT).as_posix()
             allowed_headers = ALLOW_ESP_PLATFORM_GUARDED.get(rel, set())
-            pp_stack: list[str] = []
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            for idx, line in enumerate(text.splitlines(), start=1):
-                if _track_pp_stack(line, pp_stack) is not None:
+            pp_stack: list[tuple[str, bool]] = []
+            cleaned = _strip_comments_and_strings(
+                path.read_text(encoding="utf-8", errors="ignore"), strip_strings=False
+            )
+            for idx, line in enumerate(cleaned.splitlines(), start=1):
+                if _track_pp_stack(line, pp_stack):
                     continue
                 if pattern.search(line):
                     if (
-                        _in_guard(pp_stack, "ESP_PLATFORM")
+                        _in_strict_guard(pp_stack, "ESP_PLATFORM")
                         and any(f'"{h}"' in line or f"<{h}>" in line for h in allowed_headers)
                     ):
                         continue
@@ -105,6 +224,7 @@ def check_source_manifest() -> list[str]:
         "PLAYER_PRESENTATION_MODEL_SRCS": ROOT / "presentation",
         "PLAYER_PRESENTATION_UI_SRCS": ROOT / "presentation",
     }
+    manifest_disk_files: set[pathlib.Path] = set()
     seen_vars: set[str] = set()
     for match in SOURCE_MANIFEST_RE.finditer(text):
         var_name, body = match.group(1), match.group(2)
@@ -120,7 +240,9 @@ def check_source_manifest() -> list[str]:
             if item in seen_files:
                 errors.append(f"cmake/PlayerSources.cmake: duplicate entry in {var_name}: {item}")
             seen_files.add(item)
-            if not (base / item).is_file():
+            full = (base / item).resolve()
+            manifest_disk_files.add(full)
+            if not full.is_file():
                 errors.append(
                     f"cmake/PlayerSources.cmake: missing file for {var_name}: "
                     f"{(base / item).relative_to(ROOT).as_posix()}"
@@ -128,28 +250,40 @@ def check_source_manifest() -> list[str]:
     for required in prefix_map:
         if required not in seen_vars:
             errors.append(f"cmake/PlayerSources.cmake: missing list {required}")
+
+    # Cross-check disk *.cpp files in core/ and presentation/ so none are silently omitted.
+    for rel_dir in ("core", "presentation"):
+        base = ROOT / rel_dir
+        for cpp in sorted(base.rglob("*.cpp")):
+            if cpp.resolve() not in manifest_disk_files:
+                errors.append(
+                    f"cmake/PlayerSources.cmake: orphaned .cpp not listed in manifest: "
+                    f"{cpp.relative_to(ROOT).as_posix()}"
+                )
     return errors
 
 
 def check_exception_rtti_guards() -> list[str]:
     errors: list[str] = []
-    exc_re = re.compile(r"\b(try\s*\{|catch\s*\(|throw\s+)")
-    rtti_re = re.compile(r"\b(dynamic_cast<|typeid\s*\()")
+    exc_re = re.compile(r"\b(try|catch|throw)\b")
+    rtti_re = re.compile(r"\b(dynamic_cast\s*<|typeid\s*\()")
     for rel_dir in ("platform/interfaces", "core", "presentation"):
         base = ROOT / rel_dir
         for path in sorted(base.rglob("*")):
             if path.suffix.lower() not in INCLUDE_EXTS or not path.is_file():
                 continue
             rel = path.relative_to(ROOT).as_posix()
-            pp_stack: list[str] = []
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            for idx, line in enumerate(text.splitlines(), start=1):
-                if _track_pp_stack(line, pp_stack) is not None:
+            pp_stack: list[tuple[str, bool]] = []
+            cleaned = _strip_comments_and_strings(
+                path.read_text(encoding="utf-8", errors="ignore"), strip_strings=True
+            )
+            for idx, line in enumerate(cleaned.splitlines(), start=1):
+                if _track_pp_stack(line, pp_stack):
                     continue
                 stripped = line.strip()
-                if stripped.startswith("//") or stripped.startswith("*"):
+                if not stripped:
                     continue
-                if exc_re.search(stripped) and not _in_guard(pp_stack, "__cpp_exceptions"):
+                if exc_re.search(stripped) and not _in_strict_guard(pp_stack, "__cpp_exceptions"):
                     errors.append(
                         f"{rel}:{idx}: unguarded exception usage (wrap in #if defined(__cpp_exceptions)): {stripped}"
                     )

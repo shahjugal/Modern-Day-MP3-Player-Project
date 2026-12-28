@@ -201,6 +201,7 @@ private:
     std::unique_ptr<CoverStorage> cover_;
 
     lv_obj_t* wallpaperImg_ = nullptr;
+    lv_obj_t* wallpaperScrim_ = nullptr;
     std::unique_ptr<CoverStorage> wallpaper_;
     core::HomeWallpaper lastWallpaper_ = core::HomeWallpaper::None;
     core::SurfaceStyle lastSurfaceStyle_ = core::SurfaceStyle::Solid;

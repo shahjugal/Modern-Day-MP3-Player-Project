@@ -578,7 +578,9 @@ void WorkbenchSlotPickerOverlay::SelectIndex(std::size_t index) {
         p1SwapDir_ = dir;
         motion::SlideOutX(previewHost_, -dir * 18, 75U);
         p1SwapTimer_ = lv_timer_create(&P1SwapTimerCb, 75U, this);
-        lv_timer_set_repeat_count(p1SwapTimer_, 1);
+        if (p1SwapTimer_ != nullptr) {
+            lv_timer_set_repeat_count(p1SwapTimer_, 1);
+        }
         return;
     }
     if (dir != 0 && motion::IsEnabled() && candidates_.size() >= 3U) {

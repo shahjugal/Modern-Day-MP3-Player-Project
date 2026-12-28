@@ -78,6 +78,10 @@ void WorkbenchHomeScreen::ApplyGaussianBlurPatches() {
 
 void WorkbenchHomeScreen::ClearWallpaper() {
     ClearGaussianBlurPatches();
+    if (wallpaperScrim_ != nullptr && lv_is_initialized()) {
+        lv_obj_delete(wallpaperScrim_);
+    }
+    wallpaperScrim_ = nullptr;
     if (wallpaperImg_ != nullptr && lv_is_initialized()) {
         lv_obj_delete(wallpaperImg_);
     }
@@ -154,7 +158,8 @@ void WorkbenchHomeScreen::UpdateWallpaper() {
 
     // Subtle top gradient scrim guarantees white header readability on bright custom SD photos.
     if (wp == core::HomeWallpaper::CustomSd) {
-        lv_obj_t* topScrim = lv_obj_create(root_);
+        wallpaperScrim_ = lv_obj_create(root_);
+        lv_obj_t* topScrim = wallpaperScrim_;
         lv_obj_set_ignore_layout(topScrim, true);
         lv_obj_set_pos(topScrim, -pad, -padTop);
         lv_obj_set_size(topScrim, wallpaper_->decoded.width,

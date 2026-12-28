@@ -485,7 +485,9 @@ void WorkbenchNowPlayingScreen::SyncFromState() {
             trackSwapTimer_ =
                 lv_timer_create(&WorkbenchNowPlayingScreen::TrackSwapTimerCb, motion::kTrackExitMs,
                                 this);
-            lv_timer_set_repeat_count(trackSwapTimer_, 1);
+            if (trackSwapTimer_ != nullptr) {
+                lv_timer_set_repeat_count(trackSwapTimer_, 1);
+            }
         }
     }
     UpdateDynamicTextAndStates();

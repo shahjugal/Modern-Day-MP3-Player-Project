@@ -39,9 +39,6 @@
 #include "apps/SettingsAppModule.hpp"
 #include "apps/WorkoutAppModule.hpp"
 #include "board_config.hpp"
-#if PLAYER_BOARD_PROFILE_QEMU
-#include "driver/uart.h"
-#endif
 #include "soc/uart_reg.h"
 #include "common/components/StatusBar.hpp"
 #include "common/fs/LvglStorageBridge.hpp"

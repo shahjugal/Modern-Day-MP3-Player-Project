@@ -465,7 +465,7 @@ void WorkbenchSlotPickerOverlay::StartP3Transition(std::size_t, std::size_t next
     if (p3AnimActive_) {
         CancelP3Transition();
         // Ensure card contents match the latest pre-step selection when spinning very quickly.
-        const std::size_t prevSel = (nextIdx + n - static_cast<std::size_t>((dir > 0) ? 1 : -1) + n) % n;
+        const std::size_t prevSel = (dir > 0) ? (nextIdx + n - 1U) % n : (nextIdx + 1U) % n;
         for (int role = 0; role < 3; ++role) {
             const std::size_t idx = (prevSel + n + static_cast<std::size_t>(role - 1)) % n;
             BindP3CardContent(p3Cards_[p3AnimOrder_[role]], idx, role == 1);

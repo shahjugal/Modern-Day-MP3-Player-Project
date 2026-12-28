@@ -4,24 +4,8 @@ set(PLAYER_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 set(PLAYER_BUILD_SIMULATOR OFF CACHE BOOL "" FORCE)
 set(PLAYER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
-# Reuse exact pinned LVGL v9.6.1 source fetched by desktop CMake (fallback to components/lvgl).
-if(EXISTS "${PLAYER_REPO_ROOT}/build/windows-debug/_deps/lvgl-src/CMakeLists.txt")
-    set(PLAYER_LVGL_DIR "${PLAYER_REPO_ROOT}/build/windows-debug/_deps/lvgl-src")
-elseif(EXISTS "${PLAYER_REPO_ROOT}/build/windows-release/_deps/lvgl-src/CMakeLists.txt")
-    set(PLAYER_LVGL_DIR "${PLAYER_REPO_ROOT}/build/windows-release/_deps/lvgl-src")
-elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/components/lvgl/CMakeLists.txt")
-    set(PLAYER_LVGL_DIR "${CMAKE_CURRENT_LIST_DIR}/components/lvgl")
-else()
-    message(FATAL_ERROR "LVGL v9.6.1 source not found. Run a desktop CMake configure or place lvgl in esp32s3/components/lvgl.")
-endif()
-
-if(EXISTS "${PLAYER_REPO_ROOT}/build/windows-debug/_deps/dr_libs-src/dr_mp3.h")
-    set(PLAYER_DR_LIBS_DIR "${PLAYER_REPO_ROOT}/build/windows-debug/_deps/dr_libs-src")
-elseif(EXISTS "${PLAYER_REPO_ROOT}/build/windows-release/_deps/dr_libs-src/dr_mp3.h")
-    set(PLAYER_DR_LIBS_DIR "${PLAYER_REPO_ROOT}/build/windows-release/_deps/dr_libs-src")
-else()
-    message(FATAL_ERROR "dr_libs source not found. Run a desktop CMake configure first.")
-endif()
+# Reuse exact pinned LVGL v9.6.1 and dr_libs sources fetched by desktop CMake.
+include("${CMAKE_CURRENT_LIST_DIR}/resolve_deps.cmake")
 
 set(EXTRA_COMPONENT_DIRS "${PLAYER_LVGL_DIR}")
 set(PROJECT_VER "0.3.0-dev")

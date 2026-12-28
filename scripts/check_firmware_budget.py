@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify ESP32-S3 firmware binary fits within app0/app1 OTA partition with headroom."""
+"""Verify ESP32-S3 firmware binary fits within app0/app1 OTA partitions with headroom."""
 
 from __future__ import annotations
 
@@ -10,6 +10,18 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
+def parse_partition_size_token(token: str) -> int:
+    s = token.strip()
+    mult = 1
+    if s.endswith(("K", "k")):
+        mult = 1024
+        s = s[:-1]
+    elif s.endswith(("M", "m")):
+        mult = 1024 * 1024
+        s = s[:-1]
+    return int(s, 0) * mult
+
+
 def parse_partition_size(csv_path: pathlib.Path, target_name: str) -> int:
     for raw in csv_path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -17,7 +29,7 @@ def parse_partition_size(csv_path: pathlib.Path, target_name: str) -> int:
             continue
         cols = [c.strip() for c in line.split(",")]
         if len(cols) >= 5 and cols[0] == target_name:
-            return int(cols[4], 0)
+            return parse_partition_size_token(cols[4])
     raise ValueError(f"Partition '{target_name}' not found in {csv_path}")
 
 
@@ -42,6 +54,17 @@ def main() -> int:
         return 1
 
     part_bytes = parse_partition_size(args.partitions, args.partition)
+    if args.partition == "app0":
+        try:
+            app1_bytes = parse_partition_size(args.partitions, "app1")
+            if app1_bytes != part_bytes:
+                print(
+                    f"FAIL: OTA partition mismatch app0={part_bytes:#x} vs app1={app1_bytes:#x}",
+                    file=sys.stderr,
+                )
+                return 1
+        except ValueError:
+            pass
     bin_bytes = args.bin.stat().st_size
     free_bytes = part_bytes - bin_bytes
     free_pct = (free_bytes / part_bytes) * 100.0 if part_bytes > 0 else 0.0

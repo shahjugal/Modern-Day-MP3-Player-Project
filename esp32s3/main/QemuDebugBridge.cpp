@@ -54,11 +54,18 @@ void InitQemuHostBridge(const char* logTag) {
 void PollQemuHostBridge(FirmwareContext& ctx, const char* logTag) {
     static char s_line[128]{};
     static std::size_t s_len = 0U;
+    static bool s_overflow = false;
     uint8_t chunk[64]{};
     const int got = uart_read_bytes(UART_NUM_1, chunk, sizeof(chunk), 0);
     for (int i = 0; i < got; ++i) {
         const char ch = static_cast<char>(chunk[i]);
         if (ch == '\r' || ch == '\n') {
+            if (s_overflow) {
+                s_overflow = false;
+                s_len = 0U;
+                ESP_LOGW(logTag, "QEMU_BRIDGE: dropped overlong UART1 line");
+                continue;
+            }
             if (s_len == 0U) {
                 continue;
             }
@@ -105,8 +112,12 @@ void PollQemuHostBridge(FirmwareContext& ctx, const char* logTag) {
                 uart_write_bytes(UART_NUM_1, kOkAudOff, sizeof(kOkAudOff) - 1U);
                 ESP_LOGI(logTag, "QEMU_AUDIO: stream=0");
             }
+        } else if (s_overflow) {
+            continue;
         } else if (s_len + 1U < sizeof(s_line)) {
             s_line[s_len++] = ch;
+        } else {
+            s_overflow = true;
         }
     }
 }
