@@ -1,27 +1,7 @@
+include(${CMAKE_SOURCE_DIR}/cmake/PlayerSources.cmake)
+
 add_library(player_core STATIC
-    application/events/HardwareEventTranslator.cpp
-    application/events/SystemBus.cpp
-    application/logging/LogCapture.cpp
-    application/logging/RotatingFileLogSink.cpp
-    application/music/ArtworkPolicy.cpp
-    application/music/FlacDecoder.cpp
-    application/music/FlacParser.cpp
-    application/music/Id3Parser.cpp
-    application/music/LibraryIndexStore.cpp
-    application/music/LibraryIndexWriter.cpp
-    application/music/Mp3Decoder.cpp
-    application/music/MultiCodecDecoder.cpp
-    application/music/MusicLibraryService.cpp
-    application/music/PlaybackService.cpp
-    application/settings/SettingsManager.cpp
-    application/workout/WorkoutDefaults.cpp
-    application/workout/WorkoutJson.cpp
-    application/workout/WorkoutService.cpp
-    application/workout/WorkoutStore.cpp
-    application/workout/WorkoutStoreCodec.cpp
-    application/workout/WorkoutTransferService.cpp
-    src/App.cpp
-    src/DisplayProfile.cpp
+    ${PLAYER_CORE_SRCS}
 )
 
 add_library(player::core ALIAS player_core)

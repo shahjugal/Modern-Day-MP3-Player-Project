@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  architecture-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run architecture, manifest, and no-exceptions/RTTI checks
+        run: python3 scripts/check_architecture.py
+
+  windows-build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Windows Release
+        run: cmake -S . -B build/windows-release -DCMAKE_BUILD_TYPE=Release -DPLAYER_BUILD_SIMULATOR=ON -DPLAYER_BUILD_TESTS=ON
+      - name: Build Windows Release
+        run: cmake --build build/windows-release --config Release -j
+      - name: Run CTest suite
+        run: ctest --test-dir build/windows-release -C Release --output-on-failure
+
+  esp32s3-firmware-build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch LVGL and dr_libs deps via desktop configure
+        run: cmake -S . -B build/deps-only -DPLAYER_BUILD_SIMULATOR=OFF -DPLAYER_BUILD_TESTS=OFF
+      - name: Build ESP32-S3 firmware
+        run: |
+          . /opt/esp/idf/export.sh
+          cd esp32s3
+          idf.py build
+      - name: Check firmware partition budget
+        run: python3 scripts/check_firmware_budget.py --min-free-pct 35.0
