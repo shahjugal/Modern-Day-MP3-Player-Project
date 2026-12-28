@@ -59,8 +59,9 @@ void ConvertRowRgb565ToRgb888(const uint8_t* srcRow, uint8_t* dstRow, uint16_t w
     }
 }
 
-void WriteBmpHeader(uint8_t* header, uint16_t width, uint16_t height, uint32_t pixelBytes) {
-    std::memset(header, 0, kBmpHeaderSize);
+void WriteBmpHeader(uint8_t* header, const uint16_t width, const uint16_t height,
+                    const uint32_t pixelBytes) {
+    std::fill_n(header, kBmpHeaderSize, uint8_t{0});
     header[0] = 'B';
     header[1] = 'M';
     WriteLe32(header + 2, static_cast<uint32_t>(kBmpHeaderSize) + pixelBytes);

@@ -25,24 +25,24 @@ std::string ThumbnailCache::CacheKeyFor(const TrackInfo& track) {
 ThumbnailCache::Slot& ThumbnailCache::AllocateSlot(const std::string& key) {
     if (slots_.size() < kMaxSlots) {
         slots_.push_back(Slot{});
-        Slot& s = slots_.back();
-        s.key = key;
-        s.lastUseTick = ++tick_;
-        return s;
+        Slot& newSlot = slots_.back();
+        newSlot.key = key;
+        newSlot.lastUseTick = ++tick_;
+        return newSlot;
     }
-    std::size_t victim = 0;
-    for (std::size_t i = 1; i < slots_.size(); ++i) {
-        if (slots_[i].lastUseTick < slots_[victim].lastUseTick) {
-            victim = i;
+    std::size_t victimIndex = 0;
+    for (std::size_t slotIndex = 1; slotIndex < slots_.size(); ++slotIndex) {
+        if (slots_[slotIndex].lastUseTick < slots_[victimIndex].lastUseTick) {
+            victimIndex = slotIndex;
         }
     }
-    Slot& s = slots_[victim];
-    s.key = key;
-    s.lastUseTick = ++tick_;
-    s.hasImage = false;
-    s.pixels.clear();
-    std::memset(&s.dsc, 0, sizeof(s.dsc));
-    return s;
+    Slot& evictedSlot = slots_[victimIndex];
+    evictedSlot.key = key;
+    evictedSlot.lastUseTick = ++tick_;
+    evictedSlot.hasImage = false;
+    evictedSlot.pixels.clear();
+    evictedSlot.dsc = {};
+    return evictedSlot;
 }
 
 bool ThumbnailCache::LookupOrDecode(const TrackInfo& track, const MusicPresenter* presenter,

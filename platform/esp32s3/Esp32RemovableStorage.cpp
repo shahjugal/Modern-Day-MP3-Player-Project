@@ -276,8 +276,9 @@ StorageError Esp32RemovableStorage::OpenReadStream(
     if (f == nullptr) {
         return MapErrno(openErr);
     }
-    out_stream.reset(new PosixReadStream(f, static_cast<uint64_t>(std::max<off_t>(0, st.st_size)),
-                                      mutex_, mountGen_, openGen, activeFiles_));
+    out_stream = std::make_unique<PosixReadStream>(
+        f, static_cast<uint64_t>(std::max<off_t>(0, st.st_size)), mutex_, mountGen_, openGen,
+        activeFiles_);
     return StorageError::Ok;
 }
 
@@ -331,8 +332,8 @@ StorageError Esp32RemovableStorage::OpenAtomicWriteStream(
     if (f == nullptr) {
         return MapErrno(openErr);
     }
-    out_stream.reset(
-        new PosixAtomicWriteStream(f, tmp, full, mutex_, mountGen_, openGen, activeFiles_, /*unlinkOnEexist=*/true));
+    out_stream = std::make_unique<PosixAtomicWriteStream>(
+        f, tmp, full, mutex_, mountGen_, openGen, activeFiles_, /*unlinkOnEexist=*/true);
     return StorageError::Ok;
 }
 

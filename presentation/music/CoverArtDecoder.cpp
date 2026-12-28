@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #ifdef _MSC_VER
 #pragma warning(push, 0)
@@ -88,19 +89,19 @@ bool DecodeJpegToRgb888(const uint8_t* data, std::size_t size, std::vector<uint8
     return jd_decomp(&jd, &JpegOutputCb, 0) == JDR_OK;
 }
 
-bool DecodePngToRgb888(const uint8_t* data, std::size_t size, std::vector<uint8_t>& out_rgb,
-                       uint16_t& out_w, uint16_t& out_h) {
-    unsigned char* decoded = nullptr;
-    unsigned w = 0;
-    unsigned h = 0;
-    if (lodepng_decode24(&decoded, &w, &h, data, size) != 0 || decoded == nullptr) {
+bool DecodePngToRgb888(const uint8_t* data, const std::size_t size, std::vector<uint8_t>& outRgb,
+                       uint16_t& outWidth, uint16_t& outHeight) {
+    unsigned char* rawDecoded = nullptr;
+    unsigned width = 0;
+    unsigned height = 0;
+    if (lodepng_decode24(&rawDecoded, &width, &height, data, size) != 0 || rawDecoded == nullptr) {
         return false;
     }
-    const std::size_t bytes = static_cast<std::size_t>(w) * h * 3U;
-    out_w = static_cast<uint16_t>(w);
-    out_h = static_cast<uint16_t>(h);
-    out_rgb.assign(decoded, decoded + bytes);
-    std::free(decoded);
+    const std::unique_ptr<unsigned char, decltype(&std::free)> decodedOwner(rawDecoded, &std::free);
+    const std::size_t bytes = static_cast<std::size_t>(width) * height * 3U;
+    outWidth = static_cast<uint16_t>(width);
+    outHeight = static_cast<uint16_t>(height);
+    outRgb.assign(decodedOwner.get(), decodedOwner.get() + bytes);
     return true;
 }
 

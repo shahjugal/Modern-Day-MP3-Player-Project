@@ -3,6 +3,7 @@
 #include <lvgl.h>
 
 #include <algorithm>
+#include <array>
 
 #include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/WorkbenchMusicListHelpers.hpp"
@@ -175,7 +176,7 @@ void WorkbenchMusicMenuScreen::BuildMenuRows(lv_obj_t* scroll, bool isQvga) {
         !state_.recentTrackIds.empty() ? state_.recentTrackIds.size() : state_.recentlyPlayed.size();
     const std::string curTitle =
         state_.HasAnyTracks() ? state_.CurrentTrack().title : "No track loaded";
-    const std::vector<EntryDef> entries = {
+    const std::array<EntryDef, 9> entries = {{
         {"Now Playing", nullptr, MediaIcon::Play, true, theme_.AccentHex(), curTitle,
          MusicMenuAction::NowPlaying, true},
         {"Playlists", LV_SYMBOL_LIST, MediaIcon::MusicNote, false, 0xBF5AF2U,
@@ -195,7 +196,7 @@ void WorkbenchMusicMenuScreen::BuildMenuRows(lv_obj_t* scroll, bool isQvga) {
          MusicMenuAction::ShuffleAll, false},
         {"Rescan Library", LV_SYMBOL_REFRESH, MediaIcon::MusicNote, false, 0x8E8E93U,
          "Rebuild cache from microSD", MusicMenuAction::RescanLibrary, false},
-    };
+    }};
 
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const EntryDef& e = entries[i];

@@ -3,6 +3,7 @@
 #include <lvgl.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 
 #include "workbench/WorkbenchMediaIcons.hpp"
@@ -30,15 +31,15 @@ CategoryBadgeSpec BadgeForCategory(std::size_t index, std::size_t deviceCount) {
     if (index >= deviceCount + 2U) {
         return {nullptr, MediaIcon::Terminal, true, 0xFF9F0AU};  // Developer
     }
-    static constexpr CategoryBadgeSpec kDeviceBadges[6] = {
+    static constexpr std::array<CategoryBadgeSpec, 6> kDeviceBadges = {{
         {nullptr, MediaIcon::Sun, true, 0x0A84FFU},                    // Display
         {LV_SYMBOL_BATTERY_3, MediaIcon::MusicNote, false, 0x32D74BU}, // Power
         {LV_SYMBOL_VOLUME_MAX, MediaIcon::MusicNote, false, 0xFF375FU},// Audio
         {nullptr, MediaIcon::Palette, true, 0xBF5AF2U},                // Appearance
         {LV_SYMBOL_SD_CARD, MediaIcon::MusicNote, false, 0x8E8E93U},   // Storage
         {nullptr, MediaIcon::InfoCircle, true, 0x636366U},             // Device Info
-    };
-    return kDeviceBadges[index % 6U];
+    }};
+    return kDeviceBadges[index % kDeviceBadges.size()];
 }
 
 }  // namespace

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstring>
 
+#include "application/common/BinaryCodec.hpp"
 #include "application/workout/WorkoutDefaults.hpp"
 #include "application/workout/WorkoutStoreCodecInternal.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
@@ -19,40 +20,21 @@ constexpr std::size_t kIndexRowBytes =
     HistorySummaryEntry::kIdCapacity + HistorySummaryEntry::kTitleCapacity +
     HistorySummaryEntry::kFileCapacity + 4U + 8U + 4U + 2U + 2U + 8U + 1U;
 
-void PutLe16(std::vector<uint8_t>& buf, uint16_t v) {
-    buf.push_back(static_cast<uint8_t>(v & 0xFFU));
-    buf.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
+void PutLe16(std::vector<uint8_t>& buf, const uint16_t value) {
+    binary_codec::AppendLe16(buf, value);
 }
 
-void PutLe32(std::vector<uint8_t>& buf, uint32_t v) {
-    buf.push_back(static_cast<uint8_t>(v & 0xFFU));
-    buf.push_back(static_cast<uint8_t>((v >> 8U) & 0xFFU));
-    buf.push_back(static_cast<uint8_t>((v >> 16U) & 0xFFU));
-    buf.push_back(static_cast<uint8_t>((v >> 24U) & 0xFFU));
+void PutLe32(std::vector<uint8_t>& buf, const uint32_t value) {
+    binary_codec::AppendLe32(buf, value);
 }
 
-void PutLe64(std::vector<uint8_t>& buf, uint64_t v) {
-    for (unsigned s = 0U; s < 64U; s += 8U) {
-        buf.push_back(static_cast<uint8_t>((v >> s) & 0xFFU));
-    }
+void PutLe64(std::vector<uint8_t>& buf, const uint64_t value) {
+    binary_codec::AppendLe64(buf, value);
 }
 
-uint16_t GetLe16(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8U);
-}
-
-uint32_t GetLe32(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U) |
-           (static_cast<uint32_t>(p[2]) << 16U) | (static_cast<uint32_t>(p[3]) << 24U);
-}
-
-uint64_t GetLe64(const uint8_t* p) {
-    uint64_t v = 0U;
-    for (unsigned i = 0U; i < 8U; ++i) {
-        v |= static_cast<uint64_t>(p[i]) << (i * 8U);
-    }
-    return v;
-}
+using binary_codec::GetLe16;
+using binary_codec::GetLe32;
+using binary_codec::GetLe64;
 
 bool EndsWithCi(const std::string& name, const char* suffixLower) {
     const std::string low = ToLowerAsciiWorkout(name);

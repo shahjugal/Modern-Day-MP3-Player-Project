@@ -1,6 +1,7 @@
 #include "music/MusicPresenter.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 
@@ -39,9 +40,10 @@ bool SortOrderForCategory(MusicCategory category, core::SortOrder& outOrder) {
     return false;
 }
 
-uint32_t AccentTintForTrack(uint32_t id) {
-    static constexpr uint32_t kTints[] = {0x1F3A5F, 0x3E234A, 0x3B2B1F, 0x1B3B3A, 0x2D2A4A};
-    return kTints[id % 5U];
+uint32_t AccentTintForTrack(const uint32_t id) {
+    static constexpr std::array<uint32_t, 5> kTints = {0x1F3A5F, 0x3E234A, 0x3B2B1F, 0x1B3B3A,
+                                                       0x2D2A4A};
+    return kTints[id % kTints.size()];
 }
 
 TrackInfo MapTrack(const core::Track& t) {
