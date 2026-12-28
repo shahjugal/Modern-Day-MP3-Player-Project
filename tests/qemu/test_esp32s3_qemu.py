@@ -888,14 +888,20 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
                     buf = bytearray()
                     deadline = time.monotonic() + 6.0
                     found_hdr = False
+                    saw_okt = False
+                    saw_oka = False
                     nonzero_samples = 0
                     sample_rate = 0
                     channels = 0
-                    while time.monotonic() < deadline and nonzero_samples < 10:
+                    while time.monotonic() < deadline and (nonzero_samples < 10 or not saw_okt or not saw_oka):
                         chunk = sock.recv(4096)
                         if not chunk:
                             break
                         buf.extend(chunk)
+                        if b"OKT1" in buf:
+                            saw_okt = True
+                        if b"OKA1" in buf:
+                            saw_oka = True
                         while True:
                             idx = buf.find(b"PCM1")
                             if idx < 0:
@@ -917,6 +923,8 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
                                     if smp != 0:
                                         nonzero_samples += 1
 
+                    self.assertTrue(saw_okt, "Missing OKT1 ack on UART1")
+                    self.assertTrue(saw_oka, "Missing OKA1 ack on UART1")
                     self.assertTrue(found_hdr, "No valid PCM1 frame received over UART1")
                     self.assertIn(sample_rate, (16000, 22050, 44100, 48000))
                     self.assertIn(channels, (1, 2))

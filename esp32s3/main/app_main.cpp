@@ -248,6 +248,8 @@ void InitQemuHostBridge() {
     ucfg.source_clk = UART_SCLK_DEFAULT;
     if (uart_param_config(UART_NUM_1, &ucfg) == ESP_OK &&
         uart_driver_install(UART_NUM_1, 256, 8192, 0, nullptr, 0) == ESP_OK) {
+        static constexpr char kRdy[] = "RDY1\n";
+        uart_write_bytes(UART_NUM_1, kRdy, sizeof(kRdy) - 1U);
         ESP_LOGI(kTag, "QEMU UART1 host bridge ready (clock + PCM)");
     } else {
         ESP_LOGW(kTag, "QEMU UART1 host bridge init failed");
@@ -287,14 +289,20 @@ void PollQemuHostBridge(FirmwareContext& ctx) {
                         g_qemuHasLocalTzOffset.store(true, std::memory_order_release);
                     }
                     g_qemuClockJustSynced.store(true, std::memory_order_release);
+                    static constexpr char kOkTime[] = "OKT1\n";
+                    uart_write_bytes(UART_NUM_1, kOkTime, sizeof(kOkTime) - 1U);
                     ESP_LOGI(kTag, "QEMU_CLOCK: epoch=%lld tzOffsetMin=%d", epoch,
                              static_cast<int>(tzMin));
                 }
             } else if (std::strcmp(s_line, "AUD=1") == 0) {
                 ctx.audioOutput.SetQemuPcmStreamEnabled(true);
+                static constexpr char kOkAud[] = "OKA1\n";
+                uart_write_bytes(UART_NUM_1, kOkAud, sizeof(kOkAud) - 1U);
                 ESP_LOGI(kTag, "QEMU_AUDIO: stream=1");
             } else if (std::strcmp(s_line, "AUD=0") == 0) {
                 ctx.audioOutput.SetQemuPcmStreamEnabled(false);
+                static constexpr char kOkAudOff[] = "OKA0\n";
+                uart_write_bytes(UART_NUM_1, kOkAudOff, sizeof(kOkAudOff) - 1U);
                 ESP_LOGI(kTag, "QEMU_AUDIO: stream=0");
             }
         } else if (s_len + 1U < sizeof(s_line)) {

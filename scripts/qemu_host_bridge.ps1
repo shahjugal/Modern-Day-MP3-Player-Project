@@ -183,57 +183,136 @@ public sealed class QemuHostBridge : IDisposable {
         using (client)
         using (NetworkStream ns = client.GetStream())
         using (QemuHostBridge player = new QemuHostBridge()) {
-            long epoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            ns.ReadTimeout = 500;
+            bool timeAcked = false;
+            bool audAcked = false;
+            long lastSendTicks = 0;
             int tzMin = (int)Math.Round(TimeZoneInfo.Local.GetUtcOffset(DateTimeOffset.Now).TotalMinutes);
-            string init = "TIME=" + epoch + " TZ=" + tzMin + "\nAUD=" + (enableAudio ? "1" : "0") + "\n";
-            byte[] initBytes = Encoding.ASCII.GetBytes(init);
-            // Send twice shortly apart so the firmware sees it even if it boots after connect.
-            ns.Write(initBytes, 0, initBytes.Length);
-            ns.Flush();
-            Thread.Sleep(1500);
-            try {
-                long epoch2 = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                string init2 = "TIME=" + epoch2 + " TZ=" + tzMin + "\nAUD=" + (enableAudio ? "1" : "0") + "\n";
-                byte[] initBytes2 = Encoding.ASCII.GetBytes(init2);
-                ns.Write(initBytes2, 0, initBytes2.Length);
-                ns.Flush();
-            } catch {
-                return;
-            }
-            if (!enableAudio) return;
 
-            byte[] magic = new byte[] { (byte)'P', (byte)'C', (byte)'M', (byte)'1' };
-            int matched = 0;
-            byte[] single = new byte[1];
+            Action sendHandshake = () => {
+                long epoch = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                string msg = "";
+                if (!timeAcked) msg += "TIME=" + epoch + " TZ=" + tzMin + "\n";
+                if (!audAcked) msg += "AUD=" + (enableAudio ? "1" : "0") + "\n";
+                if (msg.Length == 0) return;
+                byte[] bytes = Encoding.ASCII.GetBytes(msg);
+                ns.Write(bytes, 0, bytes.Length);
+                ns.Flush();
+                lastSendTicks = Environment.TickCount;
+            };
+
+            string logPath = Path.Combine(Path.GetTempPath(), "qemu_host_bridge.log");
+            Action<string> log = (s) => {
+                try { File.AppendAllText(logPath, DateTime.Now.ToString("HH:mm:ss.fff ") + s + "\r\n"); } catch {}
+            };
+            try { File.WriteAllText(logPath, ""); } catch {}
+            log("Connected port=" + port + " enableAudio=" + enableAudio);
+
+            byte[] pcmMagic = new byte[] { (byte)'P', (byte)'C', (byte)'M', (byte)'1' };
+            int pcmMatch = 0;
+            StringBuilder ctrlBuf = new StringBuilder(32);
+            byte[] buf = new byte[4096];
             byte[] rest = new byte[8];
             byte[] pcm = new byte[4096];
+            int pcmFrames = 0;
+            bool waveWarned = false;
+
             try {
+                sendHandshake();
                 while (true) {
-                    int n = ns.Read(single, 0, 1);
+                    if ((!timeAcked || !audAcked) &&
+                        unchecked(Environment.TickCount - (int)lastSendTicks) >= 1000) {
+                        sendHandshake();
+                    }
+                    int n = 0;
+                    try {
+                        n = ns.Read(buf, 0, buf.Length);
+                    } catch (IOException) {
+                        // ReadTimeout: retry handshake if firmware hasn't acked yet.
+                        continue;
+                    }
                     if (n <= 0) break;
-                    if (single[0] == magic[matched]) {
-                        matched++;
-                        if (matched == 4) {
-                            matched = 0;
-                            if (!ReadExact(ns, rest, 0, 8)) break;
-                            uint rate = BitConverter.ToUInt32(rest, 0);
-                            ushort ch = BitConverter.ToUInt16(rest, 4);
-                            ushort len = BitConverter.ToUInt16(rest, 6);
-                            if (rate < 8000 || rate > 96000 || ch < 1 || ch > 2 || len == 0 || len > 8192) {
-                                continue;
+
+                    for (int i = 0; i < n; i++) {
+                        byte b = buf[i];
+                        if (b == pcmMagic[pcmMatch]) {
+                            pcmMatch++;
+                            if (pcmMatch == 4) {
+                                pcmMatch = 0;
+                                ctrlBuf.Clear();
+                                ns.ReadTimeout = 5000;
+                                int avail = n - (i + 1);
+                                int needRest = 8;
+                                int copiedRest = Math.Min(avail, needRest);
+                                if (copiedRest > 0) Array.Copy(buf, i + 1, rest, 0, copiedRest);
+                                i += copiedRest;
+                                if (copiedRest < needRest && !ReadExact(ns, rest, copiedRest, needRest - copiedRest)) {
+                                    return;
+                                }
+                                uint rate = BitConverter.ToUInt32(rest, 0);
+                                ushort ch = BitConverter.ToUInt16(rest, 4);
+                                ushort len = BitConverter.ToUInt16(rest, 6);
+                                if (rate < 8000 || rate > 96000 || ch < 1 || ch > 2 || len == 0 || len > 8192) {
+                                    continue;
+                                }
+                                if (pcm.Length < len) pcm = new byte[len];
+                                int availPcm = n - (i + 1);
+                                int copiedPcm = Math.Min(availPcm, len);
+                                if (copiedPcm > 0) Array.Copy(buf, i + 1, pcm, 0, copiedPcm);
+                                i += copiedPcm;
+                                if (copiedPcm < len && !ReadExact(ns, pcm, copiedPcm, len - copiedPcm)) {
+                                    return;
+                                }
+                                ns.ReadTimeout = 500;
+                                audAcked = true;
+                                if (enableAudio) {
+                                    if (player.EnsureWaveOut(rate, ch)) {
+                                        player.QueuePcm(pcm, len);
+                                        pcmFrames++;
+                                        if (pcmFrames == 1) {
+                                            log("First PCM1 frame played: " + rate + "Hz " + ch + "ch " + len + "B");
+                                        }
+                                    } else if (!waveWarned) {
+                                        waveWarned = true;
+                                        log("waveOutOpen failed for " + rate + "Hz " + ch + "ch");
+                                    }
+                                }
                             }
-                            if (pcm.Length < len) pcm = new byte[len];
-                            if (!ReadExact(ns, pcm, 0, len)) break;
-                            if (player.EnsureWaveOut(rate, ch)) {
-                                player.QueuePcm(pcm, len);
-                            }
+                            continue;
                         }
-                    } else {
-                        matched = (single[0] == magic[0]) ? 1 : 0;
+                        pcmMatch = (b == pcmMagic[0]) ? 1 : 0;
+
+                        if (b == (byte)'\n' || b == (byte)'\r') {
+                            if (ctrlBuf.Length > 0) {
+                                string line = ctrlBuf.ToString();
+                                ctrlBuf.Clear();
+                                if (line == "RDY1") {
+                                    timeAcked = false;
+                                    audAcked = false;
+                                    log("Got RDY1 (re-sending handshake)");
+                                    sendHandshake();
+                                } else if (line == "OKT1") {
+                                    timeAcked = true;
+                                    log("Got OKT1 (clock synced)");
+                                } else if (line == "OKA1") {
+                                    audAcked = true;
+                                    log("Got OKA1 (PCM stream enabled)");
+                                } else if (line == "OKA0") {
+                                    audAcked = true;
+                                    log("Got OKA0 (PCM stream disabled)");
+                                }
+                            }
+                        } else if (b >= 32 && b < 127 && ctrlBuf.Length < 32) {
+                            ctrlBuf.Append((char)b);
+                        }
+                    }
+                    if (!enableAudio && timeAcked && audAcked) {
+                        log("Clock synced (-NoAudio); exiting");
+                        return;
                     }
                 }
-            } catch {
-                // Socket closed when QEMU exits.
+            } catch (Exception ex) {
+                log("Bridge exit: " + ex.Message);
             }
         }
     }
