@@ -32,6 +32,7 @@ endif()
 idf_component_register(
     SRCS
         "app_main.cpp"
+        "FirmwareUiTask.cpp"
         "QemuDebugBridge.cpp"
         ${CORE_SRCS}
         ${PRES_SRCS}

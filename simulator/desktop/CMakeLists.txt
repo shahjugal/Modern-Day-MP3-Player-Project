@@ -1,6 +1,10 @@
 add_executable(modern_player_sim
     main.cpp
+    DesktopEventLoop.cpp
     DesktopInputPolicy.cpp
+    DesktopMaintenance.cpp
+    DesktopNavRouting.cpp
+    DesktopShellHelpers.cpp
 )
 
 target_link_libraries(modern_player_sim

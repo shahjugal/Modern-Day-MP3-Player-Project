@@ -36,8 +36,11 @@ set(PLAYER_PRESENTATION_MODEL_SRCS
 
 set(PLAYER_PRESENTATION_UI_SRCS
     apps/MusicAppModule.cpp
+    apps/MusicNowPlayingSlot.cpp
     apps/SettingsAppModule.cpp
     apps/WorkoutAppModule.cpp
+    apps/WorkoutLivePillBuild.cpp
+    apps/WorkoutLivePillSync.cpp
     common/components/BootScreen.cpp
     common/components/FocusList.cpp
     common/components/SentinelRing.cpp
