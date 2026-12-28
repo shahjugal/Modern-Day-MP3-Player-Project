@@ -5,6 +5,7 @@
 #include "platform/IDisplay.hpp"
 
 typedef struct _lv_display_t lv_display_t;
+typedef struct _lv_obj_t lv_obj_t;
 
 namespace player::platform {
 
@@ -39,10 +40,13 @@ private:
     uint16_t height_ = 320U;
     uint8_t backlightPct_ = 80U;
     bool poweredOn_ = true;
+    bool pendingSleepBlank_ = false;
+    bool pendingWakeRedraw_ = false;
     uint64_t lastTickMs_ = 0U;
     uint32_t flushCount_ = 0U;
     std::size_t bufBytes_ = 0U;
     lv_display_t* disp_ = nullptr;
+    lv_obj_t* sleepCurtain_ = nullptr;
     void* qemuPanel_ = nullptr;
     uint8_t* buf1_ = nullptr;
     uint8_t* buf2_ = nullptr;

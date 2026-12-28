@@ -206,15 +206,39 @@ class QemuSession:
         time.sleep(1.0)
         return free_b
 
-    def send_keys(self, keys: str, settle_sec: float = 0.6) -> None:
+    def send_bytes(self, data: bytes, settle_sec: float = 0.6) -> None:
         assert self.proc is not None and self.proc.stdin is not None
-        self.proc.stdin.write(keys.encode("ascii"))
+        self.proc.stdin.write(data)
         self.proc.stdin.flush()
         time.sleep(settle_sec)
+
+    def send_keys(self, keys: str, settle_sec: float = 0.6) -> None:
+        self.send_bytes(keys.encode("ascii"), settle_sec=settle_sec)
 
     def send_sequence(self, keys: str, step_sec: float = 0.25, tail_sec: float = 0.5) -> None:
         for ch in keys:
             self.send_keys(ch, settle_sec=step_sec)
+        if tail_sec > 0:
+            time.sleep(tail_sec)
+
+    def send_nav(self, keys: str, settle_sec: float = 0.12, tail_sec: float = 0.4,
+                 timeout: float = 5.0) -> None:
+        evt_map = {
+            "j": "RotateCW",
+            "k": "RotateCCW",
+            "e": "Select",
+            "E": "SelectLong",
+            "b": "Back",
+            "B": "BackLong",
+        }
+        for ch in keys:
+            mark = self.cursor()
+            self.send_keys(ch, settle_sec=0.05)
+            expected = evt_map.get(ch)
+            if expected is not None:
+                self.wait_for(f"EVT: {expected}", timeout=timeout, start=mark)
+            if settle_sec > 0:
+                time.sleep(settle_sec)
         if tail_sec > 0:
             time.sleep(tail_sec)
 
@@ -450,7 +474,9 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
                 _, _, f_base = s.screendump("pwr_base")
 
                 mark = s.cursor()
-                s.send_keys("==", settle_sec=0.7)
+                s.send_keys("=", settle_sec=0.5)
+                s.wait_for("VOL: 70%", timeout=6.0, start=mark)
+                s.send_keys("+", settle_sec=0.5)
                 s.wait_for("VOL: 75%", timeout=6.0, start=mark)
                 _, _, f_vol = s.screendump("pwr_vol")
                 self.assertGreater(diff_ratio(f_base, f_vol), 0.005)
@@ -465,14 +491,17 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
 
                 swallow_mark = s.cursor()
                 _, _, f_asleep0 = s.screendump("pwr_asleep_0")
+                self.assertEqual(max(f_asleep0), 0, "Display sleep must blank QEMU LCD to pure black")
                 s.send_keys("j", settle_sec=0.6)
                 s.wait_for("PWR: Ignored", timeout=6.0, start=swallow_mark)
                 _, _, f_asleep1 = s.screendump("pwr_asleep_1")
                 self.assertEqual(diff_ratio(f_asleep0, f_asleep1), 0.0)
 
                 mark = s.cursor()
-                s.send_keys("p", settle_sec=0.6)
+                s.send_keys("p", settle_sec=0.7)
                 s.wait_for("PWR: Display=ON", timeout=6.0, start=mark)
+                _, _, f_woke = s.screendump("pwr_woke")
+                self.assertGreaterEqual(distinct_colors(f_woke), 10, "Display wake did not redraw UI")
                 s.assert_no_fatal()
             finally:
                 s.stop()
@@ -567,15 +596,15 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
                 s.wait_for("SD_STATE: mounted=1", timeout=10.0)
 
                 # Home -> Settings (2) -> Workout category (7) -> Export JSON (row 8) & CSV (row 9).
-                s.send_sequence("jje", step_sec=0.4, tail_sec=0.8)
+                s.send_nav("jje", settle_sec=0.15, tail_sec=0.6)
                 s.wait_for("NAV: Push -> Settings", timeout=6.0)
-                s.send_sequence("jjjjjjje", step_sec=0.2, tail_sec=0.7)  # Category 7 = Workout
+                s.send_nav("jjjjjjje", settle_sec=0.12, tail_sec=0.6)  # Category 7 = Workout
                 mark = s.cursor()
-                s.send_sequence("jjjjjjjje", step_sec=0.2, tail_sec=1.2)  # Row 8 = Export JSON
+                s.send_nav("jjjjjjjje", settle_sec=0.12, tail_sec=1.0)  # Row 8 = Export JSON
                 s.wait_for("WKOUT_EXPORT: kind=json err=Ok", timeout=10.0, start=mark)
 
                 mark = s.cursor()
-                s.send_sequence("je", step_sec=0.3, tail_sec=1.2)  # Row 9 = Export CSV
+                s.send_nav("je", settle_sec=0.15, tail_sec=1.0)  # Row 9 = Export CSV
                 s.wait_for("WKOUT_EXPORT: kind=csv err=Ok", timeout=10.0, start=mark)
 
                 # Orderly power-off flush so SD FAT buffers commit before reading image.
@@ -630,6 +659,197 @@ class Esp32S3QemuIntegrationTest(unittest.TestCase):
                 mark = s.cursor()
                 s.send_keys("P", settle_sec=1.0)
                 s.wait_for("Entering ESP32-S3 Deep Sleep", timeout=8.0, start=mark)
+                s.assert_no_fatal()
+            finally:
+                s.stop()
+
+    def test_10_live_ui_style_switch_modern_to_classic_and_back(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qemu_it_style_") as td:
+            tmp = Path(td)
+            flash = self._make_flash_copy(tmp)
+            s = QemuSession(flash, self.qemu_bin, tmp)
+            try:
+                s.start()
+                s.wait_boot()
+                _, _, modern_px = s.screendump("style_modern")
+
+                # Home -> Settings (2) -> Developer (category 8) -> UI Style row (0).
+                s.send_nav("jje", settle_sec=0.15, tail_sec=0.6)
+                s.wait_for("NAV: Push -> Settings", timeout=6.0)
+                s.send_nav("jjjjjjjje", settle_sec=0.12, tail_sec=0.6)
+                mark = s.cursor()
+                s.send_nav("e", settle_sec=0.15, tail_sec=0.9)
+                s.wait_for("UI_STYLE: Classic", timeout=6.0, start=mark)
+                _, _, classic_px = s.screendump("style_classic")
+                self.assertGreater(diff_ratio(modern_px, classic_px), 0.1)
+
+                # Confirm Classic Home navigation works (Music -> Back).
+                mark = s.cursor()
+                s.send_nav("e", settle_sec=0.15, tail_sec=0.6)
+                s.wait_for("NAV: Push -> Music", timeout=6.0, start=mark)
+                mark = s.cursor()
+                s.send_nav("b", settle_sec=0.15, tail_sec=0.6)
+                s.wait_for("NAV: Pop -> Home", timeout=6.0, start=mark)
+
+                # Classic Settings (2) -> Developer (8) keeps sidebar focus; 'j' enters UI Style (0).
+                s.send_nav("jje", settle_sec=0.15, tail_sec=0.6)
+                s.wait_for("NAV: Push -> Settings", timeout=6.0)
+                s.send_nav("jjjjjjjje", settle_sec=0.12, tail_sec=0.5)
+                mark = s.cursor()
+                s.send_nav("je", settle_sec=0.15, tail_sec=0.9)
+                s.wait_for("UI_STYLE: Modern", timeout=6.0, start=mark)
+                _, _, back_modern_px = s.screendump("style_back_modern")
+                self.assertGreater(diff_ratio(classic_px, back_modern_px), 0.1)
+                s.assert_no_fatal()
+            finally:
+                s.stop()
+
+    def test_11_all_console_keys_arrows_enter_esc_backspace_plus(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qemu_it_keys_") as td:
+            tmp = Path(td)
+            s = QemuSession(self._make_flash_copy(tmp), self.qemu_bin, tmp)
+            try:
+                s.start()
+                s.wait_boot()
+
+                # Arrow keys must scroll and must NOT emit EVT: Prev from ANSI '['.
+                mark = s.cursor()
+                s.send_bytes(b"\x1b[B", settle_sec=0.5)
+                s.wait_for("EVT: RotateCW", timeout=6.0, start=mark)
+                s.send_bytes(b"\x1b[C", settle_sec=0.5)
+                s.send_bytes(b"\x1b[A", settle_sec=0.5)
+                s.wait_for("EVT: RotateCCW", timeout=6.0, start=mark)
+                s.send_bytes(b"\x1b[D", settle_sec=0.5)
+                self.assertNotIn("EVT: Prev", s.snapshot_log(mark), "Arrow key leaked '[' as Prev")
+
+                # CRLF Enter emits exactly one Select (opens Music without double-push).
+                mark = s.cursor()
+                s.send_bytes(b"\r\n", settle_sec=0.8)
+                s.wait_for("NAV: Push -> Music", timeout=6.0, start=mark)
+                self.assertEqual(s.snapshot_log(mark).count("EVT: Select"), 1, "CRLF double-fired Select")
+
+                # Standalone Esc returns Home.
+                mark = s.cursor()
+                s.send_bytes(b"\x1b", settle_sec=0.8)
+                s.wait_for("NAV: Pop -> Home", timeout=6.0, start=mark)
+
+                # Bare '\r' opens Music; Backspace ('\x7f') returns Home.
+                mark = s.cursor()
+                s.send_bytes(b"\r", settle_sec=0.8)
+                s.wait_for("NAV: Push -> Music", timeout=6.0, start=mark)
+                mark = s.cursor()
+                s.send_bytes(b"\x7f", settle_sec=0.8)
+                s.wait_for("NAV: Pop -> Home", timeout=6.0, start=mark)
+
+                # '+' and '_' adjust volume cleanly.
+                mark = s.cursor()
+                s.send_keys("+", settle_sec=0.5)
+                s.wait_for("VOL: 70%", timeout=6.0, start=mark)
+                mark = s.cursor()
+                s.send_keys("_", settle_sec=0.5)
+                s.wait_for("VOL: 60%", timeout=6.0, start=mark)
+                s.assert_no_fatal()
+            finally:
+                s.stop()
+
+    def test_12_backlong_from_deep_settings_music_and_active_workout(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qemu_it_backlong_") as td:
+            tmp = Path(td)
+            flash = self._make_flash_copy(tmp)
+            sd = self._make_sd_image(tmp)
+            s = QemuSession(flash, self.qemu_bin, tmp, sd_path=sd)
+            try:
+                s.start()
+                s.wait_boot()
+                s.wait_for("SD_STATE: mounted=1", timeout=10.0)
+
+                # 1. BackLong from Settings detail pane -> Home.
+                s.send_sequence("jje", step_sec=0.35, tail_sec=0.7)
+                s.wait_for("NAV: Push -> Settings", timeout=6.0)
+                s.send_keys("e", settle_sec=0.5)  # Enter Display detail pane
+                mark = s.cursor()
+                s.send_keys("B", settle_sec=0.9)
+                s.wait_for("NAV: PopToRoot -> Home", timeout=6.0, start=mark)
+
+                # 2. BackLong from Music -> Songs (depth 3) -> Home.
+                s.send_sequence("kke", step_sec=0.35, tail_sec=0.7)  # Focus back to Music (0)
+                s.wait_for("NAV: Push -> Music", timeout=6.0)
+                s.send_keys("e", settle_sec=0.7)
+                mark = s.cursor()
+                s.send_keys("B", settle_sec=0.9)
+                s.wait_for("NAV: PopToRoot -> Home", timeout=6.0, start=mark)
+
+                # 3. BackLong from Workout -> Active Workout (depth 3) -> Home (stays active).
+                s.send_sequence("je", step_sec=0.35, tail_sec=0.7)
+                s.wait_for("NAV: Push -> Workout", timeout=6.0)
+                s.send_sequence("jje", step_sec=0.35, tail_sec=0.9)
+                s.wait_for("WKOUT_STATE: active=1", timeout=6.0)
+                mark = s.cursor()
+                s.send_keys("B", settle_sec=0.9)
+                s.wait_for("NAV: PopToRoot -> Home", timeout=6.0, start=mark)
+                s.assert_no_fatal()
+            finally:
+                s.stop()
+
+    def test_13_selectlong_opens_slot_picker_and_esc_closes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qemu_it_sel_long_") as td:
+            tmp = Path(td)
+            s = QemuSession(self._make_flash_copy(tmp), self.qemu_bin, tmp)
+            try:
+                s.start()
+                s.wait_boot()
+                # QVGA Home focusables: 0=Music, 1=Workout, 2=Settings, 3=Bottom Pill slot.
+                s.send_sequence("jjj", step_sec=0.35, tail_sec=0.5)
+                _, _, home_px = s.screendump("sellong_home")
+
+                mark = s.cursor()
+                s.send_keys("E", settle_sec=0.9)
+                s.wait_for("EVT: SelectLong", timeout=6.0, start=mark)
+                _, _, picker_px = s.screendump("sellong_picker")
+                self.assertGreater(diff_ratio(home_px, picker_px), 0.05, "SelectLong did not open Slot Picker")
+
+                mark = s.cursor()
+                s.send_bytes(b"\x1b", settle_sec=0.8)
+                s.wait_for("EVT: Back", timeout=6.0, start=mark)
+                _, _, after_px = s.screendump("sellong_after")
+                self.assertGreater(diff_ratio(picker_px, after_px), 0.05, "Esc did not close Slot Picker")
+                s.assert_no_fatal()
+            finally:
+                s.stop()
+
+    def test_14_seek_long_keys_and_sleep_with_active_audio(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="qemu_it_seek_sleep_") as td:
+            tmp = Path(td)
+            flash = self._make_flash_copy(tmp)
+            sd = self._make_sd_image(tmp)
+            s = QemuSession(flash, self.qemu_bin, tmp, sd_path=sd)
+            try:
+                s.start()
+                s.wait_boot()
+                s.wait_for("SD_STATE: mounted=1", timeout=10.0)
+                s.send_keys(" ", settle_sec=1.0)
+                s.wait_for("MEDIA: state=Playing", timeout=8.0)
+
+                mark = s.cursor()
+                s.send_keys("}", settle_sec=0.6)
+                s.wait_for("EVT: NextLong", timeout=6.0, start=mark)
+                mark = s.cursor()
+                s.send_keys("{", settle_sec=0.6)
+                s.wait_for("EVT: PrevLong", timeout=6.0, start=mark)
+
+                mark = s.cursor()
+                s.send_keys("p", settle_sec=0.7)
+                s.wait_for("PWR: Display=OFF", timeout=6.0, start=mark)
+                _, _, asleep_px = s.screendump("seek_asleep")
+                self.assertEqual(max(asleep_px), 0, "Screen did not blank during audio sleep")
+
+                mark = s.cursor()
+                s.send_keys("p", settle_sec=0.7)
+                s.wait_for("PWR: Display=ON", timeout=6.0, start=mark)
+                _, _, woke_px = s.screendump("seek_woke")
+                self.assertGreaterEqual(distinct_colors(woke_px), 10)
+                stats = s.query_stats()
+                self.assertEqual(stats["underruns"], 0, f"Underruns during seek/sleep: {stats}")
                 s.assert_no_fatal()
             finally:
                 s.stop()

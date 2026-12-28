@@ -217,14 +217,40 @@ void PollQemuConsoleKeys(FirmwareContext& ctx) {
     Esp32Input& input = ctx.input;
     Esp32SystemStats& stats = ctx.sysStats;
     static bool s_prevWasCr = false;
-    int guard = 0;
-    while ((REG_READ(UART_STATUS_REG(0)) & UART_RXFIFO_CNT_M) > 0U && guard < 32) {
-        ++guard;
-        const uint8_t byte = static_cast<uint8_t>(REG_READ(UART_FIFO_REG(0)) & 0xFFU);
+    static uint8_t s_escState = 0U;  // 0=normal, 1=saw ESC, 2=saw ESC[
+    static uint64_t s_escMs = 0ULL;
+
+    auto dispatchByte = [&](uint8_t byte) {
         const char ch = static_cast<char>(byte);
+        if (s_escState == 1U) {
+            if (ch == '[') {
+                s_escState = 2U;
+                return;
+            }
+            // Standalone Esc followed by another key: emit Back first, then handle new byte.
+            s_escState = 0U;
+            input.PushEvent(InputEvent::Back);
+        } else if (s_escState == 2U) {
+            s_escState = 0U;
+            if (ch == 'A' || ch == 'D') {
+                input.PushEvent(InputEvent::RotateCCW);
+                return;
+            }
+            if (ch == 'B' || ch == 'C') {
+                input.PushEvent(InputEvent::RotateCW);
+                return;
+            }
+            // Ignore unknown CSI sequences without accidentally triggering '[' (Prev).
+            return;
+        }
+        if (ch == '\x1b') {
+            s_escState = 1U;
+            s_escMs = ctx.clock.NowMs();
+            return;
+        }
         if (ch == '\n' && s_prevWasCr) {
             s_prevWasCr = false;
-            continue;
+            return;
         }
         s_prevWasCr = (ch == '\r');
         const char printable = (ch >= 32 && ch < 127) ? ch : '.';
@@ -239,13 +265,19 @@ void PollQemuConsoleKeys(FirmwareContext& ctx) {
             case '\r': input.PushEvent(InputEvent::Select); break;
             case 'E': input.PushEvent(InputEvent::SelectLong); break;
             case 'b':
-            case 'q': input.PushEvent(InputEvent::Back); break;
+            case 'q':
+            case '\x08':
+            case '\x7f': input.PushEvent(InputEvent::Back); break;
             case 'B': input.PushEvent(InputEvent::BackLong); break;
             case ' ': input.PushEvent(InputEvent::PlayPause); break;
             case '[': input.PushEvent(InputEvent::Prev); break;
             case ']': input.PushEvent(InputEvent::Next); break;
+            case '{': input.PushEvent(InputEvent::PrevLong); break;
+            case '}': input.PushEvent(InputEvent::NextLong); break;
             case '-': input.PushEvent(InputEvent::VolDown); break;
-            case '=': input.PushEvent(InputEvent::VolUp); break;
+            case '_': input.PushEvent(InputEvent::VolDownLong); break;
+            case '=':
+            case '+': input.PushEvent(InputEvent::VolUp); break;
             case 'p': input.PushEvent(InputEvent::PowerShort); break;
             case 'P': input.PushEvent(InputEvent::PowerLong); break;
             case 'd': ctx.toggleSdRequested.store(true, std::memory_order_release); break;
@@ -270,6 +302,17 @@ void PollQemuConsoleKeys(FirmwareContext& ctx) {
             default:
                 break;
         }
+    };
+
+    int guard = 0;
+    while ((REG_READ(UART_STATUS_REG(0)) & UART_RXFIFO_CNT_M) > 0U && guard < 32) {
+        ++guard;
+        dispatchByte(static_cast<uint8_t>(REG_READ(UART_FIFO_REG(0)) & 0xFFU));
+    }
+    if (s_escState == 1U && (ctx.clock.NowMs() - s_escMs) >= 25ULL) {
+        s_escState = 0U;
+        ESP_LOGI(kTag, "QEMU key: 0x1b (Esc)");
+        input.PushEvent(InputEvent::Back);
     }
 }
 #endif
@@ -281,7 +324,13 @@ void AudioPumpTask(void* arg) {
     RegisterTaskWdt();
     while (!ctx->shutdownRequested.load(std::memory_order_acquire)) {
         if (ctx->playback) {
-            ctx->playback->PumpOnce();
+            // Pump up to 2 chunks so an EOF track switch opens + decodes the first frame
+            // before PumpDmaChunk() reads the freshly reset ring buffer.
+            for (int i = 0; i < 2; ++i) {
+                if (!ctx->playback->PumpOnce()) {
+                    break;
+                }
+            }
             ctx->sysStats.SetAudioPumpMaxUs(ctx->playback->AudioPumpMaxUs());
         }
         ctx->audioOutput.PumpDmaChunk();
@@ -763,7 +812,8 @@ void UiTask(void* arg) {
             ESP_LOGI(kTag, "VOL: %d%%", next);
             return true;
         }
-        if (ev == InputEvent::PlayPause || ev == InputEvent::Next || ev == InputEvent::Prev) {
+        if (ev == InputEvent::PlayPause || ev == InputEvent::Next || ev == InputEvent::Prev ||
+            ev == InputEvent::NextLong || ev == InputEvent::PrevLong) {
             const int seekMs = static_cast<int>(ctx->settingsManager->Get().music_seek_step_seconds) * 1000;
             return mediaRouter.Dispatch(ev, seekMs);
         }
