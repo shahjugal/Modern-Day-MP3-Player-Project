@@ -4,7 +4,6 @@
 #include <array>
 #include <cstring>
 
-#include "application/common/BinaryCodec.hpp"
 #include "application/workout/WorkoutDefaults.hpp"
 #include "application/workout/WorkoutStoreCodecInternal.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
@@ -13,96 +12,187 @@ namespace player::core {
 using namespace workout_codec;
 namespace {
 
-constexpr std::array<uint8_t, 4> kIndexMagic = {'W', 'I', 'D', 'X'};
-constexpr uint32_t kIndexVersion = 1U;
-constexpr std::size_t kIndexHeaderBytes = 16U;
-constexpr std::size_t kIndexRowBytes =
-    HistorySummaryEntry::kIdCapacity + HistorySummaryEntry::kTitleCapacity +
-    HistorySummaryEntry::kFileCapacity + 4U + 8U + 4U + 2U + 2U + 8U + 1U;
-
-void PutLe16(std::vector<uint8_t>& buf, const uint16_t value) {
-    binary_codec::AppendLe16(buf, value);
-}
-
-void PutLe32(std::vector<uint8_t>& buf, const uint32_t value) {
-    binary_codec::AppendLe32(buf, value);
-}
-
-void PutLe64(std::vector<uint8_t>& buf, const uint64_t value) {
-    binary_codec::AppendLe64(buf, value);
-}
-
-using binary_codec::GetLe16;
-using binary_codec::GetLe32;
-using binary_codec::GetLe64;
-
 bool EndsWithCi(const std::string& name, const char* suffixLower) {
-    const std::string low = ToLowerAsciiWorkout(name);
-    const std::size_t n = std::strlen(suffixLower);
-    return low.size() > n && low.compare(low.size() - n, n, suffixLower) == 0;
+    const std::string lowered = ToLowerAsciiWorkout(name);
+    const std::size_t suffixLen = std::strlen(suffixLower);
+    return lowered.size() > suffixLen &&
+           lowered.compare(lowered.size() - suffixLen, suffixLen, suffixLower) == 0;
 }
 
-std::string MakeFileNameOnly(const WorkoutSession& s) {
-    const uint64_t stampEpoch = (s.startEpochSec > 0U) ? s.startEpochSec : 1767225600ULL;
-    const std::string hash = FormatHex8(Fnv1a32Str(s.id + "|" + s.title));
+std::string MakeFileNameOnly(const WorkoutSession& session) {
+    const uint64_t stampEpoch =
+        (session.startEpochSec > 0U) ? session.startEpochSec : 1767225600ULL;
+    const std::string hash = FormatHex8(Fnv1a32Str(session.id + "|" + session.title));
     return FormatCompactStamp(stampEpoch) + "_" + hash + ".json";
+}
+
+bool ParseExerciseArray(JsonPullReader& reader, std::vector<ExerciseDef>& outExercises) {
+    JsonToken elementToken = JsonToken::None;
+    while (reader.NextValue(elementToken) && elementToken != JsonToken::ArrayEnd) {
+        if (elementToken != JsonToken::ObjectStart) {
+            return false;
+        }
+        ExerciseDef parsedDef{};
+        if (!WorkoutStore::ParseExerciseObject(reader, parsedDef)) {
+            return false;
+        }
+        if (outExercises.size() < WorkoutLimits::kMaxExercises) {
+            outExercises.push_back(std::move(parsedDef));
+        }
+    }
+    return elementToken == JsonToken::ArrayEnd;
+}
+
+bool ParseRoutineArray(JsonPullReader& reader, std::vector<Routine>& outRoutines) {
+    JsonToken elementToken = JsonToken::None;
+    while (reader.NextValue(elementToken) && elementToken != JsonToken::ArrayEnd) {
+        if (elementToken != JsonToken::ObjectStart) {
+            return false;
+        }
+        Routine parsedRoutine{};
+        if (!WorkoutStore::ParseRoutineObject(reader, parsedRoutine)) {
+            return false;
+        }
+        if (parsedRoutine.version == 0U) {
+            parsedRoutine.version = 1U;
+        }
+        if (outRoutines.size() < WorkoutLimits::kMaxRoutines) {
+            outRoutines.push_back(std::move(parsedRoutine));
+        }
+    }
+    return elementToken == JsonToken::ArrayEnd;
+}
+
+bool ApplyCheckpointField(JsonPullReader& reader, const std::string& fieldKey,
+                          const JsonToken token, ActiveSessionCheckpoint& outCheckpoint,
+                          bool& outSawSession) {
+    if (fieldKey == "session" && token == JsonToken::ObjectStart) {
+        outSawSession = WorkoutStore::ParseWorkoutObject(reader, outCheckpoint.session);
+        return outSawSession;
+    }
+    if (fieldKey == "elapsed_accum_ms" && token == JsonToken::Number) {
+        outCheckpoint.elapsedAccumMs = static_cast<uint64_t>(std::max<int64_t>(0, reader.IntValue()));
+        return true;
+    }
+    if (fieldKey == "paused" && token == JsonToken::Bool) {
+        outCheckpoint.paused = reader.BoolValue();
+        return true;
+    }
+    if (fieldKey == "active_ex" && token == JsonToken::Number) {
+        outCheckpoint.activeExerciseIdx =
+            static_cast<std::size_t>(std::max<int64_t>(0, reader.IntValue()));
+        return true;
+    }
+    if (fieldKey == "active_set" && token == JsonToken::Number) {
+        outCheckpoint.activeSetIdx =
+            static_cast<std::size_t>(std::max<int64_t>(0, reader.IntValue()));
+        return true;
+    }
+    if (fieldKey == "rest_active" && token == JsonToken::Bool) {
+        outCheckpoint.restActive = reader.BoolValue();
+        return true;
+    }
+    if (fieldKey == "rest_paused" && token == JsonToken::Bool) {
+        outCheckpoint.restPaused = reader.BoolValue();
+        return true;
+    }
+    if (fieldKey == "rest_remaining_ms" && token == JsonToken::Number) {
+        outCheckpoint.restRemainingMs =
+            static_cast<uint32_t>(std::max<int64_t>(0, reader.IntValue()));
+        return true;
+    }
+    if (fieldKey == "rest_duration_ms" && token == JsonToken::Number) {
+        outCheckpoint.restDurationMs =
+            static_cast<uint32_t>(std::max<int64_t>(0, reader.IntValue()));
+        return true;
+    }
+    if (fieldKey == "source_routine_id" && token == JsonToken::String) {
+        outCheckpoint.sourceRoutineId = reader.StringValue();
+        return true;
+    }
+    return reader.SkipValue(token);
+}
+
+void AccumulateExerciseSummary(const LoggedExercise& exercise, HistorySummaryEntry& outEntry) {
+    for (const LoggedSet& loggedSet : exercise.sets) {
+        if (!loggedSet.completed) {
+            continue;
+        }
+        ++outEntry.totalSets;
+        if (loggedSet.type == SetType::Warmup) {
+            continue;
+        }
+        ++outEntry.workingSets;
+        outEntry.workingVolumeG += ComputeWorkingVolumeG(exercise.type, loggedSet);
+        if (loggedSet.HasAnyPr() && outEntry.prCount < 255U) {
+            ++outEntry.prCount;
+        }
+    }
+}
+
+void RecordLatestCompletedSets(const LoggedExercise& exercise, const uint64_t sessionEpochSec,
+                               const std::string& sessionDateIso, ExercisePr& outPr) {
+    if (sessionEpochSec < outPr.lastEpochSec || exercise.sets.empty()) {
+        return;
+    }
+    outPr.lastEpochSec = sessionEpochSec;
+    outPr.lastDateIso = sessionDateIso;
+    outPr.lastSessionSets.clear();
+    for (const LoggedSet& loggedSet : exercise.sets) {
+        if (loggedSet.completed) {
+            outPr.lastSessionSets.push_back(loggedSet);
+        }
+    }
 }
 
 }  // namespace
 
-WorkoutStore::WorkoutStore(platform::IInternalStorage& internal) : internal_(internal) {
-    internal_.EnsureDirectory(kBaseDir);
-    internal_.EnsureDirectory(kSessionsDir);
-}
+WorkoutStore::WorkoutStore(platform::IInternalStorage& internal) : internal_(internal) {}
 
 void WorkoutStore::QuarantineBestEffort(const std::string& relPath) {
     const std::string corruptPath = relPath + ".corrupt";
+    internal_.RemoveFile(corruptPath);
     internal_.RenameFile(relPath, corruptPath);
 }
 
 platform::StorageError WorkoutStore::WriteStringAtomic(const std::string& relPath,
                                                        const std::string& text) {
-    std::vector<uint8_t> bytes(text.begin(), text.end());
+    const std::vector<uint8_t> bytes(text.begin(), text.end());
     return internal_.WriteFileAtomic(relPath, bytes);
 }
 
-platform::StorageError WorkoutStore::LoadOrSeedExercises(std::vector<ExerciseDef>& out) {
-    out.clear();
+platform::StorageError WorkoutStore::LoadOrSeedExercises(std::vector<ExerciseDef>& outExercises) {
+    outExercises.clear();
     std::vector<uint8_t> bytes;
-    const auto err = internal_.ReadFile(kExercisesPath, bytes, WorkoutLimits::kMaxCatalogFileBytes);
-    if (err == platform::StorageError::NotFound) {
-        out = BuildStarterExercises();
-        SaveExercises(out);
+    const platform::StorageError readErr =
+        internal_.ReadFile(kExercisesPath, bytes, WorkoutLimits::kMaxCatalogFileBytes);
+    if (readErr == platform::StorageError::NotFound) {
+        outExercises = BuildStarterExercises();
+        SaveExercises(outExercises);
         return platform::StorageError::Ok;
     }
-    if (err != platform::StorageError::Ok) {
+    if (readErr != platform::StorageError::Ok) {
         QuarantineBestEffort(kExercisesPath);
-        out = BuildStarterExercises();
-        return err;
+        outExercises = BuildStarterExercises();
+        return readErr;
     }
-    JsonPullReader r(bytes.data(), bytes.size(), WorkoutLimits::kMaxCatalogFileBytes);
-    JsonToken tok = JsonToken::None;
-    std::string key;
-    bool end = false;
-    bool ok = r.NextValue(tok) && tok == JsonToken::ObjectStart;
-    while (ok && r.NextObjectKey(key, end) && !end) {
-        if (!r.NextValue(tok)) { ok = false; break; }
-        if (key == "exercise_templates" && tok == JsonToken::ArrayStart) {
-            while (r.NextValue(tok) && tok != JsonToken::ArrayEnd) {
-                if (tok != JsonToken::ObjectStart) { ok = false; break; }
-                ExerciseDef ex{};
-                if (!ParseExerciseObject(r, ex)) { ok = false; break; }
-                if (out.size() < WorkoutLimits::kMaxExercises) {
-                    out.push_back(std::move(ex));
-                }
-            }
-        } else if (!r.SkipValue(tok)) {
-            ok = false;
+    JsonPullReader reader(bytes.data(), bytes.size(), WorkoutLimits::kMaxCatalogFileBytes);
+    JsonToken token = JsonToken::None;
+    std::string fieldKey;
+    bool reachedEnd = false;
+    bool parsedOk = reader.NextValue(token) && token == JsonToken::ObjectStart;
+    while (parsedOk && reader.NextObjectKey(fieldKey, reachedEnd) && !reachedEnd) {
+        if (!reader.NextValue(token)) {
+            parsedOk = false;
+            break;
         }
+        parsedOk = (fieldKey == "exercise_templates" && token == JsonToken::ArrayStart)
+                       ? ParseExerciseArray(reader, outExercises)
+                       : reader.SkipValue(token);
     }
-    if (!ok || r.Error() != JsonError::Ok || out.empty()) {
+    if (!parsedOk || reader.Error() != JsonError::Ok || outExercises.empty()) {
         QuarantineBestEffort(kExercisesPath);
-        out = BuildStarterExercises();
+        outExercises = BuildStarterExercises();
         return platform::StorageError::IoError;
     }
     return platform::StorageError::Ok;
@@ -110,53 +200,49 @@ platform::StorageError WorkoutStore::LoadOrSeedExercises(std::vector<ExerciseDef
 
 platform::StorageError WorkoutStore::SaveExercises(const std::vector<ExerciseDef>& exercises) {
     std::string json = "{\"schema_version\":1,\"exercise_templates\":[";
-    for (std::size_t i = 0; i < exercises.size(); ++i) {
-        if (i > 0U) json.push_back(',');
-        SerializeExerciseJson(json, exercises[i]);
+    for (std::size_t exerciseIndex = 0U; exerciseIndex < exercises.size(); ++exerciseIndex) {
+        if (exerciseIndex > 0U) {
+            json.push_back(',');
+        }
+        SerializeExerciseJson(json, exercises[exerciseIndex]);
     }
     json += "]}";
     return WriteStringAtomic(kExercisesPath, json);
 }
 
-platform::StorageError WorkoutStore::LoadOrSeedRoutines(std::vector<Routine>& out) {
-    out.clear();
+platform::StorageError WorkoutStore::LoadOrSeedRoutines(std::vector<Routine>& outRoutines) {
+    outRoutines.clear();
     std::vector<uint8_t> bytes;
-    const auto err = internal_.ReadFile(kRoutinesPath, bytes, WorkoutLimits::kMaxCatalogFileBytes);
-    if (err == platform::StorageError::NotFound) {
-        out = BuildStarterRoutines();
-        SaveRoutines(out);
+    const platform::StorageError readErr =
+        internal_.ReadFile(kRoutinesPath, bytes, WorkoutLimits::kMaxCatalogFileBytes);
+    if (readErr == platform::StorageError::NotFound) {
+        outRoutines = BuildStarterRoutines();
+        SaveRoutines(outRoutines);
         return platform::StorageError::Ok;
     }
-    if (err != platform::StorageError::Ok) {
+    if (readErr != platform::StorageError::Ok) {
         // Never overwrite corrupt user routines — quarantine and keep ROM defaults in memory.
         QuarantineBestEffort(kRoutinesPath);
-        out = BuildStarterRoutines();
-        return err;
+        outRoutines = BuildStarterRoutines();
+        return readErr;
     }
-    JsonPullReader r(bytes.data(), bytes.size(), WorkoutLimits::kMaxCatalogFileBytes);
-    JsonToken tok = JsonToken::None;
-    std::string key;
-    bool end = false;
-    bool ok = r.NextValue(tok) && tok == JsonToken::ObjectStart;
-    while (ok && r.NextObjectKey(key, end) && !end) {
-        if (!r.NextValue(tok)) { ok = false; break; }
-        if (key == "routines" && tok == JsonToken::ArrayStart) {
-            while (r.NextValue(tok) && tok != JsonToken::ArrayEnd) {
-                if (tok != JsonToken::ObjectStart) { ok = false; break; }
-                Routine rt{};
-                if (!ParseRoutineObject(r, rt)) { ok = false; break; }
-                if (rt.version == 0U) rt.version = 1U;
-                if (out.size() < WorkoutLimits::kMaxRoutines) {
-                    out.push_back(std::move(rt));
-                }
-            }
-        } else if (!r.SkipValue(tok)) {
-            ok = false;
+    JsonPullReader reader(bytes.data(), bytes.size(), WorkoutLimits::kMaxCatalogFileBytes);
+    JsonToken token = JsonToken::None;
+    std::string fieldKey;
+    bool reachedEnd = false;
+    bool parsedOk = reader.NextValue(token) && token == JsonToken::ObjectStart;
+    while (parsedOk && reader.NextObjectKey(fieldKey, reachedEnd) && !reachedEnd) {
+        if (!reader.NextValue(token)) {
+            parsedOk = false;
+            break;
         }
+        parsedOk = (fieldKey == "routines" && token == JsonToken::ArrayStart)
+                       ? ParseRoutineArray(reader, outRoutines)
+                       : reader.SkipValue(token);
     }
-    if (!ok || r.Error() != JsonError::Ok) {
+    if (!parsedOk || reader.Error() != JsonError::Ok) {
         QuarantineBestEffort(kRoutinesPath);
-        out = BuildStarterRoutines();
+        outRoutines = BuildStarterRoutines();
         return platform::StorageError::IoError;
     }
     return platform::StorageError::Ok;
@@ -164,92 +250,75 @@ platform::StorageError WorkoutStore::LoadOrSeedRoutines(std::vector<Routine>& ou
 
 platform::StorageError WorkoutStore::SaveRoutines(const std::vector<Routine>& routines) {
     std::string json = "{\"schema_version\":1,\"routines\":[";
-    for (std::size_t i = 0; i < routines.size(); ++i) {
-        if (i > 0U) json.push_back(',');
-        SerializeRoutineJson(json, routines[i]);
+    for (std::size_t routineIndex = 0U; routineIndex < routines.size(); ++routineIndex) {
+        if (routineIndex > 0U) {
+            json.push_back(',');
+        }
+        SerializeRoutineJson(json, routines[routineIndex]);
     }
     json += "]}";
     return WriteStringAtomic(kRoutinesPath, json);
 }
 
-platform::StorageError WorkoutStore::LoadCheckpoint(ActiveSessionCheckpoint& out,
+platform::StorageError WorkoutStore::LoadCheckpoint(ActiveSessionCheckpoint& outCheckpoint,
                                                     bool& outHasCheckpoint,
                                                     bool& outQuarantinedCorrupt) {
-    out = ActiveSessionCheckpoint{};
+    outCheckpoint = ActiveSessionCheckpoint{};
     outHasCheckpoint = false;
     outQuarantinedCorrupt = false;
     std::vector<uint8_t> bytes;
-    const auto err = internal_.ReadFile(kCheckpointPath, bytes, WorkoutLimits::kMaxSingleSessionBytes);
-    if (err == platform::StorageError::NotFound) {
+    const platform::StorageError readErr =
+        internal_.ReadFile(kCheckpointPath, bytes, WorkoutLimits::kMaxSingleSessionBytes);
+    if (readErr == platform::StorageError::NotFound) {
         return platform::StorageError::Ok;
     }
-    if (err != platform::StorageError::Ok) {
+    if (readErr != platform::StorageError::Ok) {
         QuarantineBestEffort(kCheckpointPath);
         outQuarantinedCorrupt = true;
-        return err;
+        return readErr;
     }
-    JsonPullReader r(bytes.data(), bytes.size(), WorkoutLimits::kMaxSingleSessionBytes);
-    JsonToken tok = JsonToken::None;
-    std::string key;
-    bool end = false;
-    bool ok = r.NextValue(tok) && tok == JsonToken::ObjectStart;
+    JsonPullReader reader(bytes.data(), bytes.size(), WorkoutLimits::kMaxSingleSessionBytes);
+    JsonToken token = JsonToken::None;
+    std::string fieldKey;
+    bool reachedEnd = false;
+    bool parsedOk = reader.NextValue(token) && token == JsonToken::ObjectStart;
     bool sawSession = false;
-    while (ok && r.NextObjectKey(key, end) && !end) {
-        if (!r.NextValue(tok)) { ok = false; break; }
-        if (key == "session" && tok == JsonToken::ObjectStart) {
-            sawSession = ParseWorkoutObject(r, out.session);
-            ok = sawSession;
-        } else if (key == "elapsed_accum_ms" && tok == JsonToken::Number) {
-            out.elapsedAccumMs = static_cast<uint64_t>(std::max<int64_t>(0, r.IntValue()));
-        } else if (key == "paused" && tok == JsonToken::Bool) {
-            out.paused = r.BoolValue();
-        } else if (key == "active_ex" && tok == JsonToken::Number) {
-            out.activeExerciseIdx = static_cast<std::size_t>(std::max<int64_t>(0, r.IntValue()));
-        } else if (key == "active_set" && tok == JsonToken::Number) {
-            out.activeSetIdx = static_cast<std::size_t>(std::max<int64_t>(0, r.IntValue()));
-        } else if (key == "rest_active" && tok == JsonToken::Bool) {
-            out.restActive = r.BoolValue();
-        } else if (key == "rest_paused" && tok == JsonToken::Bool) {
-            out.restPaused = r.BoolValue();
-        } else if (key == "rest_remaining_ms" && tok == JsonToken::Number) {
-            out.restRemainingMs = static_cast<uint32_t>(std::max<int64_t>(0, r.IntValue()));
-        } else if (key == "rest_duration_ms" && tok == JsonToken::Number) {
-            out.restDurationMs = static_cast<uint32_t>(std::max<int64_t>(0, r.IntValue()));
-        } else if (key == "source_routine_id" && tok == JsonToken::String) {
-            out.sourceRoutineId = r.StringValue();
-        } else if (!r.SkipValue(tok)) {
-            ok = false;
+    while (parsedOk && reader.NextObjectKey(fieldKey, reachedEnd) && !reachedEnd) {
+        if (!reader.NextValue(token)) {
+            parsedOk = false;
+            break;
         }
+        parsedOk = ApplyCheckpointField(reader, fieldKey, token, outCheckpoint, sawSession);
     }
-    if (!ok || !sawSession || r.Error() != JsonError::Ok) {
+    if (!parsedOk || !sawSession || reader.Error() != JsonError::Ok) {
         QuarantineBestEffort(kCheckpointPath);
         outQuarantinedCorrupt = true;
-        out = ActiveSessionCheckpoint{};
+        outCheckpoint = ActiveSessionCheckpoint{};
         return platform::StorageError::IoError;
     }
     outHasCheckpoint = true;
     return platform::StorageError::Ok;
 }
 
-platform::StorageError WorkoutStore::SaveCheckpoint(const ActiveSessionCheckpoint& cp) {
+platform::StorageError WorkoutStore::SaveCheckpoint(const ActiveSessionCheckpoint& checkpoint) {
     std::string json = "{\"schema_version\":1,\"session\":";
-    SerializeWorkoutJson(json, cp.session);
-    AppendKvUInt(json, "elapsed_accum_ms", cp.elapsedAccumMs, true);
-    AppendKvBool(json, "paused", cp.paused, true);
-    AppendKvUInt(json, "active_ex", static_cast<uint64_t>(cp.activeExerciseIdx), true);
-    AppendKvUInt(json, "active_set", static_cast<uint64_t>(cp.activeSetIdx), true);
-    AppendKvBool(json, "rest_active", cp.restActive, true);
-    AppendKvBool(json, "rest_paused", cp.restPaused, true);
-    AppendKvUInt(json, "rest_remaining_ms", cp.restRemainingMs, true);
-    AppendKvUInt(json, "rest_duration_ms", cp.restDurationMs, true);
-    AppendKvStr(json, "source_routine_id", cp.sourceRoutineId, true);
+    SerializeWorkoutJson(json, checkpoint.session);
+    AppendKvUInt(json, "elapsed_accum_ms", checkpoint.elapsedAccumMs, true);
+    AppendKvBool(json, "paused", checkpoint.paused, true);
+    AppendKvUInt(json, "active_ex", static_cast<uint64_t>(checkpoint.activeExerciseIdx), true);
+    AppendKvUInt(json, "active_set", static_cast<uint64_t>(checkpoint.activeSetIdx), true);
+    AppendKvBool(json, "rest_active", checkpoint.restActive, true);
+    AppendKvBool(json, "rest_paused", checkpoint.restPaused, true);
+    AppendKvUInt(json, "rest_remaining_ms", checkpoint.restRemainingMs, true);
+    AppendKvUInt(json, "rest_duration_ms", checkpoint.restDurationMs, true);
+    AppendKvStr(json, "source_routine_id", checkpoint.sourceRoutineId, true);
     json.push_back('}');
     return WriteStringAtomic(kCheckpointPath, json);
 }
 
 platform::StorageError WorkoutStore::ClearCheckpoint() {
-    const auto err = internal_.RemoveFile(kCheckpointPath);
-    return (err == platform::StorageError::NotFound) ? platform::StorageError::Ok : err;
+    const platform::StorageError removeErr = internal_.RemoveFile(kCheckpointPath);
+    return (removeErr == platform::StorageError::NotFound) ? platform::StorageError::Ok : removeErr;
 }
 
 std::string WorkoutStore::MakeSessionRelativePath(const WorkoutSession& session) const {
@@ -260,19 +329,19 @@ platform::StorageError WorkoutStore::SaveSessionFile(const WorkoutSession& sessi
                                                      std::string& outFileName) {
     internal_.EnsureDirectory(kSessionsDir);
     outFileName = MakeFileNameOnly(session);
-    const std::string rel = std::string(kSessionsDir) + "/" + outFileName;
+    const std::string relPath = std::string(kSessionsDir) + "/" + outFileName;
     std::string json = "{\"schema_version\":1,\"workout\":";
     SerializeWorkoutJson(json, session);
     json.push_back('}');
-    return WriteStringAtomic(rel, json);
+    return WriteStringAtomic(relPath, json);
 }
 
 bool WorkoutStore::IsValidSessionFileName(const std::string& fileName) {
     if (fileName.empty() || fileName[0] == '.' || fileName.find("..") != std::string::npos) {
         return false;
     }
-    for (char c : fileName) {
-        if (c == '/' || c == '\\' || c == ':' || c == '\0') {
+    for (const char ch : fileName) {
+        if (ch == '/' || ch == '\\' || ch == ':' || ch == '\0') {
             return false;
         }
     }
@@ -292,80 +361,68 @@ void WorkoutStore::InvalidateDerivedCachesBestEffort() {
 }
 
 platform::StorageError WorkoutStore::LoadSessionByFileName(const std::string& fileName,
-                                                           WorkoutSession& out) const {
-    out = WorkoutSession{};
+                                                           WorkoutSession& outSession) const {
+    outSession = WorkoutSession{};
     if (!IsValidSessionFileName(fileName)) {
         return platform::StorageError::InvalidPath;
     }
-    const std::string rel = std::string(kSessionsDir) + "/" + fileName;
+    const std::string relPath = std::string(kSessionsDir) + "/" + fileName;
     std::vector<uint8_t> bytes;
-    const auto err = internal_.ReadFile(rel, bytes, WorkoutLimits::kMaxSingleSessionBytes);
-    if (err != platform::StorageError::Ok) {
-        return err;
+    const platform::StorageError readErr =
+        internal_.ReadFile(relPath, bytes, WorkoutLimits::kMaxSingleSessionBytes);
+    if (readErr != platform::StorageError::Ok) {
+        return readErr;
     }
-    JsonPullReader r(bytes.data(), bytes.size(), WorkoutLimits::kMaxSingleSessionBytes);
-    JsonToken tok = JsonToken::None;
-    std::string key;
-    bool end = false;
-    bool ok = r.NextValue(tok) && tok == JsonToken::ObjectStart;
-    bool saw = false;
-    while (ok && r.NextObjectKey(key, end) && !end) {
-        if (!r.NextValue(tok)) { ok = false; break; }
-        if (key == "workout" && tok == JsonToken::ObjectStart) {
-            saw = ParseWorkoutObject(r, out);
-            ok = saw;
-        } else if (!r.SkipValue(tok)) {
-            ok = false;
+    JsonPullReader reader(bytes.data(), bytes.size(), WorkoutLimits::kMaxSingleSessionBytes);
+    JsonToken token = JsonToken::None;
+    std::string fieldKey;
+    bool reachedEnd = false;
+    bool parsedOk = reader.NextValue(token) && token == JsonToken::ObjectStart;
+    bool sawWorkout = false;
+    while (parsedOk && reader.NextObjectKey(fieldKey, reachedEnd) && !reachedEnd) {
+        if (!reader.NextValue(token)) {
+            parsedOk = false;
+            break;
+        }
+        if (fieldKey == "workout" && token == JsonToken::ObjectStart) {
+            sawWorkout = ParseWorkoutObject(reader, outSession);
+            parsedOk = sawWorkout;
+        } else if (!reader.SkipValue(token)) {
+            parsedOk = false;
         }
     }
-    return (ok && saw && r.Error() == JsonError::Ok) ? platform::StorageError::Ok
-                                                     : platform::StorageError::IoError;
+    return (parsedOk && sawWorkout && reader.Error() == JsonError::Ok)
+               ? platform::StorageError::Ok
+               : platform::StorageError::IoError;
 }
 
-HistorySummaryEntry WorkoutStore::SummarizeSession(const WorkoutSession& s,
+HistorySummaryEntry WorkoutStore::SummarizeSession(const WorkoutSession& session,
                                                    const std::string& fileName) {
-    HistorySummaryEntry e{};
-    Utf8SafeCopy(e.id, sizeof(e.id), s.id);
-    Utf8SafeCopy(e.title, sizeof(e.title), s.title);
-    Utf8SafeCopy(e.fileName, sizeof(e.fileName), fileName);
-    e.titleHash = Fnv1a32Str(ToLowerAsciiWorkout(s.title));
-    e.startEpochSec = s.startEpochSec;
-    e.durationSec = s.durationSec;
-    for (const LoggedExercise& ex : s.exercises) {
-        for (const LoggedSet& st : ex.sets) {
-            if (!st.completed) continue;
-            ++e.totalSets;
-            if (st.type != SetType::Warmup) {
-                ++e.workingSets;
-                e.workingVolumeG += ComputeWorkingVolumeG(ex.type, st);
-                if (st.HasAnyPr() && e.prCount < 255U) {
-                    ++e.prCount;
-                }
-            }
-        }
+    HistorySummaryEntry entry{};
+    Utf8SafeCopy(entry.id, sizeof(entry.id), session.id);
+    Utf8SafeCopy(entry.title, sizeof(entry.title), session.title);
+    Utf8SafeCopy(entry.fileName, sizeof(entry.fileName), fileName);
+    entry.titleHash = Fnv1a32Str(ToLowerAsciiWorkout(session.title));
+    entry.startEpochSec = session.startEpochSec;
+    entry.durationSec = session.durationSec;
+    for (const LoggedExercise& exercise : session.exercises) {
+        AccumulateExerciseSummary(exercise, entry);
     }
-    return e;
+    return entry;
 }
 
-void WorkoutStore::ApplySessionToPrMap(const WorkoutSession& s,
+void WorkoutStore::ApplySessionToPrMap(const WorkoutSession& session,
                                        std::map<std::string, ExercisePr>& prs) {
-    for (const LoggedExercise& ex : s.exercises) {
-        if (ex.exerciseId.empty()) continue;
-        ExercisePr& pr = prs[ex.exerciseId];
-        pr.exerciseId = ex.exerciseId;
-        for (const LoggedSet& st : ex.sets) {
-            ApplySetToPr(ex.type, st, pr);
+    for (const LoggedExercise& exercise : session.exercises) {
+        if (exercise.exerciseId.empty()) {
+            continue;
         }
-        if (s.startEpochSec >= pr.lastEpochSec && !ex.sets.empty()) {
-            pr.lastEpochSec = s.startEpochSec;
-            pr.lastDateIso = s.startTimeIso;
-            pr.lastSessionSets.clear();
-            for (const LoggedSet& st : ex.sets) {
-                if (st.completed) {
-                    pr.lastSessionSets.push_back(st);
-                }
-            }
+        ExercisePr& pr = prs[exercise.exerciseId];
+        pr.exerciseId = exercise.exerciseId;
+        for (const LoggedSet& loggedSet : exercise.sets) {
+            ApplySetToPr(exercise.type, loggedSet, pr);
         }
+        RecordLatestCompletedSets(exercise, session.startEpochSec, session.startTimeIso, pr);
     }
 }
 

@@ -12,27 +12,34 @@
 namespace player::core {
 namespace {
 
-constexpr std::size_t kWriteChunkBytes = 4096U;
-
-bool EndsWithJsonCi(const std::string& name) {
-    const std::string low = ToLowerAsciiWorkout(name);
-    return low.size() > 5U && low.compare(low.size() - 5U, 5U, ".json") == 0;
-}
-
 std::string MakeSlugId(const std::string& title) {
     std::string slug;
     slug.reserve(32U);
-    for (char ch : title) {
-        const unsigned char u = static_cast<unsigned char>(ch);
-        if (std::isalnum(u) != 0) {
-            slug.push_back(static_cast<char>(std::tolower(u)));
+    for (const char ch : title) {
+        const auto byteVal = static_cast<unsigned char>(ch);
+        if (std::isalnum(byteVal) != 0) {
+            slug.push_back(static_cast<char>(std::tolower(byteVal)));
         } else if (!slug.empty() && slug.back() != '_') {
             slug.push_back('_');
         }
-        if (slug.size() >= 28U) break;
+        if (slug.size() >= 28U) {
+            break;
+        }
     }
-    while (!slug.empty() && slug.back() == '_') slug.pop_back();
+    while (!slug.empty() && slug.back() == '_') {
+        slug.pop_back();
+    }
     return slug.empty() ? ("ex_" + FormatHex8(Fnv1a32Str(title))) : slug;
+}
+
+std::string DescribeJsonError(const JsonError error) {
+    switch (error) {
+        case JsonError::TooLarge: return "Import file exceeds safety limit";
+        case JsonError::TooDeep: return "Import JSON nested too deeply";
+        case JsonError::Truncated: return "Import JSON is truncated";
+        case JsonError::IoError: return "I/O error reading import file";
+        default: return "Malformed JSON syntax in import file";
+    }
 }
 
 bool ValidateJsonStreamPass1(platform::IByteStream& stream, std::string& outErr) {
@@ -41,68 +48,267 @@ bool ValidateJsonStreamPass1(platform::IByteStream& stream, std::string& outErr)
         outErr = "Failed rewinding import file";
         return false;
     }
-    JsonPullReader r(stream, WorkoutLimits::kMaxBackupImportBytes);
-    JsonToken tok = JsonToken::None;
-    if (!r.NextValue(tok) || tok != JsonToken::ObjectStart) {
-        outErr = (r.Error() == JsonError::TooLarge) ? "Import file exceeds 4 MB cap"
-                                                    : "Import JSON must start with '{'";
+    JsonPullReader reader(stream, WorkoutLimits::kMaxBackupImportBytes);
+    JsonToken token = JsonToken::None;
+    if (!reader.NextValue(token) || token != JsonToken::ObjectStart) {
+        outErr = (reader.Error() == JsonError::TooLarge) ? "Import file exceeds 4 MB cap"
+                                                         : "Import JSON must start with '{'";
         return false;
     }
-    if (!r.SkipValue(tok) || r.Error() != JsonError::Ok) {
-        switch (r.Error()) {
-            case JsonError::TooLarge: outErr = "Import file exceeds safety limit"; break;
-            case JsonError::TooDeep: outErr = "Import JSON nested too deeply"; break;
-            case JsonError::Truncated: outErr = "Import JSON is truncated"; break;
-            case JsonError::IoError: outErr = "I/O error reading import file"; break;
-            default: outErr = "Malformed JSON syntax in import file"; break;
-        }
+    if (!reader.SkipValue(token) || reader.Error() != JsonError::Ok) {
+        outErr = DescribeJsonError(reader.Error());
         return false;
     }
     // Reject trailing garbage after root object.
-    if (r.NextValue(tok) && tok != JsonToken::EndOfDoc) {
+    if (reader.NextValue(token) && token != JsonToken::EndOfDoc) {
         outErr = "Unexpected trailing content after JSON root";
         return false;
     }
-    if (r.Error() != JsonError::Ok) {
+    if (reader.Error() != JsonError::Ok) {
         outErr = "Malformed trailing bytes in import file";
         return false;
     }
     return true;
 }
 
-std::string FormatSessionCsvRows(const WorkoutSession& s, bool metric) {
-    const std::string startStr = CsvEscapeField(FormatHevyCsvTimestamp(s.startEpochSec));
-    const std::string endStr =
-        CsvEscapeField(FormatHevyCsvTimestamp(s.endEpochSec >= s.startEpochSec
-                                                  ? s.endEpochSec
-                                                  : s.startEpochSec + s.durationSec));
-    const std::string titleStr = CsvEscapeField(s.title);
-    const std::string descStr = CsvEscapeField(s.description);
+uint64_t MakeTitleTimeSignature(const uint32_t titleHash, const uint64_t startEpochSec) {
+    return (static_cast<uint64_t>(titleHash) << 32U) ^
+           static_cast<uint64_t>(startEpochSec & 0xFFFFFFFFULL);
+}
 
-    std::string out;
-    out.reserve(512U);
-    for (const LoggedExercise& ex : s.exercises) {
-        const std::string exTitle = CsvEscapeField(ex.titleSnapshot);
-        const std::string superStr =
-            (ex.supersetId >= 0) ? std::to_string(ex.supersetId) : std::string{};
-        const std::string notesStr = CsvEscapeField(ex.notes);
-        for (std::size_t idx = 0; idx < ex.sets.size(); ++idx) {
-            const LoggedSet& st = ex.sets[idx];
-            if (!st.completed) continue;
-            const double wVal = GramsToDisplay(std::max<int32_t>(0, st.weightG), metric);
-            out += titleStr + "," + startStr + "," + endStr + "," + descStr + "," + exTitle + "," +
-                   superStr + "," + notesStr + "," + std::to_string(idx) + "," +
-                   ToHevyString(st.type) + "," +
-                   ((ex.type == ExerciseType::BodyweightReps && st.weightG == 0)
-                        ? std::string{}
-                        : FormatDecimalClean(wVal, 2)) +
-                   "," + std::to_string(st.reps) + ",,," +
-                   (st.rpeX10 > 0U ? FormatDecimalClean(static_cast<double>(st.rpeX10) / 10.0, 1)
-                                   : std::string{}) +
-                   "\n";
+struct ImportCommitContext {
+    WorkoutStore& store;
+    ImportReport& report;
+    std::vector<ExerciseDef>& exercises;
+    std::vector<Routine>& routines;
+    std::vector<HistorySummaryEntry>& history;
+    std::map<std::string, ExercisePr>& prs;
+
+    std::unordered_map<std::string, std::size_t> exerciseById;
+    std::unordered_map<std::string, std::size_t> exerciseByTitleLower;
+    std::unordered_map<std::string, std::size_t> routineById;
+    std::unordered_set<std::string> knownWorkoutIds;
+    std::unordered_set<uint64_t> knownTitleTimes;
+
+    bool exercisesDirty = false;
+    bool routinesDirty = false;
+    bool workoutsDirty = false;
+    platform::StorageError internalErr = platform::StorageError::Ok;
+
+    void SeedIndexes() {
+        for (std::size_t index = 0U; index < exercises.size(); ++index) {
+            exerciseById[exercises[index].id] = index;
+            exerciseByTitleLower[ToLowerAsciiWorkout(exercises[index].title)] = index;
+        }
+        for (std::size_t index = 0U; index < routines.size(); ++index) {
+            routineById[routines[index].id] = index;
+        }
+        for (const HistorySummaryEntry& entry : history) {
+            knownWorkoutIds.insert(entry.id);
+            knownTitleTimes.insert(MakeTitleTimeSignature(entry.titleHash, entry.startEpochSec));
         }
     }
-    return out;
+
+    void CommitExercise(ExerciseDef exercise) {
+        if (exerciseById.count(exercise.id) > 0U ||
+            exercises.size() >= WorkoutLimits::kMaxExercises) {
+            return;
+        }
+        const std::size_t nextIndex = exercises.size();
+        exerciseById[exercise.id] = nextIndex;
+        exerciseByTitleLower[ToLowerAsciiWorkout(exercise.title)] = nextIndex;
+        exercises.push_back(std::move(exercise));
+        ++report.exercisesAdded;
+        exercisesDirty = true;
+    }
+
+    void CommitRoutine(Routine incoming) {
+        const auto existingIt = routineById.find(incoming.id);
+        if (existingIt == routineById.end()) {
+            if (routines.size() >= WorkoutLimits::kMaxRoutines) {
+                ++report.rejectedRows;
+                return;
+            }
+            if (incoming.version == 0U) {
+                incoming.version = 1U;
+            }
+            routineById[incoming.id] = routines.size();
+            routines.push_back(std::move(incoming));
+            ++report.routinesImported;
+            routinesDirty = true;
+            return;
+        }
+        Routine& localRoutine = routines[existingIt->second];
+        bool isNewer = false;
+        if (incoming.version > 0U) {
+            isNewer = (incoming.version > localRoutine.version);
+        } else {
+            // Raw Hevy /v1/routines omits integer version -> fall back to UTC updated_at epoch.
+            isNewer = (incoming.updatedAtEpochSec > localRoutine.updatedAtEpochSec);
+            incoming.version = localRoutine.version + (isNewer ? 1U : 0U);
+        }
+        if (isNewer) {
+            localRoutine = std::move(incoming);
+            ++report.routinesUpdated;
+            routinesDirty = true;
+        } else {
+            ++report.routinesSkippedOlder;
+        }
+    }
+
+    void ResolveLoggedExercise(LoggedExercise& logged) {
+        const auto byIdIt = exerciseById.find(logged.exerciseId);
+        if (byIdIt != exerciseById.end()) {
+            logged.type = exercises[byIdIt->second].type;
+            if (logged.titleSnapshot.empty()) {
+                logged.titleSnapshot = exercises[byIdIt->second].title;
+            }
+            return;
+        }
+        const auto byTitleIt = exerciseByTitleLower.find(ToLowerAsciiWorkout(logged.titleSnapshot));
+        if (byTitleIt != exerciseByTitleLower.end()) {
+            logged.exerciseId = exercises[byTitleIt->second].id;
+            logged.type = exercises[byTitleIt->second].type;
+            return;
+        }
+        if (logged.exerciseId.empty()) {
+            logged.exerciseId = MakeSlugId(logged.titleSnapshot);
+        }
+        ExerciseDef synthetic{};
+        synthetic.id = logged.exerciseId;
+        synthetic.title = logged.titleSnapshot.empty() ? logged.exerciseId : logged.titleSnapshot;
+        synthetic.type = logged.type;
+        synthetic.primaryMuscle = "other";
+        CommitExercise(std::move(synthetic));
+    }
+
+    bool CommitWorkout(WorkoutSession session) {
+        const uint32_t titleHash = Fnv1a32Str(ToLowerAsciiWorkout(session.title));
+        const uint64_t signature = MakeTitleTimeSignature(titleHash, session.startEpochSec);
+        const bool isDuplicate = knownWorkoutIds.count(session.id) > 0U ||
+                                 (session.startEpochSec > 0U && knownTitleTimes.count(signature) > 0U);
+        if (isDuplicate) {
+            ++report.workoutsSkippedDup;
+            return true;
+        }
+        for (LoggedExercise& logged : session.exercises) {
+            ResolveLoggedExercise(logged);
+        }
+        std::string savedFileName;
+        const platform::StorageError saveErr = store.SaveSessionFile(session, savedFileName);
+        if (saveErr != platform::StorageError::Ok) {
+            internalErr = saveErr;
+            return false;
+        }
+        history.push_back(WorkoutStore::SummarizeSession(session, savedFileName));
+        WorkoutStore::ApplySessionToPrMap(session, prs);
+        knownWorkoutIds.insert(session.id);
+        if (session.startEpochSec > 0U) {
+            knownTitleTimes.insert(signature);
+        }
+        ++report.workoutsImported;
+        workoutsDirty = true;
+        return true;
+    }
+
+    void FlushDirtyStores() {
+        if (exercisesDirty) {
+            store.SaveExercises(exercises);
+        }
+        if (routinesDirty) {
+            store.SaveRoutines(routines);
+        }
+        if (workoutsDirty) {
+            std::sort(history.begin(), history.end(),
+                      [](const HistorySummaryEntry& left, const HistorySummaryEntry& right) {
+                          return left.startEpochSec > right.startEpochSec;
+                      });
+            store.SaveHistoryIndex(history);
+            store.SavePrCache(prs);
+        }
+    }
+};
+
+bool ImportExercisesArray(JsonPullReader& reader, ImportCommitContext& ctx) {
+    JsonToken token = JsonToken::None;
+    while (reader.NextValue(token) && token != JsonToken::ArrayEnd) {
+        ExerciseDef exercise{};
+        if (token == JsonToken::ObjectStart && WorkoutStore::ParseExerciseObject(reader, exercise)) {
+            ctx.CommitExercise(std::move(exercise));
+            continue;
+        }
+        ++ctx.report.rejectedRows;
+        if (!reader.SkipValue(token)) {
+            return false;
+        }
+    }
+    return token == JsonToken::ArrayEnd;
+}
+
+bool ImportRoutinesArray(JsonPullReader& reader, ImportCommitContext& ctx) {
+    JsonToken token = JsonToken::None;
+    while (reader.NextValue(token) && token != JsonToken::ArrayEnd) {
+        Routine routine{};
+        if (token == JsonToken::ObjectStart && WorkoutStore::ParseRoutineObject(reader, routine)) {
+            ctx.CommitRoutine(std::move(routine));
+            continue;
+        }
+        ++ctx.report.rejectedRows;
+        if (!reader.SkipValue(token)) {
+            return false;
+        }
+    }
+    return token == JsonToken::ArrayEnd;
+}
+
+bool ImportWorkoutsArray(JsonPullReader& reader, ImportCommitContext& ctx) {
+    JsonToken token = JsonToken::None;
+    while (reader.NextValue(token) && token != JsonToken::ArrayEnd) {
+        WorkoutSession session{};
+        if (token != JsonToken::ObjectStart || !WorkoutStore::ParseWorkoutObject(reader, session)) {
+            ++ctx.report.rejectedRows;
+            if (!reader.SkipValue(token)) {
+                return false;
+            }
+            continue;
+        }
+        if (!ctx.CommitWorkout(std::move(session))) {
+            return true;  // Stop cleanly on ctx.internalErr.
+        }
+    }
+    return token == JsonToken::ArrayEnd;
+}
+
+bool ImportTopLevelSection(JsonPullReader& reader, const std::string& fieldKey,
+                           const JsonToken token, ImportCommitContext& ctx) {
+    if (fieldKey == "exercise_templates" && token == JsonToken::ArrayStart) {
+        return ImportExercisesArray(reader, ctx);
+    }
+    if (fieldKey == "routines" && token == JsonToken::ArrayStart) {
+        return ImportRoutinesArray(reader, ctx);
+    }
+    if (fieldKey == "routine" && token == JsonToken::ObjectStart) {
+        Routine routine{};
+        if (WorkoutStore::ParseRoutineObject(reader, routine)) {
+            ctx.CommitRoutine(std::move(routine));
+        } else {
+            ++ctx.report.rejectedRows;
+        }
+        return true;
+    }
+    if (fieldKey == "workouts" && token == JsonToken::ArrayStart) {
+        return ImportWorkoutsArray(reader, ctx);
+    }
+    if (fieldKey == "workout" && token == JsonToken::ObjectStart) {
+        WorkoutSession session{};
+        if (WorkoutStore::ParseWorkoutObject(reader, session)) {
+            ctx.CommitWorkout(std::move(session));
+        } else {
+            ++ctx.report.rejectedRows;
+        }
+        return true;
+    }
+    return reader.SkipValue(token);
 }
 
 }  // namespace
@@ -114,7 +320,7 @@ ImportReport WorkoutTransferService::ImportFromFile(const std::string& relPath,
                                                     std::map<std::string, ExercisePr>& ioPrs) {
     ImportReport report{};
     std::unique_ptr<platform::IByteStream> stream;
-    const auto openErr = removable_.OpenReadStream(relPath, stream);
+    const platform::StorageError openErr = removable_.OpenReadStream(relPath, stream);
     if (openErr != platform::StorageError::Ok || !stream) {
         report.errorMessage = FormatStorageFault(openErr);
         return report;
@@ -123,208 +329,43 @@ ImportReport WorkoutTransferService::ImportFromFile(const std::string& relPath,
         report.errorMessage = FormatStorageFault(platform::StorageError::TooLarge);
         return report;
     }
-
-    // Pass 1: validate entire file syntax/limits with zero DOM buffering and zero live mutations.
     if (!ValidateJsonStreamPass1(*stream, report.errorMessage)) {
         return report;
     }
-
-    // Rewind for Pass 2: stream-commit one object at a time using a compact dedupe index.
     uint64_t pos = 0U;
     if (stream->Seek(0, platform::SeekOrigin::Set, pos) != platform::StorageError::Ok) {
         report.errorMessage = "Failed rewinding validated import file";
         return report;
     }
 
-    std::unordered_map<std::string, std::size_t> exById;
-    std::unordered_map<std::string, std::size_t> exByTitleLower;
-    for (std::size_t i = 0; i < ioExercises.size(); ++i) {
-        exById[ioExercises[i].id] = i;
-        exByTitleLower[ToLowerAsciiWorkout(ioExercises[i].title)] = i;
-    }
-    std::unordered_map<std::string, std::size_t> routineById;
-    for (std::size_t i = 0; i < ioRoutines.size(); ++i) {
-        routineById[ioRoutines[i].id] = i;
-    }
-    std::unordered_set<std::string> knownIds;
-    std::unordered_set<uint64_t> knownTitleTime;
-    for (const auto& h : ioHistory) {
-        knownIds.insert(h.id);
-        const uint64_t sig = (static_cast<uint64_t>(h.titleHash) << 32U) ^
-                             static_cast<uint64_t>(h.startEpochSec & 0xFFFFFFFFULL);
-        knownTitleTime.insert(sig);
+    ImportCommitContext ctx{store_, report, ioExercises, ioRoutines, ioHistory, ioPrs};
+    ctx.SeedIndexes();
+
+    JsonPullReader reader(*stream, WorkoutLimits::kMaxBackupImportBytes);
+    JsonToken token = JsonToken::None;
+    std::string fieldKey;
+    bool reachedEnd = false;
+    bool parsedOk = reader.NextValue(token) && token == JsonToken::ObjectStart;
+    while (parsedOk && ctx.internalErr == platform::StorageError::Ok &&
+           reader.NextObjectKey(fieldKey, reachedEnd) && !reachedEnd) {
+        if (!reader.NextValue(token)) {
+            parsedOk = false;
+            break;
+        }
+        parsedOk = ImportTopLevelSection(reader, fieldKey, token, ctx);
     }
 
-    bool exercisesDirty = false;
-    bool routinesDirty = false;
-    bool workoutsDirty = false;
-    platform::StorageError internalErr = platform::StorageError::Ok;
+    // Flush updated stores even on partial internal StorageFull so committed sessions stay indexed.
+    ctx.FlushDirtyStores();
 
-    auto commitExercise = [&](ExerciseDef ex) {
-        if (exById.count(ex.id) > 0U || ioExercises.size() >= WorkoutLimits::kMaxExercises) {
-            return;
-        }
-        const std::size_t idx = ioExercises.size();
-        exById[ex.id] = idx;
-        exByTitleLower[ToLowerAsciiWorkout(ex.title)] = idx;
-        ioExercises.push_back(std::move(ex));
-        ++report.exercisesAdded;
-        exercisesDirty = true;
-    };
-
-    auto commitRoutine = [&](Routine rt) {
-        const auto it = routineById.find(rt.id);
-        if (it == routineById.end()) {
-            if (ioRoutines.size() >= WorkoutLimits::kMaxRoutines) {
-                ++report.rejectedRows;
-                return;
-            }
-            if (rt.version == 0U) rt.version = 1U;
-            routineById[rt.id] = ioRoutines.size();
-            ioRoutines.push_back(std::move(rt));
-            ++report.routinesImported;
-            routinesDirty = true;
-            return;
-        }
-        Routine& local = ioRoutines[it->second];
-        bool newer = false;
-        if (rt.version > 0U) {
-            newer = (rt.version > local.version);
-        } else {
-            // Raw Hevy /v1/routines omits integer version -> fall back to UTC updated_at epoch.
-            newer = (rt.updatedAtEpochSec > local.updatedAtEpochSec);
-            rt.version = local.version + (newer ? 1U : 0U);
-        }
-        if (newer) {
-            local = std::move(rt);
-            ++report.routinesUpdated;
-            routinesDirty = true;
-        } else {
-            ++report.routinesSkippedOlder;
-        }
-    };
-
-    auto commitWorkout = [&](WorkoutSession w) -> bool {
-        const uint32_t th = Fnv1a32Str(ToLowerAsciiWorkout(w.title));
-        const uint64_t sig = (static_cast<uint64_t>(th) << 32U) ^
-                             static_cast<uint64_t>(w.startEpochSec & 0xFFFFFFFFULL);
-        if (knownIds.count(w.id) > 0U || (w.startEpochSec > 0U && knownTitleTime.count(sig) > 0U)) {
-            ++report.workoutsSkippedDup;
-            return true;
-        }
-        // Resolve exercise_template_id by ID -> case-insensitive title -> synthesize minimal def.
-        for (LoggedExercise& ex : w.exercises) {
-            auto idIt = exById.find(ex.exerciseId);
-            if (idIt != exById.end()) {
-                ex.type = ioExercises[idIt->second].type;
-                if (ex.titleSnapshot.empty()) ex.titleSnapshot = ioExercises[idIt->second].title;
-                continue;
-            }
-            const auto tIt = exByTitleLower.find(ToLowerAsciiWorkout(ex.titleSnapshot));
-            if (tIt != exByTitleLower.end()) {
-                ex.exerciseId = ioExercises[tIt->second].id;
-                ex.type = ioExercises[tIt->second].type;
-                continue;
-            }
-            if (ex.exerciseId.empty()) ex.exerciseId = MakeSlugId(ex.titleSnapshot);
-            ExerciseDef synth{};
-            synth.id = ex.exerciseId;
-            synth.title = ex.titleSnapshot.empty() ? ex.exerciseId : ex.titleSnapshot;
-            synth.type = ex.type;
-            synth.primaryMuscle = "other";
-            commitExercise(std::move(synth));
-        }
-
-        std::string savedFileName;
-        const auto serr = store_.SaveSessionFile(w, savedFileName);
-        if (serr != platform::StorageError::Ok) {
-            internalErr = serr;
-            return false;
-        }
-        ioHistory.push_back(WorkoutStore::SummarizeSession(w, savedFileName));
-        WorkoutStore::ApplySessionToPrMap(w, ioPrs);
-        knownIds.insert(w.id);
-        if (w.startEpochSec > 0U) knownTitleTime.insert(sig);
-        ++report.workoutsImported;
-        workoutsDirty = true;
-        return true;
-    };
-
-    JsonPullReader r(*stream, WorkoutLimits::kMaxBackupImportBytes);
-    JsonToken tok = JsonToken::None;
-    std::string key;
-    bool end = false;
-    bool ok = r.NextValue(tok) && tok == JsonToken::ObjectStart;
-    while (ok && internalErr == platform::StorageError::Ok && r.NextObjectKey(key, end) && !end) {
-        if (!r.NextValue(tok)) { ok = false; break; }
-        if (key == "exercise_templates" && tok == JsonToken::ArrayStart) {
-            while (r.NextValue(tok) && tok != JsonToken::ArrayEnd) {
-                ExerciseDef ex{};
-                if (tok == JsonToken::ObjectStart && WorkoutStore::ParseExerciseObject(r, ex)) {
-                    commitExercise(std::move(ex));
-                } else {
-                    ++report.rejectedRows;
-                    if (!r.SkipValue(tok)) { ok = false; break; }
-                }
-            }
-        } else if (key == "routines" && tok == JsonToken::ArrayStart) {
-            while (r.NextValue(tok) && tok != JsonToken::ArrayEnd) {
-                Routine rt{};
-                if (tok == JsonToken::ObjectStart && WorkoutStore::ParseRoutineObject(r, rt)) {
-                    commitRoutine(std::move(rt));
-                } else {
-                    ++report.rejectedRows;
-                    if (!r.SkipValue(tok)) { ok = false; break; }
-                }
-            }
-        } else if (key == "routine" && tok == JsonToken::ObjectStart) {
-            Routine rt{};
-            if (WorkoutStore::ParseRoutineObject(r, rt)) {
-                commitRoutine(std::move(rt));
-            } else {
-                ++report.rejectedRows;
-            }
-        } else if (key == "workouts" && tok == JsonToken::ArrayStart) {
-            while (r.NextValue(tok) && tok != JsonToken::ArrayEnd) {
-                WorkoutSession w{};
-                if (tok == JsonToken::ObjectStart && WorkoutStore::ParseWorkoutObject(r, w)) {
-                    if (!commitWorkout(std::move(w))) break;
-                } else {
-                    ++report.rejectedRows;
-                    if (!r.SkipValue(tok)) { ok = false; break; }
-                }
-            }
-        } else if (key == "workout" && tok == JsonToken::ObjectStart) {
-            WorkoutSession w{};
-            if (WorkoutStore::ParseWorkoutObject(r, w)) {
-                commitWorkout(std::move(w));
-            } else {
-                ++report.rejectedRows;
-            }
-        } else if (!r.SkipValue(tok)) {
-            ok = false;
-        }
-    }
-
-    // Flush updated stores even on partial internal StorageFull so committed sessions aren't orphaned.
-    if (exercisesDirty) store_.SaveExercises(ioExercises);
-    if (routinesDirty) store_.SaveRoutines(ioRoutines);
-    if (workoutsDirty) {
-        std::sort(ioHistory.begin(), ioHistory.end(), [](const auto& a, const auto& b) {
-            return a.startEpochSec > b.startEpochSec;
-        });
-        store_.SaveHistoryIndex(ioHistory);
-        store_.SavePrCache(ioPrs);
-    }
-
-    if (internalErr != platform::StorageError::Ok) {
+    if (ctx.internalErr != platform::StorageError::Ok) {
         report.ok = false;
         report.errorMessage =
-            "Internal storage error mid-import (" + FormatStorageFault(internalErr) +
+            "Internal storage error mid-import (" + FormatStorageFault(ctx.internalErr) +
             "); committed sessions were indexed.";
         return report;
     }
-    if (!ok || r.Error() != JsonError::Ok) {
+    if (!parsedOk || reader.Error() != JsonError::Ok) {
         report.ok = false;
         report.errorMessage = "Import interrupted during commit pass";
         return report;
