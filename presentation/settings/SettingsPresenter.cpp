@@ -1,3 +1,4 @@
+#include "core/FeatureFlags.hpp"
 #include "settings/SettingsPresenter.hpp"
 
 #include <algorithm>
@@ -89,11 +90,7 @@ void SettingsPresenter::ApplyLoadedSettings() {
         observer_->OnStatusOptionsChanged();
         observer_->OnPolicySettingsChanged();
     }
-#if defined(PLAYER_ENABLE_DEV_SETTINGS) && PLAYER_ENABLE_DEV_SETTINGS
-    viewState_.showDeveloperCategory = true;
-#else
-    viewState_.showDeveloperCategory = false;
-#endif
+    viewState_.showDeveloperCategory = core::features::kDevSettingsEnabled;
     viewState_.settingsLoadStatus = core::ToString(manager_.LastLoadStatus());
     viewState_.usingLiveStorage = true;
     viewState_.saveToast.clear();

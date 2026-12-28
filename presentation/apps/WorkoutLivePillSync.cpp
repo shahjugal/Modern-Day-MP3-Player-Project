@@ -3,6 +3,7 @@
 #include <lvgl.h>
 
 #include <algorithm>
+#include <array>
 #include <string>
 
 #include "application/workout/WorkoutService.hpp"
@@ -10,259 +11,279 @@
 #include "workbench/WorkbenchMediaIcons.hpp"
 
 namespace player::presentation::workout_slot {
+namespace {
+
+void BuildSetChip(lv_obj_t* host, const WorkbenchTheme& theme, const core::LoggedSet& loggedSet,
+                  const bool useMetricUnits) {
+    lv_obj_t* chip = lv_obj_create(host);
+    lv_obj_set_size(chip, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(chip, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(chip, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(chip, 3, LV_PART_MAIN);
+    lv_obj_set_style_border_width(chip, 1, LV_PART_MAIN);
+    const uint32_t bgHex = loggedSet.completed
+                               ? WorkbenchColors::kSuccess
+                               : (theme.IsLightMode() ? 0xE2E8F0U : WorkbenchColors::kSurfaceAlt);
+    lv_obj_set_style_bg_color(chip, lv_color_hex(bgHex), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(
+        chip,
+        loggedSet.completed ? static_cast<lv_opa_t>(theme.IsLightMode() ? 26U : 46U)
+                            : static_cast<lv_opa_t>(LV_OPA_COVER),
+        LV_PART_MAIN);
+    const uint32_t borderHex =
+        loggedSet.completed
+            ? (theme.IsLightMode() ? theme.SuccessTextHex() : WorkbenchColors::kSuccess)
+            : theme.BorderHex();
+    lv_obj_set_style_border_color(chip, lv_color_hex(borderHex), LV_PART_MAIN);
+    lv_obj_set_scrollable(chip, false);
+
+    lv_obj_t* label = lv_label_create(chip);
+    const std::string text =
+        (loggedSet.completed ? LV_SYMBOL_OK " " : "") +
+        core::FormatDecimalClean(core::GramsToDisplay(loggedSet.weightG, useMetricUnits), 1) +
+        "x" + std::to_string(loggedSet.reps);
+    lv_label_set_text(label, text.c_str());
+    lv_obj_set_style_text_color(
+        label, lv_color_hex(loggedSet.completed ? theme.SuccessTextHex() : theme.TextHex()),
+        LV_PART_MAIN);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_10, LV_PART_MAIN);
+}
+
+void RebuildHeroSetChips(lv_obj_t* host, const WorkbenchTheme& theme,
+                         const core::LoggedExercise& exercise, const bool useMetricUnits) {
+    lv_obj_clean(host);
+    const std::size_t visibleCount = std::min<std::size_t>(exercise.sets.size(), 6U);
+    for (std::size_t setIndex = 0U; setIndex < visibleCount; ++setIndex) {
+        BuildSetChip(host, theme, exercise.sets[setIndex], useMetricUnits);
+    }
+    if (exercise.sets.size() > 6U) {
+        lv_obj_t* moreLabel = lv_label_create(host);
+        lv_label_set_text(moreLabel, ("+" + std::to_string(exercise.sets.size() - 6U)).c_str());
+        lv_obj_add_style(moreLabel, theme.LabelMuted(), LV_PART_MAIN);
+        lv_obj_set_style_text_font(moreLabel, &lv_font_montserrat_10, LV_PART_MAIN);
+    }
+}
+
+void BuildCalendarDayDot(lv_obj_t* row, const WorkbenchTheme& theme, const int dayNumber,
+                         const unsigned daysInMonth, const uint32_t trainedMask) {
+    lv_obj_t* dot = lv_obj_create(row);
+    lv_obj_set_size(dot, 19, 19);
+    lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(dot, false);
+    if (dayNumber < 1 || dayNumber > static_cast<int>(daysInMonth)) {
+        lv_obj_set_style_bg_opa(dot, LV_OPA_TRANSP, LV_PART_MAIN);
+        return;
+    }
+    const bool trained = (trainedMask & (1U << static_cast<unsigned>(dayNumber - 1))) != 0U;
+    lv_obj_set_style_bg_color(dot, lv_color_hex(0x0066CCU), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(dot, static_cast<lv_opa_t>(trained ? LV_OPA_COVER : LV_OPA_TRANSP),
+                            LV_PART_MAIN);
+    lv_obj_t* dayLabel = lv_label_create(dot);
+    lv_label_set_text(dayLabel, std::to_string(dayNumber).c_str());
+    lv_obj_set_style_text_color(dayLabel, lv_color_hex(trained ? 0xFFFFFFU : theme.MutedHex()),
+                                LV_PART_MAIN);
+    lv_obj_set_style_text_font(dayLabel, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_center(dayLabel);
+}
+
+void RebuildHeroCalendar(lv_obj_t* host, const WorkbenchTheme& theme, const int year,
+                         const unsigned month, const uint32_t trainedMask) {
+    lv_obj_clean(host);
+    static constexpr std::array<const char*, 12> kMonths = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    };
+    lv_obj_t* monthHeader = lv_label_create(host);
+    const std::string monthText =
+        std::string((month >= 1U && month <= 12U) ? kMonths[month - 1U] : "Jan") + " " +
+        std::to_string(year);
+    lv_label_set_text(monthHeader, monthText.c_str());
+    lv_obj_add_style(monthHeader, theme.LabelPrimary(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(monthHeader, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_style_pad_bottom(monthHeader, 2, LV_PART_MAIN);
+
+    lv_obj_t* weekdayRow = lv_obj_create(host);
+    lv_obj_set_size(weekdayRow, LV_PCT(100), 13);
+    lv_obj_set_style_bg_opa(weekdayRow, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(weekdayRow, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(weekdayRow, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(weekdayRow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(weekdayRow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(weekdayRow, false);
+    static constexpr std::array<const char*, 7> kWeekdays = {"M", "T", "W", "T", "F", "S", "S"};
+    for (const char* dayLetter : kWeekdays) {
+        lv_obj_t* letterLabel = lv_label_create(weekdayRow);
+        lv_label_set_text(letterLabel, dayLetter);
+        lv_obj_set_width(letterLabel, 19);
+        lv_obj_set_style_text_align(letterLabel, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_add_style(letterLabel, theme.LabelMuted(), LV_PART_MAIN);
+        lv_obj_set_style_text_font(letterLabel, &lv_font_montserrat_10, LV_PART_MAIN);
+    }
+
+    const unsigned daysInMonth = core::DaysInMonth(year, month);
+    const uint8_t firstWeekday = core::IsoWeekdayFromEpochDay(core::DaysFromCivil(year, month, 1U));
+    const int rowCount = (static_cast<int>(firstWeekday) + static_cast<int>(daysInMonth) + 6) / 7;
+    for (int rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
+        lv_obj_t* row = lv_obj_create(host);
+        lv_obj_set_size(row, LV_PCT(100), 20);
+        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
+        lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                              LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_scrollable(row, false);
+        for (int colIndex = 0; colIndex < 7; ++colIndex) {
+            const int dayNumber = rowIndex * 7 + colIndex - static_cast<int>(firstWeekday) + 1;
+            BuildCalendarDayDot(row, theme, dayNumber, daysInMonth, trainedMask);
+        }
+    }
+}
+
+}  // namespace
 
 WorkoutLivePillInstance::~WorkoutLivePillInstance() {
-        for (PillActionBinding* b : bindings_) {
-            if (b != nullptr) b->fn = nullptr;
+    for (PillActionBinding* binding : bindings_) {
+        if (binding != nullptr) {
+            binding->fn = nullptr;
         }
     }
+}
 
 void WorkoutLivePillInstance::Sync(const HomeTelemetrySnapshot*) {
-        const Mode next = ComputeMode();
-        if (next != mode_) {
-            ApplyMode(next, /*force=*/false);
-        }
-        const int16_t tzOff = EffectiveTzOffsetMin();
-        const uint16_t step = CurrentRestStep();
-        if (step != lastStep_) {
-            lastStep_ = step;
-            const bool isHero = (size_ == HomeSlotSize::WidgetMedium ||
-                                 size_ == HomeSlotSize::WidgetLarge);
-            SetIfChanged(restMinusLbl_, "-" + std::to_string(step) + (isHero ? "s" : ""));
-            SetIfChanged(restPlusLbl_, "+" + std::to_string(step) + (isHero ? "s" : ""));
-        }
-
-        if (svc_ == nullptr) {
-            SetIfChanged(idleStreakLbl_, "0 wk streak");
-            SetIfChanged(heroStreakLbl_, "0 wk streak");
-            return;
-        }
-
-        if (mode_ == Mode::Rest) {
-            std::string t = svc_->RestCountdownText();
-            if (svc_->IsRestPaused()) t += " (P)";
-            SetIfChanged(restTimeLbl_, t);
-            lv_obj_set_style_text_color(
-                restTimeLbl_,
-                lv_color_hex(svc_->IsRestPaused() ? theme_.MutedHex() : theme_.AccentTextHex()),
-                LV_PART_MAIN);
-            SetIfChanged(restExLbl_, ActiveExerciseTag(*svc_));
-            SetIfChanged(restHeroElapsed_, "Rest  |  " + svc_->ElapsedClockHhMmSs());
-            const auto& cp = svc_->Active();
-            if (!cp.session.exercises.empty() && cp.activeExerciseIdx < cp.session.exercises.size()) {
-                const auto& ex = cp.session.exercises[cp.activeExerciseIdx];
-                SetIfChanged(restSetBadgeLbl_,
-                             "Set " + std::to_string(std::min(cp.activeSetIdx + 1U, ex.sets.size())) +
-                                 "/" + std::to_string(ex.sets.size()));
-            }
-            if (restArc_ != nullptr) {
-                const uint32_t dur = std::max<uint32_t>(1U, svc_->RestDurationMs());
-                const uint32_t rem = std::min(svc_->RestRemainingMs(), dur);
-                const int32_t val =
-                    static_cast<int32_t>((static_cast<uint64_t>(rem) * 1000ULL) / dur);
-                lv_arc_set_value(restArc_, val);
-            }
-        } else if (mode_ == Mode::Active) {
-            const bool paused = svc_->Active().paused;
-            const std::string el = (paused ? "Paused  |  " : "") + svc_->ElapsedClockHhMmSs();
-            SetIfChanged(activeElapsedLbl_, el);
-            if (activeElapsedLbl_ != nullptr) {
-                lv_obj_set_style_text_color(
-                    activeElapsedLbl_,
-                    lv_color_hex(paused ? theme_.MutedHex() : theme_.SuccessTextHex()),
-                    LV_PART_MAIN);
-            }
-            SetIfChanged(activeExLbl_, ActiveExerciseTag(*svc_));
-            const MediaIcon pIcon = paused ? MediaIcon::Play : MediaIcon::Pause;
-            if (pillPauseImg_ != nullptr && paused != lastPaused_) {
-                SetMediaIcon(pillPauseImg_, pIcon, theme_.OnAccentTextHex());
-            }
-            if (heroPauseImg_ != nullptr && paused != lastPaused_) {
-                SetMediaIcon(heroPauseImg_, pIcon, theme_.OnAccentTextHex());
-            }
-            lastPaused_ = paused;
-
-            const auto& cp = svc_->Active();
-            if (heroSetChipsHost_ != nullptr && !cp.session.exercises.empty() &&
-                cp.activeExerciseIdx < cp.session.exercises.size()) {
-                const auto& ex = cp.session.exercises[cp.activeExerciseIdx];
-                std::size_t done = 0U;
-                for (const auto& s : ex.sets) {
-                    if (s.completed) ++done;
-                }
-                SetIfChanged(activeSubLbl_,
-                             std::to_string(done) + " of " + std::to_string(ex.sets.size()) +
-                                 " sets logged  |  " + svc_->LastSessionHint(ex.exerciseId));
-                if (const auto* pr = svc_->FindPr(ex.exerciseId)) {
-                    SetIfChanged(
-                        heroPrLbl_,
-                        "Best: " + core::FormatWeight(pr->bestWeightG, svc_->Prefs().useMetricUnits,
-                                                      ex.type));
-                } else {
-                    SetIfChanged(heroPrLbl_, "First logged session");
-                }
-                const std::size_t sig =
-                    ex.sets.size() * 1000U + done * 10U + cp.activeExerciseIdx +
-                    (theme_.IsLightMode() ? 500000U : 0U) +
-                    ((theme_.AccentHex() & 0xFFU) * 1000000U);
-                if (sig != lastChipsSig_) {
-                    lastChipsSig_ = sig;
-                    lv_obj_clean(heroSetChipsHost_);
-                    const std::size_t showN = std::min<std::size_t>(ex.sets.size(), 6U);
-                    for (std::size_t i = 0; i < showN; ++i) {
-                        const auto& s = ex.sets[i];
-                        lv_obj_t* chip = lv_obj_create(heroSetChipsHost_);
-                        lv_obj_set_size(chip, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-                        lv_obj_set_style_radius(chip, 6, LV_PART_MAIN);
-                        lv_obj_set_style_pad_hor(chip, 6, LV_PART_MAIN);
-                        lv_obj_set_style_pad_ver(chip, 3, LV_PART_MAIN);
-                        lv_obj_set_style_border_width(chip, 1, LV_PART_MAIN);
-                        lv_obj_set_style_bg_color(
-                            chip,
-                            lv_color_hex(s.completed
-                                             ? WorkbenchColors::kSuccess
-                                             : (theme_.IsLightMode() ? 0xE2E8F0U
-                                                                     : WorkbenchColors::kSurfaceAlt)),
-                            LV_PART_MAIN);
-                        lv_obj_set_style_bg_opa(
-                            chip,
-                            s.completed ? static_cast<lv_opa_t>(theme_.IsLightMode() ? 26U : 46U)
-                                        : static_cast<lv_opa_t>(LV_OPA_COVER),
-                            LV_PART_MAIN);
-                        lv_obj_set_style_border_color(
-                            chip,
-                            lv_color_hex(s.completed
-                                             ? (theme_.IsLightMode() ? theme_.SuccessTextHex()
-                                                                     : WorkbenchColors::kSuccess)
-                                             : theme_.BorderHex()),
-                            LV_PART_MAIN);
-                        lv_obj_set_scrollable(chip, false);
-                        lv_obj_t* cl = lv_label_create(chip);
-                        const std::string t =
-                            (s.completed ? LV_SYMBOL_OK " " : "") +
-                            core::FormatDecimalClean(
-                                core::GramsToDisplay(s.weightG, svc_->Prefs().useMetricUnits), 1) +
-                            "x" + std::to_string(s.reps);
-                        lv_label_set_text(cl, t.c_str());
-                        lv_obj_set_style_text_color(
-                            cl,
-                            lv_color_hex(s.completed ? theme_.SuccessTextHex() : theme_.TextHex()),
-                            LV_PART_MAIN);
-                        lv_obj_set_style_text_font(cl, &lv_font_montserrat_10, LV_PART_MAIN);
-                    }
-                    if (ex.sets.size() > 6U) {
-                        lv_obj_t* more = lv_label_create(heroSetChipsHost_);
-                        lv_label_set_text(more, ("+" + std::to_string(ex.sets.size() - 6U)).c_str());
-                        lv_obj_add_style(more, theme_.LabelMuted(), LV_PART_MAIN);
-                        lv_obj_set_style_text_font(more, &lv_font_montserrat_10, LV_PART_MAIN);
-                    }
-                }
-            }
-        } else {
-            const uint32_t streak = svc_->ComputeWeeklyStreak(tzOff);
-            const std::string stTxt = std::to_string(streak) + " wk streak";
-            SetIfChanged(idleStreakLbl_, stTxt);
-            SetIfChanged(heroStreakLbl_, stTxt);
-            if (heroWeekLbl_ != nullptr) {
-                const uint32_t wk = svc_->WorkoutsThisWeek(tzOff);
-                SetIfChanged(heroWeekLbl_,
-                             std::to_string(wk) + (wk == 1U ? " session" : " sessions"));
-            }
-            if (heroLastLbl_ != nullptr) {
-                SetIfChanged(heroLastLbl_,
-                             svc_->History().empty() ? "None yet" : svc_->History().front().title);
-            }
-            if (heroCalHost_ != nullptr) {
-                const auto now = svc_->CurrentWallClock();
-                int y = 2026;
-                unsigned m = 12U, d = 1U;
-                if (now.hasWallClock && now.epochSecUtc > 0U) {
-                    core::CivilFromDays(core::LocalEpochDay(now.epochSecUtc, tzOff), y, m, d);
-                }
-                const uint32_t mask = svc_->CompletedDaysInMonth(y, m, tzOff);
-                const uint32_t sig = (static_cast<uint32_t>(y) << 16U) ^
-                                     (static_cast<uint32_t>(m) << 8U) ^ mask ^
-                                     (theme_.IsLightMode() ? 0x80000000U : 0U);
-                if (sig != lastCalSig_) {
-                    lastCalSig_ = sig;
-                    lv_obj_clean(heroCalHost_);
-                    static constexpr const char* kMonths[12] = {
-                        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-                    };
-                    lv_obj_t* moHdr = lv_label_create(heroCalHost_);
-                    const std::string moTxt =
-                        std::string((m >= 1U && m <= 12U) ? kMonths[m - 1U] : "Jan") + " " +
-                        std::to_string(y);
-                    lv_label_set_text(moHdr, moTxt.c_str());
-                    lv_obj_add_style(moHdr, theme_.LabelPrimary(), LV_PART_MAIN);
-                    lv_obj_set_style_text_font(moHdr, &lv_font_montserrat_10, LV_PART_MAIN);
-                    lv_obj_set_style_pad_bottom(moHdr, 2, LV_PART_MAIN);
-
-                    lv_obj_t* wdRow = lv_obj_create(heroCalHost_);
-                    lv_obj_set_size(wdRow, LV_PCT(100), 13);
-                    lv_obj_set_style_bg_opa(wdRow, LV_OPA_TRANSP, LV_PART_MAIN);
-                    lv_obj_set_style_border_width(wdRow, 0, LV_PART_MAIN);
-                    lv_obj_set_style_pad_all(wdRow, 0, LV_PART_MAIN);
-                    lv_obj_set_flex_flow(wdRow, LV_FLEX_FLOW_ROW);
-                    lv_obj_set_flex_align(wdRow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                                          LV_FLEX_ALIGN_CENTER);
-                    lv_obj_set_scrollable(wdRow, false);
-                    static constexpr const char* kWd[7] = {"M", "T", "W", "T", "F", "S", "S"};
-                    for (int i = 0; i < 7; ++i) {
-                        lv_obj_t* wl = lv_label_create(wdRow);
-                        lv_label_set_text(wl, kWd[i]);
-                        lv_obj_set_width(wl, 19);
-                        lv_obj_set_style_text_align(wl, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-                        lv_obj_add_style(wl, theme_.LabelMuted(), LV_PART_MAIN);
-                        lv_obj_set_style_text_font(wl, &lv_font_montserrat_10, LV_PART_MAIN);
-                    }
-
-                    const unsigned dim = core::DaysInMonth(y, m);
-                    const uint8_t firstWd =
-                        core::IsoWeekdayFromEpochDay(core::DaysFromCivil(y, m, 1U));
-                    const int rows = (static_cast<int>(firstWd) + static_cast<int>(dim) + 6) / 7;
-                    for (int r = 0; r < rows; ++r) {
-                        lv_obj_t* row = lv_obj_create(heroCalHost_);
-                        lv_obj_set_size(row, LV_PCT(100), 20);
-                        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
-                        lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-                        lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
-                        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-                        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN,
-                                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-                        lv_obj_set_scrollable(row, false);
-                        for (int c = 0; c < 7; ++c) {
-                            const int day = r * 7 + c - static_cast<int>(firstWd) + 1;
-                            lv_obj_t* dot = lv_obj_create(row);
-                            lv_obj_set_size(dot, 19, 19);
-                            lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
-                            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-                            lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
-                            lv_obj_set_scrollable(dot, false);
-                            if (day < 1 || day > static_cast<int>(dim)) {
-                                lv_obj_set_style_bg_opa(dot, LV_OPA_TRANSP, LV_PART_MAIN);
-                                continue;
-                            }
-                            const bool gym = (mask & (1U << static_cast<unsigned>(day - 1))) != 0U;
-                            lv_obj_set_style_bg_color(dot, lv_color_hex(0x0066CCU), LV_PART_MAIN);
-                            lv_obj_set_style_bg_opa(
-                                dot, static_cast<lv_opa_t>(gym ? LV_OPA_COVER : LV_OPA_TRANSP),
-                                LV_PART_MAIN);
-                            lv_obj_t* dl = lv_label_create(dot);
-                            lv_label_set_text(dl, std::to_string(day).c_str());
-                            lv_obj_set_style_text_color(
-                                dl, lv_color_hex(gym ? 0xFFFFFFU : theme_.MutedHex()),
-                                LV_PART_MAIN);
-                            lv_obj_set_style_text_font(dl, &lv_font_montserrat_10, LV_PART_MAIN);
-                            lv_obj_center(dl);
-                        }
-                    }
-                }
-            }
-        }
+    const Mode nextMode = ComputeMode();
+    if (nextMode != mode_) {
+        ApplyMode(nextMode, /*force=*/false);
+    }
+    const int16_t tzOffsetMin = EffectiveTzOffsetMin();
+    const uint16_t step = CurrentRestStep();
+    if (step != lastStep_) {
+        lastStep_ = step;
+        const bool isHero =
+            (size_ == HomeSlotSize::WidgetMedium || size_ == HomeSlotSize::WidgetLarge);
+        SetIfChanged(restMinusLbl_, "-" + std::to_string(step) + (isHero ? "s" : ""));
+        SetIfChanged(restPlusLbl_, "+" + std::to_string(step) + (isHero ? "s" : ""));
+    }
+    if (svc_ == nullptr) {
+        SetIfChanged(idleStreakLbl_, "0 wk streak");
+        SetIfChanged(heroStreakLbl_, "0 wk streak");
+        return;
     }
 
+    if (mode_ == Mode::Rest) {
+        std::string countdown = svc_->RestCountdownText();
+        if (svc_->IsRestPaused()) {
+            countdown += " (P)";
+        }
+        SetIfChanged(restTimeLbl_, countdown);
+        lv_obj_set_style_text_color(
+            restTimeLbl_,
+            lv_color_hex(svc_->IsRestPaused() ? theme_.MutedHex() : theme_.AccentTextHex()),
+            LV_PART_MAIN);
+        SetIfChanged(restExLbl_, ActiveExerciseTag(*svc_));
+        SetIfChanged(restHeroElapsed_, "Rest  |  " + svc_->ElapsedClockHhMmSs());
+        const auto& checkpoint = svc_->Active();
+        if (!checkpoint.session.exercises.empty() &&
+            checkpoint.activeExerciseIdx < checkpoint.session.exercises.size()) {
+            const auto& exercise = checkpoint.session.exercises[checkpoint.activeExerciseIdx];
+            const std::size_t currentSet =
+                std::min(checkpoint.activeSetIdx + 1U, exercise.sets.size());
+            SetIfChanged(restSetBadgeLbl_, "Set " + std::to_string(currentSet) + "/" +
+                                               std::to_string(exercise.sets.size()));
+        }
+        if (restArc_ != nullptr) {
+            const uint32_t durationMs = std::max<uint32_t>(1U, svc_->RestDurationMs());
+            const uint32_t remainingMs = std::min(svc_->RestRemainingMs(), durationMs);
+            lv_arc_set_value(restArc_, static_cast<int32_t>(
+                                           (static_cast<uint64_t>(remainingMs) * 1000ULL) /
+                                           durationMs));
+        }
+        return;
+    }
+
+    if (mode_ == Mode::Active) {
+        const bool paused = svc_->Active().paused;
+        SetIfChanged(activeElapsedLbl_, (paused ? "Paused  |  " : "") + svc_->ElapsedClockHhMmSs());
+        if (activeElapsedLbl_ != nullptr) {
+            lv_obj_set_style_text_color(
+                activeElapsedLbl_,
+                lv_color_hex(paused ? theme_.MutedHex() : theme_.SuccessTextHex()), LV_PART_MAIN);
+        }
+        SetIfChanged(activeExLbl_, ActiveExerciseTag(*svc_));
+        const MediaIcon pauseIcon = paused ? MediaIcon::Play : MediaIcon::Pause;
+        if (pillPauseImg_ != nullptr && paused != lastPaused_) {
+            SetMediaIcon(pillPauseImg_, pauseIcon, theme_.OnAccentTextHex());
+        }
+        if (heroPauseImg_ != nullptr && paused != lastPaused_) {
+            SetMediaIcon(heroPauseImg_, pauseIcon, theme_.OnAccentTextHex());
+        }
+        lastPaused_ = paused;
+
+        const auto& checkpoint = svc_->Active();
+        const bool hasExercise = heroSetChipsHost_ != nullptr &&
+                                 !checkpoint.session.exercises.empty() &&
+                                 checkpoint.activeExerciseIdx < checkpoint.session.exercises.size();
+        if (!hasExercise) {
+            return;
+        }
+        const auto& exercise = checkpoint.session.exercises[checkpoint.activeExerciseIdx];
+        const std::size_t doneCount = static_cast<std::size_t>(std::count_if(
+            exercise.sets.begin(), exercise.sets.end(),
+            [](const core::LoggedSet& loggedSet) { return loggedSet.completed; }));
+        SetIfChanged(activeSubLbl_,
+                     std::to_string(doneCount) + " of " + std::to_string(exercise.sets.size()) +
+                         " sets logged  |  " + svc_->LastSessionHint(exercise.exerciseId));
+        if (const auto* pr = svc_->FindPr(exercise.exerciseId)) {
+            SetIfChanged(heroPrLbl_, "Best: " + core::FormatWeight(pr->bestWeightG,
+                                                                   svc_->Prefs().useMetricUnits,
+                                                                   exercise.type));
+        } else {
+            SetIfChanged(heroPrLbl_, "First logged session");
+        }
+        const std::size_t chipsSig =
+            exercise.sets.size() * 1000U + doneCount * 10U + checkpoint.activeExerciseIdx +
+            (theme_.IsLightMode() ? 500000U : 0U) + ((theme_.AccentHex() & 0xFFU) * 1000000U);
+        if (chipsSig != lastChipsSig_) {
+            lastChipsSig_ = chipsSig;
+            RebuildHeroSetChips(heroSetChipsHost_, theme_, exercise, svc_->Prefs().useMetricUnits);
+        }
+        return;
+    }
+
+    const uint32_t streakWeeks = svc_->ComputeWeeklyStreak(tzOffsetMin);
+    const std::string streakText = std::to_string(streakWeeks) + " wk streak";
+    SetIfChanged(idleStreakLbl_, streakText);
+    SetIfChanged(heroStreakLbl_, streakText);
+    if (heroWeekLbl_ != nullptr) {
+        const uint32_t weekCount = svc_->WorkoutsThisWeek(tzOffsetMin);
+        SetIfChanged(heroWeekLbl_,
+                     std::to_string(weekCount) + (weekCount == 1U ? " session" : " sessions"));
+    }
+    if (heroLastLbl_ != nullptr) {
+        SetIfChanged(heroLastLbl_,
+                     svc_->History().empty() ? "None yet" : svc_->History().front().title);
+    }
+    if (heroCalHost_ == nullptr) {
+        return;
+    }
+    const auto now = svc_->CurrentWallClock();
+    int year = 2026;
+    unsigned month = 12U;
+    unsigned day = 1U;
+    if (now.hasWallClock && now.epochSecUtc > 0U) {
+        core::CivilFromDays(core::LocalEpochDay(now.epochSecUtc, tzOffsetMin), year, month, day);
+    }
+    const uint32_t trainedMask = svc_->CompletedDaysInMonth(year, month, tzOffsetMin);
+    const uint32_t calSig = (static_cast<uint32_t>(year) << 16U) ^
+                            (static_cast<uint32_t>(month) << 8U) ^ trainedMask ^
+                            (theme_.IsLightMode() ? 0x80000000U : 0U);
+    if (calSig != lastCalSig_) {
+        lastCalSig_ = calSig;
+        RebuildHeroCalendar(heroCalHost_, theme_, year, month, trainedMask);
+    }
+}
 
 const std::vector<lv_obj_t*>& WorkoutLivePillInstance::Controls() const {
     static const std::vector<lv_obj_t*> kEmpty;
@@ -275,18 +296,18 @@ const std::vector<lv_obj_t*>& WorkoutLivePillInstance::Controls() const {
     return kEmpty;
 }
 
-void WorkoutLivePillInstance::SetAllControlsClickable(bool clickable) {
+void WorkoutLivePillInstance::SetAllControlsClickable(const bool clickable) {
     controlsInteractive_ = clickable;
-    auto setAll = [](const std::vector<lv_obj_t*>& list, bool en) {
-        for (lv_obj_t* o : list) {
-            if (o != nullptr) lv_obj_set_clickable(o, en);
+    auto setListClickable = [](const std::vector<lv_obj_t*>& controls, const bool enabled) {
+        for (lv_obj_t* obj : controls) {
+            if (obj != nullptr) lv_obj_set_clickable(obj, enabled);
         }
     };
-    setAll(restControls_, false);
-    setAll(activeControls_, false);
-    setAll(idleControls_, false);
+    setListClickable(restControls_, false);
+    setListClickable(activeControls_, false);
+    setListClickable(idleControls_, false);
     if (!clickable || previewMode_) return;
-    setAll(Controls(), true);
+    setListClickable(Controls(), true);
 }
 
 int16_t WorkoutLivePillInstance::EffectiveTzOffsetMin() const {
@@ -307,9 +328,9 @@ WorkoutLivePillInstance::Mode WorkoutLivePillInstance::ComputeMode() const {
     return Mode::Active;
 }
 
-void WorkoutLivePillInstance::ApplyMode(Mode next, bool force) {
-    if (!force && next == mode_) return;
-    mode_ = next;
+void WorkoutLivePillInstance::ApplyMode(const Mode nextMode, const bool force) {
+    if (!force && nextMode == mode_) return;
+    mode_ = nextMode;
     lv_obj_set_hidden(restRow_, mode_ != Mode::Rest);
     lv_obj_set_hidden(activeRow_, mode_ != Mode::Active);
     lv_obj_set_hidden(idleRow_, mode_ != Mode::Idle);

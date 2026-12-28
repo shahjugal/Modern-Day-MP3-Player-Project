@@ -142,49 +142,65 @@ void AspectFillToRgb565(const std::vector<uint8_t>& src_rgb, uint16_t src_w, uin
     }
 }
 
-void BoxBlurHorizontal(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, uint16_t w,
-                       uint16_t h, int radius) {
+void BlurHorizontalPixel(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
+                         const std::size_t rowOffset, const uint16_t width, const uint16_t pixelX,
+                         const int radius) {
+    const int minX = std::max(0, static_cast<int>(pixelX) - radius);
+    const int maxX = std::min(static_cast<int>(width) - 1, static_cast<int>(pixelX) + radius);
+    uint32_t sumRed = 0U;
+    uint32_t sumGreen = 0U;
+    uint32_t sumBlue = 0U;
+    for (int sampleX = minX; sampleX <= maxX; ++sampleX) {
+        const std::size_t srcIndex = (rowOffset + static_cast<std::size_t>(sampleX)) * 3U;
+        sumRed += src[srcIndex];
+        sumGreen += src[srcIndex + 1U];
+        sumBlue += src[srcIndex + 2U];
+    }
+    const uint32_t sampleCount = static_cast<uint32_t>(maxX - minX + 1);
+    const std::size_t dstIndex = (rowOffset + pixelX) * 3U;
+    dst[dstIndex] = static_cast<uint8_t>(sumRed / sampleCount);
+    dst[dstIndex + 1U] = static_cast<uint8_t>(sumGreen / sampleCount);
+    dst[dstIndex + 2U] = static_cast<uint8_t>(sumBlue / sampleCount);
+}
+
+void BlurVerticalPixel(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
+                       const uint16_t width, const uint16_t height, const uint16_t pixelX,
+                       const uint16_t pixelY, const int radius) {
+    const int minY = std::max(0, static_cast<int>(pixelY) - radius);
+    const int maxY = std::min(static_cast<int>(height) - 1, static_cast<int>(pixelY) + radius);
+    uint32_t sumRed = 0U;
+    uint32_t sumGreen = 0U;
+    uint32_t sumBlue = 0U;
+    for (int sampleY = minY; sampleY <= maxY; ++sampleY) {
+        const std::size_t srcIndex = (static_cast<std::size_t>(sampleY) * width + pixelX) * 3U;
+        sumRed += src[srcIndex];
+        sumGreen += src[srcIndex + 1U];
+        sumBlue += src[srcIndex + 2U];
+    }
+    const uint32_t sampleCount = static_cast<uint32_t>(maxY - minY + 1);
+    const std::size_t dstIndex = (static_cast<std::size_t>(pixelY) * width + pixelX) * 3U;
+    dst[dstIndex] = static_cast<uint8_t>(sumRed / sampleCount);
+    dst[dstIndex + 1U] = static_cast<uint8_t>(sumGreen / sampleCount);
+    dst[dstIndex + 2U] = static_cast<uint8_t>(sumBlue / sampleCount);
+}
+
+void BoxBlurHorizontal(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
+                       const uint16_t width, const uint16_t height, const int radius) {
     dst.resize(src.size());
-    for (uint16_t y = 0; y < h; ++y) {
-        const std::size_t rowOff = static_cast<std::size_t>(y) * w;
-        for (uint16_t x = 0; x < w; ++x) {
-            const int x0 = std::max(0, static_cast<int>(x) - radius);
-            const int x1 = std::min(static_cast<int>(w) - 1, static_cast<int>(x) + radius);
-            uint32_t rs = 0, gs = 0, bs = 0;
-            for (int sx = x0; sx <= x1; ++sx) {
-                const std::size_t i = (rowOff + static_cast<std::size_t>(sx)) * 3U;
-                rs += src[i];
-                gs += src[i + 1U];
-                bs += src[i + 2U];
-            }
-            const uint32_t count = static_cast<uint32_t>(x1 - x0 + 1);
-            const std::size_t di = (rowOff + x) * 3U;
-            dst[di] = static_cast<uint8_t>(rs / count);
-            dst[di + 1U] = static_cast<uint8_t>(gs / count);
-            dst[di + 2U] = static_cast<uint8_t>(bs / count);
+    for (uint16_t pixelY = 0U; pixelY < height; ++pixelY) {
+        const std::size_t rowOffset = static_cast<std::size_t>(pixelY) * width;
+        for (uint16_t pixelX = 0U; pixelX < width; ++pixelX) {
+            BlurHorizontalPixel(src, dst, rowOffset, width, pixelX, radius);
         }
     }
 }
 
-void BoxBlurVertical(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, uint16_t w,
-                     uint16_t h, int radius) {
+void BoxBlurVertical(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
+                     const uint16_t width, const uint16_t height, const int radius) {
     dst.resize(src.size());
-    for (uint16_t x = 0; x < w; ++x) {
-        for (uint16_t y = 0; y < h; ++y) {
-            const int y0 = std::max(0, static_cast<int>(y) - radius);
-            const int y1 = std::min(static_cast<int>(h) - 1, static_cast<int>(y) + radius);
-            uint32_t rs = 0, gs = 0, bs = 0;
-            for (int sy = y0; sy <= y1; ++sy) {
-                const std::size_t i = (static_cast<std::size_t>(sy) * w + x) * 3U;
-                rs += src[i];
-                gs += src[i + 1U];
-                bs += src[i + 2U];
-            }
-            const uint32_t count = static_cast<uint32_t>(y1 - y0 + 1);
-            const std::size_t di = (static_cast<std::size_t>(y) * w + x) * 3U;
-            dst[di] = static_cast<uint8_t>(rs / count);
-            dst[di + 1U] = static_cast<uint8_t>(gs / count);
-            dst[di + 2U] = static_cast<uint8_t>(bs / count);
+    for (uint16_t pixelX = 0U; pixelX < width; ++pixelX) {
+        for (uint16_t pixelY = 0U; pixelY < height; ++pixelY) {
+            BlurVerticalPixel(src, dst, width, height, pixelX, pixelY, radius);
         }
     }
 }

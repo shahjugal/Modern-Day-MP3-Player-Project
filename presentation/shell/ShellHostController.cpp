@@ -4,6 +4,133 @@
 #include <ctime>
 
 namespace player::presentation {
+namespace {
+
+bool HandleVolumeInput(ShellHostBindings& bindings, const platform::InputEvent inputEvent) {
+    if (bindings.app == nullptr || bindings.settings == nullptr) {
+        return true;
+    }
+    const auto& cfg = bindings.settings->Get();
+    const VolumeStepResult result = ComputeAdjustedVolume(
+        bindings.app->State().volumePercent, inputEvent, cfg.volume_step, cfg.max_volume_cap);
+    bindings.app->SetVolume(result.nextPercent);
+    if (bindings.settingsPresenter != nullptr) {
+        bindings.settingsPresenter->OnExternalVolumeChanged(result.nextPercent);
+    }
+    if (bindings.onVolumeChanged) {
+        bindings.onVolumeChanged(result.nextPercent, result.atLimit);
+    }
+    return true;
+}
+
+bool HandleMediaInput(ShellHostBindings& bindings, const platform::InputEvent inputEvent) {
+    if (bindings.onMediaKey) {
+        bindings.onMediaKey(inputEvent);
+    }
+    if (bindings.mediaRouter != nullptr && bindings.settings != nullptr) {
+        const int seekMs = static_cast<int>(bindings.settings->Get().music_seek_step_seconds) * 1000;
+        return bindings.mediaRouter->Dispatch(inputEvent, seekMs);
+    }
+    return true;
+}
+
+bool HandleServiceInputEvent(ShellHostBindings& bindings, const platform::InputEvent inputEvent) {
+    if (!bindings.handleInputEvents) {
+        return false;
+    }
+    using platform::InputEvent;
+    const bool isVolume = (inputEvent == InputEvent::VolUp || inputEvent == InputEvent::VolDown ||
+                           inputEvent == InputEvent::VolUpLong ||
+                           inputEvent == InputEvent::VolDownLong);
+    if (isVolume) {
+        return HandleVolumeInput(bindings, inputEvent);
+    }
+    const bool isMedia = (inputEvent == InputEvent::PlayPause || inputEvent == InputEvent::Next ||
+                          inputEvent == InputEvent::Prev || inputEvent == InputEvent::NextLong ||
+                          inputEvent == InputEvent::PrevLong);
+    if (isMedia) {
+        return HandleMediaInput(bindings, inputEvent);
+    }
+    if (bindings.onForwardInput) {
+        bindings.onForwardInput(inputEvent);
+    }
+    return false;
+}
+
+bool HandleSafetyInputEvent(ShellHostBindings& bindings, const platform::InputEvent inputEvent) {
+    using platform::InputEvent;
+    if (inputEvent == InputEvent::PowerShort && bindings.power != nullptr) {
+        bindings.power->ToggleDisplay();
+        const bool displayOn = bindings.power->IsDisplayOn();
+        if (bindings.app != nullptr) {
+            bindings.app->SetDisplayOn(displayOn);
+        }
+        if (bindings.musicState != nullptr) {
+            bindings.musicState->displayAwake = displayOn;
+        }
+        bindings.bus->SetDisplayAwake(displayOn);
+        if (bindings.onPowerToggled) {
+            bindings.onPowerToggled(displayOn);
+        }
+        return true;
+    }
+    if (inputEvent == InputEvent::PowerLong) {
+        if (bindings.onShutdownRequested) {
+            bindings.onShutdownRequested();
+        }
+        return true;
+    }
+    if (bindings.power != nullptr && !bindings.power->IsDisplayOn()) {
+        if (bindings.onSleepIgnoredKey) {
+            bindings.onSleepIgnoredKey(inputEvent);
+        }
+        return true;
+    }
+    if (bindings.power != nullptr) {
+        bindings.power->NotifyUserActivity();
+    }
+    return false;
+}
+
+void HandleSdInsertedUi(ShellHostBindings& bindings, IStatusBar* bar) {
+    const bool mounted = bindings.isSdMounted ? bindings.isSdMounted() : bindings.bus->State().sdMounted;
+    if (!mounted) {
+        return;
+    }
+    if (bar != nullptr) {
+        bar->SetSdMounted(true);
+    }
+    if (bindings.onSdMountedUi) {
+        bindings.onSdMountedUi();
+    }
+}
+
+void HandleHeadphoneServicePolicy(const bool connected, const ShellHostBindings& bindings,
+                                  bool& outPausedOnUnplug) {
+    outPausedOnUnplug = false;
+    if (bindings.settings == nullptr || bindings.musicPresenter == nullptr ||
+        bindings.musicState == nullptr) {
+        return;
+    }
+    const bool paused = ApplyHeadphonePlugPolicy(connected, bindings.settings->Get(),
+                                                 *bindings.musicPresenter, *bindings.musicState);
+    if (!connected) {
+        outPausedOnUnplug = paused;
+    }
+}
+
+void StartPlaybackFromStopped(MusicPresenter& musicPresenter, const MusicViewState& musicState) {
+    if (musicPresenter.TotalTrackCount() == 0U) {
+        return;
+    }
+    if (musicState.isPagedLibrary) {
+        musicPresenter.PlayPagedTrackAt(0U);
+        return;
+    }
+    musicPresenter.PlaySubset({0}, 0, /*shuffleNow=*/false);
+}
+
+}  // namespace
 
 void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
                                   core::WorkoutService& workoutService) {
@@ -19,74 +146,74 @@ void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
     workoutService.SetPrefs(prefs);
 }
 
-VolumeStepResult ComputeAdjustedVolume(uint8_t currentPercent, platform::InputEvent ev,
-                                       uint8_t stepPercent, uint8_t maxVolumeCap) {
+VolumeStepResult ComputeAdjustedVolume(const uint8_t currentPercent,
+                                       const platform::InputEvent inputEvent,
+                                       const uint8_t stepPercent, const uint8_t maxVolumeCap) {
     const int step = std::max<int>(1, static_cast<int>(stepPercent));
     const int cap = std::clamp<int>(static_cast<int>(maxVolumeCap), 10, 100);
-    const bool isLong =
-        (ev == platform::InputEvent::VolUpLong || ev == platform::InputEvent::VolDownLong);
-    const bool isUp =
-        (ev == platform::InputEvent::VolUp || ev == platform::InputEvent::VolUpLong);
+    const bool isLong = (inputEvent == platform::InputEvent::VolUpLong ||
+                         inputEvent == platform::InputEvent::VolDownLong);
+    const bool isUp = (inputEvent == platform::InputEvent::VolUp ||
+                       inputEvent == platform::InputEvent::VolUpLong);
     const int delta = (isUp ? 1 : -1) * step * (isLong ? 2 : 1);
-    const int next = std::clamp<int>(static_cast<int>(currentPercent) + delta, 0, cap);
-    return VolumeStepResult{static_cast<uint8_t>(next), next == static_cast<int>(currentPercent)};
+    const int nextPercent = std::clamp<int>(static_cast<int>(currentPercent) + delta, 0, cap);
+    return VolumeStepResult{static_cast<uint8_t>(nextPercent),
+                            nextPercent == static_cast<int>(currentPercent)};
 }
 
-std::string FormatShellClockText(int64_t epochSecUtc, const core::UserSettings& cfg,
-                                 int16_t localTzOffsetMin) {
+std::string FormatShellClockText(const int64_t epochSecUtc, const core::UserSettings& cfg,
+                                 const int16_t localTzOffsetMin) {
     if (epochSecUtc <= 1700000000LL) {
         return "--:--";
     }
     const int16_t tzMin = (cfg.clock_timezone == core::ClockTimezone::Local)
                               ? localTzOffsetMin
                               : core::ClockTimezoneOffsetMinutes(cfg.clock_timezone);
-    const int64_t shifted =
+    const int64_t shiftedSec =
         epochSecUtc + static_cast<int64_t>(tzMin + cfg.clock_manual_offset_min) * 60LL;
-    const std::time_t adj = static_cast<std::time_t>(shifted);
-    std::tm dt{};
+    const std::time_t adjustedTime = static_cast<std::time_t>(shiftedSec);
+    std::tm utcTm{};
 #if defined(_WIN32)
-    if (gmtime_s(&dt, &adj) != 0) {
+    if (gmtime_s(&utcTm, &adjustedTime) != 0) {
         return "--:--";
     }
 #else
-    if (gmtime_r(&adj, &dt) == nullptr) {
+    if (gmtime_r(&adjustedTime, &utcTm) == nullptr) {
         return "--:--";
     }
 #endif
-    return core::FormatClockFromHm(static_cast<uint8_t>(dt.tm_hour),
-                                   static_cast<uint8_t>(dt.tm_min), cfg.clock_24h);
+    return core::FormatClockFromHm(static_cast<uint8_t>(utcTm.tm_hour),
+                                   static_cast<uint8_t>(utcTm.tm_min), cfg.clock_24h);
 }
 
-bool ApplyHeadphonePlugPolicy(bool connected, const core::UserSettings& cfg,
+bool ApplyHeadphonePlugPolicy(const bool connected, const core::UserSettings& cfg,
                               MusicPresenter& musicPresenter, const MusicViewState& musicState) {
-    if (connected) {
-        if (cfg.music_autoplay_on_headphones) {
-            const auto st = musicPresenter.PlaybackState();
-            if (st == core::PlaybackState::Paused) {
-                musicPresenter.TogglePlayPause();
-            } else if (st == core::PlaybackState::Stopped &&
-                       musicPresenter.TotalTrackCount() > 0U) {
-                if (musicState.isPagedLibrary) {
-                    musicPresenter.PlayPagedTrackAt(0U);
-                } else {
-                    musicPresenter.PlaySubset({0}, 0, /*shuffleNow=*/false);
-                }
-            }
+    if (!connected) {
+        const bool isPlaying = musicPresenter.PlaybackState() == core::PlaybackState::Playing;
+        if (cfg.music_pause_on_unplug && isPlaying) {
+            musicPresenter.TogglePlayPause();
+            return true;
         }
         return false;
     }
-    if (cfg.music_pause_on_unplug && musicPresenter.PlaybackState() == core::PlaybackState::Playing) {
+    if (!cfg.music_autoplay_on_headphones) {
+        return false;
+    }
+    const core::PlaybackState playbackState = musicPresenter.PlaybackState();
+    if (playbackState == core::PlaybackState::Paused) {
         musicPresenter.TogglePlayPause();
-        return true;
+    } else if (playbackState == core::PlaybackState::Stopped) {
+        StartPlaybackFromStopped(musicPresenter, musicState);
     }
     return false;
 }
 
-void SyncStatusBarFromSystemState(const core::events::SystemStateSnapshot& st, IStatusBar& bar) {
-    bar.SetSdMounted(st.sdMounted);
-    bar.SetHeadphonesConnected(st.headphonesConnected);
-    bar.SetBatteryCharging(st.charging);
-    bar.SetBatteryPercent(st.batteryPercent);
+void SyncStatusBarFromSystemState(const core::events::SystemStateSnapshot& snapshot,
+                                  IStatusBar& bar) {
+    bar.SetSdMounted(snapshot.sdMounted);
+    bar.SetHeadphonesConnected(snapshot.headphonesConnected);
+    bar.SetBatteryCharging(snapshot.charging);
+    bar.SetBatteryPercent(snapshot.batteryPercent);
 }
 
 ShellHostController::~ShellHostController() {
@@ -126,220 +253,113 @@ void ShellHostController::Detach() {
     b_ = ShellHostBindings{};
 }
 
-bool ShellHostController::OnSafetyEvent(const core::events::SystemEvent& ev, void* user) {
-    auto* self = static_cast<ShellHostController*>(user);
-    auto& b = self->b_;
+bool ShellHostController::OnSafetyEvent(const core::events::SystemEvent& event, void* userCtx) {
+    auto* self = static_cast<ShellHostController*>(userCtx);
+    ShellHostBindings& bindings = self->b_;
     using core::events::SystemEventKind;
-    using platform::InputEvent;
 
-    if (ev.kind == SystemEventKind::SdRemoving) {
-        if (b.onBeforeSdUnmount) {
-            b.onBeforeSdUnmount();
+    if (event.kind == SystemEventKind::SdRemoving) {
+        if (bindings.onBeforeSdUnmount) {
+            bindings.onBeforeSdUnmount();
         }
         return false;
     }
-    if (ev.kind == SystemEventKind::Input && b.handleInputEvents) {
-        const InputEvent ie = ev.data.input.event;
-        if (ie == InputEvent::PowerShort && b.power != nullptr) {
-            b.power->ToggleDisplay();
-            const bool on = b.power->IsDisplayOn();
-            if (b.app != nullptr) {
-                b.app->SetDisplayOn(on);
-            }
-            if (b.musicState != nullptr) {
-                b.musicState->displayAwake = on;
-            }
-            b.bus->SetDisplayAwake(on);
-            if (b.onPowerToggled) {
-                b.onPowerToggled(on);
-            }
-            return true;
-        }
-        if (ie == InputEvent::PowerLong) {
-            if (b.onShutdownRequested) {
-                b.onShutdownRequested();
-            }
-            return true;
-        }
-        if (b.power != nullptr && !b.power->IsDisplayOn()) {
-            if (b.onSleepIgnoredKey) {
-                b.onSleepIgnoredKey(ie);
-            }
-            return true;
-        }
-        if (b.power != nullptr) {
-            b.power->NotifyUserActivity();
-        }
+    if (event.kind == SystemEventKind::Input && bindings.handleInputEvents) {
+        return HandleSafetyInputEvent(bindings, event.data.input.event);
     }
     return false;
 }
 
-bool ShellHostController::OnServiceEvent(const core::events::SystemEvent& ev, void* user) {
-    auto* self = static_cast<ShellHostController*>(user);
-    auto& b = self->b_;
+bool ShellHostController::OnServiceEvent(const core::events::SystemEvent& event, void* userCtx) {
+    auto* self = static_cast<ShellHostController*>(userCtx);
+    ShellHostBindings& bindings = self->b_;
     using core::events::SystemEventKind;
-    using platform::InputEvent;
 
-    switch (ev.kind) {
+    switch (event.kind) {
         case SystemEventKind::SdInserted: {
-            const bool mounted = b.isSdMounted ? b.isSdMounted() : b.bus->State().sdMounted;
-            if (!mounted) {
-                if (b.onRequestSdMount) {
-                    b.onRequestSdMount();
-                }
-            } else if (b.musicPresenter != nullptr) {
-                b.musicPresenter->RescanLibrary();
+            const bool mounted =
+                bindings.isSdMounted ? bindings.isSdMounted() : bindings.bus->State().sdMounted;
+            if (!mounted && bindings.onRequestSdMount) {
+                bindings.onRequestSdMount();
+            } else if (mounted && bindings.musicPresenter != nullptr) {
+                bindings.musicPresenter->RescanLibrary();
             }
             return false;
         }
         case SystemEventKind::SdRemoved:
-            if (b.musicPresenter != nullptr) {
-                b.musicPresenter->SyncFromPlayback();
+            if (bindings.musicPresenter != nullptr) {
+                bindings.musicPresenter->SyncFromPlayback();
             }
             return false;
         case SystemEventKind::SdStatusChanged:
-            if (b.onSdStatusChanged) {
-                b.onSdStatusChanged(ev.data.sdStatus.readOnly, ev.data.sdStatus.full);
+            if (bindings.onSdStatusChanged) {
+                bindings.onSdStatusChanged(event.data.sdStatus.readOnly, event.data.sdStatus.full);
             }
             return false;
         case SystemEventKind::HeadphonesInserted:
-            self->lastPausedOnUnplug_ = false;
-            if (b.settings != nullptr && b.musicPresenter != nullptr && b.musicState != nullptr) {
-                ApplyHeadphonePlugPolicy(true, b.settings->Get(), *b.musicPresenter, *b.musicState);
-            }
+            HandleHeadphoneServicePolicy(true, bindings, self->lastPausedOnUnplug_);
             return false;
         case SystemEventKind::HeadphonesRemoved:
-            self->lastPausedOnUnplug_ = false;
-            if (b.settings != nullptr && b.musicPresenter != nullptr && b.musicState != nullptr) {
-                self->lastPausedOnUnplug_ = ApplyHeadphonePlugPolicy(
-                    false, b.settings->Get(), *b.musicPresenter, *b.musicState);
-            }
+            HandleHeadphoneServicePolicy(false, bindings, self->lastPausedOnUnplug_);
             return false;
         case SystemEventKind::ClockSynced:
-            if (b.onClockSynced) {
-                b.onClockSynced(ev.data.clock.epochSecUtc, ev.data.clock.tzOffsetMin);
+            if (bindings.onClockSynced) {
+                bindings.onClockSynced(event.data.clock.epochSecUtc, event.data.clock.tzOffsetMin);
             }
             return false;
-        case SystemEventKind::Input: {
-            if (!b.handleInputEvents) {
-                return false;
-            }
-            const InputEvent ie = ev.data.input.event;
-            if (ie == InputEvent::VolUp || ie == InputEvent::VolDown ||
-                ie == InputEvent::VolUpLong || ie == InputEvent::VolDownLong) {
-                if (b.app != nullptr && b.settings != nullptr) {
-                    const auto& cfg = b.settings->Get();
-                    const VolumeStepResult res = ComputeAdjustedVolume(
-                        b.app->State().volumePercent, ie, cfg.volume_step, cfg.max_volume_cap);
-                    b.app->SetVolume(res.nextPercent);
-                    if (b.settingsPresenter != nullptr) {
-                        b.settingsPresenter->OnExternalVolumeChanged(res.nextPercent);
-                    }
-                    if (b.onVolumeChanged) {
-                        b.onVolumeChanged(res.nextPercent, res.atLimit);
-                    }
-                }
-                return true;
-            }
-            if (ie == InputEvent::PlayPause || ie == InputEvent::Next || ie == InputEvent::Prev ||
-                ie == InputEvent::NextLong || ie == InputEvent::PrevLong) {
-                if (b.onMediaKey) {
-                    b.onMediaKey(ie);
-                }
-                if (b.mediaRouter != nullptr && b.settings != nullptr) {
-                    const int seekMs =
-                        static_cast<int>(b.settings->Get().music_seek_step_seconds) * 1000;
-                    return b.mediaRouter->Dispatch(ie, seekMs);
-                }
-                return true;
-            }
-            if (b.onForwardInput) {
-                b.onForwardInput(ie);
-            }
-            return false;
-        }
+        case SystemEventKind::Input:
+            return HandleServiceInputEvent(bindings, event.data.input.event);
         default:
             return false;
     }
 }
 
-bool ShellHostController::OnUiEvent(const core::events::SystemEvent& ev, void* user) {
-    auto* self = static_cast<ShellHostController*>(user);
-    auto& b = self->b_;
+bool ShellHostController::OnUiEvent(const core::events::SystemEvent& event, void* userCtx) {
+    auto* self = static_cast<ShellHostController*>(userCtx);
+    ShellHostBindings& bindings = self->b_;
     using core::events::SystemEventKind;
 
-    if (b.onSysEventLogged) {
-        b.onSysEventLogged(ev);
+    if (bindings.onSysEventLogged) {
+        bindings.onSysEventLogged(event);
     }
-    IStatusBar* bar = (b.activeBarPtr != nullptr) ? *b.activeBarPtr : nullptr;
-    switch (ev.kind) {
-        case SystemEventKind::SdInserted: {
-            const bool mounted = b.isSdMounted ? b.isSdMounted() : b.bus->State().sdMounted;
-            if (mounted) {
-                if (bar != nullptr) {
-                    bar->SetSdMounted(true);
-                }
-                if (b.onSdMountedUi) {
-                    b.onSdMountedUi();
-                }
-            }
+    IStatusBar* bar = (bindings.activeBarPtr != nullptr) ? *bindings.activeBarPtr : nullptr;
+    switch (event.kind) {
+        case SystemEventKind::SdInserted:
+            HandleSdInsertedUi(bindings, bar);
             break;
-        }
         case SystemEventKind::SdRemoved:
-            if (bar != nullptr) {
-                bar->SetSdMounted(false);
-            }
-            if (b.onSdRemovedUi) {
-                b.onSdRemovedUi();
-            }
+            if (bar != nullptr) bar->SetSdMounted(false);
+            if (bindings.onSdRemovedUi) bindings.onSdRemovedUi();
             break;
         case SystemEventKind::HeadphonesInserted:
-            if (bar != nullptr) {
-                bar->SetHeadphonesConnected(true);
-            }
-            if (b.onHeadphonesChanged) {
-                b.onHeadphonesChanged(true, false);
-            }
+            if (bar != nullptr) bar->SetHeadphonesConnected(true);
+            if (bindings.onHeadphonesChanged) bindings.onHeadphonesChanged(true, false);
             break;
         case SystemEventKind::HeadphonesRemoved:
-            if (bar != nullptr) {
-                bar->SetHeadphonesConnected(false);
-            }
-            if (b.onHeadphonesChanged) {
-                b.onHeadphonesChanged(false, self->lastPausedOnUnplug_);
+            if (bar != nullptr) bar->SetHeadphonesConnected(false);
+            if (bindings.onHeadphonesChanged) {
+                bindings.onHeadphonesChanged(false, self->lastPausedOnUnplug_);
             }
             break;
         case SystemEventKind::ChargingStarted:
-            if (bar != nullptr) {
-                bar->SetBatteryCharging(true);
-            }
-            if (b.onChargingChanged) {
-                b.onChargingChanged(true, b.bus->State().batteryPercent);
+            if (bar != nullptr) bar->SetBatteryCharging(true);
+            if (bindings.onChargingChanged) {
+                bindings.onChargingChanged(true, bindings.bus->State().batteryPercent);
             }
             break;
         case SystemEventKind::ChargingStopped:
-            if (bar != nullptr) {
-                bar->SetBatteryCharging(false);
-            }
-            if (b.onChargingChanged) {
-                b.onChargingChanged(false, b.bus->State().batteryPercent);
+            if (bar != nullptr) bar->SetBatteryCharging(false);
+            if (bindings.onChargingChanged) {
+                bindings.onChargingChanged(false, bindings.bus->State().batteryPercent);
             }
             break;
         case SystemEventKind::BatteryChanged:
-            if (bar != nullptr) {
-                bar->SetBatteryPercent(ev.data.battery.percent);
-            }
-            if (b.onBatteryChanged) {
-                b.onBatteryChanged(ev.data.battery.percent);
-            }
+            if (bar != nullptr) bar->SetBatteryPercent(event.data.battery.percent);
+            if (bindings.onBatteryChanged) bindings.onBatteryChanged(event.data.battery.percent);
             break;
         case SystemEventKind::LowBattery:
-            if (bar != nullptr) {
-                bar->SetBatteryPercent(ev.data.battery.percent);
-            }
-            if (b.onLowBattery) {
-                b.onLowBattery(ev.data.battery.percent);
-            }
+            if (bar != nullptr) bar->SetBatteryPercent(event.data.battery.percent);
+            if (bindings.onLowBattery) bindings.onLowBattery(event.data.battery.percent);
             break;
         default:
             break;

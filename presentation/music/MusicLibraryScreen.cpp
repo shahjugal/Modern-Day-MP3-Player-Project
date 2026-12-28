@@ -3,9 +3,32 @@
 #include <lvgl.h>
 
 namespace player::presentation {
+namespace {
 
-MusicLibraryScreen::MusicLibraryScreen(Theme& theme, MusicViewState& state, MusicCategory category,
-                                       std::string filter, OpenTrackCallback onOpenNowPlaying,
+uint32_t ParseGroupIndexSafe(const std::string& filter) {
+    const std::size_t separator = filter.find(':', 5);
+    if (separator == std::string::npos || separator <= 5U) {
+        return 0U;
+    }
+    uint64_t value = 0U;
+    for (std::size_t charIndex = 5U; charIndex < separator; ++charIndex) {
+        const char ch = filter[charIndex];
+        if (ch < '0' || ch > '9') {
+            return 0U;
+        }
+        value = value * 10U + static_cast<uint64_t>(ch - '0');
+        if (value > 0xFFFFFFFFULL) {
+            return 0xFFFFFFFFU;
+        }
+    }
+    return static_cast<uint32_t>(value);
+}
+
+}  // namespace
+
+MusicLibraryScreen::MusicLibraryScreen(Theme& theme, MusicViewState& state,
+                                       const MusicCategory category, std::string filter,
+                                       OpenTrackCallback onOpenNowPlaying,
                                        OpenSubListCallback onOpenSubList,
                                        MusicPresenter* presenter,
                                        OpenNewPlaylistCallback onNewPlaylist)
@@ -31,8 +54,8 @@ std::string MusicLibraryScreen::Title() const {
 
 void MusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayProfile& profile) {
     profile_ = profile;
-    const SpacingMetrics& s = theme_.Tokens().spacing;
-    lv_obj_set_style_pad_all(root, s.padOuter, LV_PART_MAIN);
+    const SpacingMetrics& spacing = theme_.Tokens().spacing;
+    lv_obj_set_style_pad_all(root, spacing.padOuter, LV_PART_MAIN);
     lv_obj_set_scrollable(root, false);
 
     group_ = lv_group_create();
@@ -40,7 +63,7 @@ void MusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayProfile& p
 
     list_ = std::make_unique<FocusList>(root, theme_, group_);
     PopulateItems();
-    list_->SetActivateCallback([this](std::size_t index) { HandleRowActivated(index); });
+    list_->SetActivateCallback([this](const std::size_t index) { HandleRowActivated(index); });
     list_->FocusIndex(savedFocusIndex_);
 }
 
@@ -59,7 +82,7 @@ std::size_t MusicLibraryScreen::FocusIndex() const {
     return list_ != nullptr ? list_->FocusedIndex() : savedFocusIndex_;
 }
 
-void MusicLibraryScreen::SetFocusIndex(std::size_t index) {
+void MusicLibraryScreen::SetFocusIndex(const std::size_t index) {
     savedFocusIndex_ = index;
     if (list_ != nullptr) {
         list_->FocusIndex(index);
@@ -98,7 +121,6 @@ void MusicLibraryScreen::PopulateItems() {
         lastSdAvailable_ = state_.sdAvailable;
         lastStatusMessage_ = state_.statusMessage;
     }
-
     if (!state_.statusMessage.empty()) {
         items.push_back({LV_SYMBOL_WARNING, state_.statusMessage, ""});
         actions_.push_back(RowAction{RowKind::Info, {}, 0, 0});
@@ -109,53 +131,62 @@ void MusicLibraryScreen::PopulateItems() {
         filter_.empty() &&
         (category_ == MusicCategory::Albums || category_ == MusicCategory::Artists ||
          category_ == MusicCategory::Genres || category_ == MusicCategory::Playlists);
+    const bool isPagedGroupFilter =
+        useDisk && !filter_.empty() && filter_.compare(0, 5, "#grp:") == 0;
 
-    if (useDisk && category_ == MusicCategory::AllSongs && filter_.empty()) {
+    auto appendPagedAllSongs = [&]() {
         const uint32_t total = presenter_->TotalTrackCount();
         if (total > 1U) {
             items.push_back({LV_SYMBOL_SHUFFLE, "Shuffle All", ""});
             actions_.push_back(RowAction{RowKind::Shuffle, {}, 0, 0});
         }
-        for (uint32_t i = 0; i < total; ++i) {
-            TrackInfo t{};
-            if (presenter_->FetchPagedTrackAt(i, t)) {
-                items.push_back(
-                    {LV_SYMBOL_AUDIO, t.title, MusicViewState::FormatDuration(t.durationSec)});
-                actions_.push_back(RowAction{RowKind::Track, {}, i, i});
+        for (uint32_t trackIndex = 0U; trackIndex < total; ++trackIndex) {
+            TrackInfo track{};
+            if (!presenter_->FetchPagedTrackAt(trackIndex, track)) {
+                continue;
             }
+            items.push_back(
+                {LV_SYMBOL_AUDIO, track.title, MusicViewState::FormatDuration(track.durationSec)});
+            actions_.push_back(RowAction{RowKind::Track, {}, trackIndex, trackIndex});
         }
-    } else if (useDisk && showGroups && category_ != MusicCategory::Playlists) {
+    };
+
+    auto appendPagedGroups = [&]() {
         const uint32_t count = presenter_->GroupCount(category_);
-        for (uint32_t i = 0; i < count; ++i) {
-            PagedGroupInfo g{};
-            if (presenter_->FetchPagedGroupAt(category_, i, g)) {
-                items.push_back({LV_SYMBOL_LIST, g.name, LV_SYMBOL_RIGHT});
-                actions_.push_back(RowAction{RowKind::SubGroup,
-                                             "#grp:" + std::to_string(i) + ":" + g.name, 0, 0});
+        for (uint32_t groupIndex = 0U; groupIndex < count; ++groupIndex) {
+            PagedGroupInfo groupInfo{};
+            if (!presenter_->FetchPagedGroupAt(category_, groupIndex, groupInfo)) {
+                continue;
             }
+            items.push_back({LV_SYMBOL_LIST, groupInfo.name, LV_SYMBOL_RIGHT});
+            actions_.push_back(RowAction{
+                RowKind::SubGroup, "#grp:" + std::to_string(groupIndex) + ":" + groupInfo.name, 0,
+                0});
         }
-    } else if (useDisk && !filter_.empty() && filter_.compare(0, 5, "#grp:") == 0) {
-        const std::size_t sep = filter_.find(':', 5);
-        uint32_t grpIdx = 0U;
-        if (sep != std::string::npos) {
-            grpIdx = static_cast<uint32_t>(std::stoul(filter_.substr(5, sep - 5)));
+    };
+
+    auto appendPagedGroupTracks = [&]() {
+        const uint32_t groupIndex = ParseGroupIndexSafe(filter_);
+        PagedGroupInfo groupInfo{};
+        const uint32_t groupCount =
+            presenter_->FetchPagedGroupAt(category_, groupIndex, groupInfo) ? groupInfo.trackCount
+                                                                            : 0U;
+        if (groupCount > 1U) {
+            items.push_back({LV_SYMBOL_SHUFFLE, "Shuffle " + groupInfo.name, ""});
+            actions_.push_back(RowAction{RowKind::Shuffle, filter_, groupIndex, 0});
         }
-        PagedGroupInfo g{};
-        const uint32_t grpCount =
-            presenter_->FetchPagedGroupAt(category_, grpIdx, g) ? g.trackCount : 0U;
-        if (grpCount > 1U) {
-            items.push_back({LV_SYMBOL_SHUFFLE, "Shuffle " + g.name, ""});
-            actions_.push_back(RowAction{RowKind::Shuffle, filter_, grpIdx, 0});
-        }
-        for (uint32_t i = 0; i < grpCount; ++i) {
-            TrackInfo t{};
-            if (presenter_->FetchPagedGroupTrackAt(category_, grpIdx, i, t)) {
-                items.push_back(
-                    {LV_SYMBOL_AUDIO, t.title, MusicViewState::FormatDuration(t.durationSec)});
-                actions_.push_back(RowAction{RowKind::Track, filter_, grpIdx, i});
+        for (uint32_t trackOffset = 0U; trackOffset < groupCount; ++trackOffset) {
+            TrackInfo track{};
+            if (!presenter_->FetchPagedGroupTrackAt(category_, groupIndex, trackOffset, track)) {
+                continue;
             }
+            items.push_back(
+                {LV_SYMBOL_AUDIO, track.title, MusicViewState::FormatDuration(track.durationSec)});
+            actions_.push_back(RowAction{RowKind::Track, filter_, groupIndex, trackOffset});
         }
-    } else {
+    };
+
+    auto appendInMemoryRows = [&]() {
         if (!showGroups) {
             subsetIndices_ = state_.TracksMatching(category_, filter_);
         }
@@ -172,13 +203,22 @@ void MusicLibraryScreen::PopulateItems() {
         } else {
             AppendTrackRows(items, subsetIndices_);
         }
+    };
+
+    if (useDisk && category_ == MusicCategory::AllSongs && filter_.empty()) {
+        appendPagedAllSongs();
+    } else if (useDisk && showGroups && category_ != MusicCategory::Playlists) {
+        appendPagedGroups();
+    } else if (isPagedGroupFilter) {
+        appendPagedGroupTracks();
+    } else {
+        appendInMemoryRows();
     }
 
     if (items.empty()) {
         items.push_back({LV_SYMBOL_FILE, "No tracks found", ""});
         actions_.push_back(RowAction{RowKind::Info, {}, 0, 0});
     }
-
     list_->SetItems(items);
     list_->ApplyProfile(profile_);
 }
@@ -192,11 +232,10 @@ void MusicLibraryScreen::AppendGroupRows(std::vector<FocusListItem>& items) {
     } else if (category_ == MusicCategory::Genres) {
         names = state_.UniqueGenres();
     } else if (category_ == MusicCategory::Playlists) {
-        for (const auto& pl : state_.playlists) {
-            names.push_back(pl.name);
+        for (const auto& playlist : state_.playlists) {
+            names.push_back(playlist.name);
         }
     }
-
     for (const std::string& name : names) {
         items.push_back({LV_SYMBOL_LIST, name, LV_SYMBOL_RIGHT});
         actions_.push_back(RowAction{RowKind::SubGroup, name, 0, 0});
@@ -205,46 +244,27 @@ void MusicLibraryScreen::AppendGroupRows(std::vector<FocusListItem>& items) {
 
 void MusicLibraryScreen::AppendTrackRows(std::vector<FocusListItem>& items,
                                          const std::vector<std::size_t>& indices) {
-    for (std::size_t pos = 0; pos < indices.size(); ++pos) {
-        const std::size_t idx = indices[pos];
-        if (idx >= state_.tracks.size()) {
+    for (std::size_t listPos = 0U; listPos < indices.size(); ++listPos) {
+        const std::size_t trackIndex = indices[listPos];
+        if (trackIndex >= state_.tracks.size()) {
             continue;
         }
-        const TrackInfo& t = state_.tracks[idx];
-        items.push_back({LV_SYMBOL_AUDIO, t.title, MusicViewState::FormatDuration(t.durationSec)});
-        actions_.push_back(RowAction{RowKind::Track, {}, idx, pos});
+        const TrackInfo& track = state_.tracks[trackIndex];
+        items.push_back(
+            {LV_SYMBOL_AUDIO, track.title, MusicViewState::FormatDuration(track.durationSec)});
+        actions_.push_back(RowAction{RowKind::Track, {}, trackIndex, listPos});
     }
 }
 
-void MusicLibraryScreen::HandleRowActivated(std::size_t index) {
+void MusicLibraryScreen::HandleRowActivated(const std::size_t index) {
     if (index >= actions_.size()) {
         return;
     }
     const RowAction& action = actions_[index];
     savedFocusIndex_ = index;
-
     if (action.kind == RowKind::Info) {
         return;
     }
-
-    if (action.kind == RowKind::Shuffle) {
-        if (presenter_ != nullptr && presenter_->UseDiskIndex() &&
-            action.filter.compare(0, 5, "#grp:") == 0) {
-            presenter_->PlayPagedGroupTrackAt(category_, static_cast<uint32_t>(action.trackIndex),
-                                              0U, /*shuffleNow=*/true);
-        } else if (presenter_ != nullptr && !subsetIndices_.empty()) {
-            presenter_->PlaySubset(subsetIndices_, 0, true);
-        } else if (presenter_ != nullptr) {
-            presenter_->ShuffleAll();
-        } else {
-            state_.ShuffleAll();
-        }
-        if (onOpenNowPlaying_) {
-            onOpenNowPlaying_();
-        }
-        return;
-    }
-
     if (action.kind == RowKind::NewPlaylist) {
         if (presenter_ != nullptr && onNewPlaylist_) {
             onNewPlaylist_();
@@ -255,16 +275,30 @@ void MusicLibraryScreen::HandleRowActivated(std::size_t index) {
         list_->FocusIndex(1);
         return;
     }
-
     if (action.kind == RowKind::SubGroup) {
         if (onOpenSubList_) {
             onOpenSubList_(action.filter);
         }
         return;
     }
-
-    if (presenter_ != nullptr && presenter_->UseDiskIndex() &&
-        action.filter.compare(0, 5, "#grp:") == 0) {
+    const bool isPagedGroup =
+        presenter_ != nullptr && presenter_->UseDiskIndex() &&
+        action.filter.compare(0, 5, "#grp:") == 0;
+    if (action.kind == RowKind::Shuffle) {
+        if (isPagedGroup) {
+            presenter_->PlayPagedGroupTrackAt(category_, static_cast<uint32_t>(action.trackIndex),
+                                              0U, /*shuffleNow=*/true);
+        } else if (presenter_ != nullptr && !subsetIndices_.empty()) {
+            presenter_->PlaySubset(subsetIndices_, 0, true);
+        } else if (presenter_ != nullptr) {
+            presenter_->ShuffleAll();
+        } else {
+            state_.ShuffleAll();
+        }
+        if (onOpenNowPlaying_) onOpenNowPlaying_();
+        return;
+    }
+    if (isPagedGroup) {
         presenter_->PlayPagedGroupTrackAt(category_, static_cast<uint32_t>(action.trackIndex),
                                           static_cast<uint32_t>(action.subsetPos), false);
     } else if (presenter_ != nullptr && presenter_->UseDiskIndex() &&
@@ -275,9 +309,7 @@ void MusicLibraryScreen::HandleRowActivated(std::size_t index) {
     } else {
         state_.SelectTrack(action.trackIndex);
     }
-    if (onOpenNowPlaying_) {
-        onOpenNowPlaying_();
-    }
+    if (onOpenNowPlaying_) onOpenNowPlaying_();
 }
 
 }  // namespace player::presentation
