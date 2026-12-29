@@ -24,17 +24,17 @@ Offline portable **music & workout player** written in **C++17** with **LVGL v9.
 
 ### Modern Theme (Dark & Light)
 
-| Now Playing (Animated GIF Backdrop) | Home (Live Rest Pill) | Workout Hub |
+| Now Playing (Animated GIF Backdrop) | All Songs | Home (Live Rest Pill) |
 | :---: | :---: | :---: |
-| ![Modern Now Playing GIF](docs/images/qvga/modern_now_playing_gif.gif) | ![Modern Home](docs/images/qvga/modern_home_live_pill.png) | ![Workout Hub](docs/images/qvga/modern_workout_hub.png) |
+| ![Modern Now Playing GIF](docs/images/qvga/modern_now_playing_gif.gif) | ![All Songs](docs/images/qvga/modern_song_list.png) | ![Modern Home](docs/images/qvga/modern_home_live_pill.png) |
 
-| Active Workout (Dark) | Active Workout (Light) | Exercise Library |
+| Workout Hub | Active Workout (Dark) | Active Workout (Light) |
 | :---: | :---: | :---: |
-| ![Active Workout Dark](docs/images/qvga/modern_workout_active.png) | ![Active Workout Light](docs/images/qvga/modern_workout_active_light.png) | ![Exercise Library](docs/images/qvga/modern_bodyparts.png) |
+| ![Workout Hub](docs/images/qvga/modern_workout_hub.png) | ![Active Workout Dark](docs/images/qvga/modern_workout_active.png) | ![Active Workout Light](docs/images/qvga/modern_workout_active_light.png) |
 
-| Session Detail |
-| :---: |
-| ![Session Detail](docs/images/qvga/modern_history_detail.png) |
+| Exercise Library | Session Detail |
+| :---: | :---: |
+| ![Exercise Library](docs/images/qvga/modern_bodyparts.png) | ![Session Detail](docs/images/qvga/modern_history_detail.png) |
 
 ### Classic Theme (Low-Power Fallback)
 
