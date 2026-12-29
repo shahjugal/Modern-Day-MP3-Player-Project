@@ -24,9 +24,9 @@ Offline portable **music & workout player** written in **C++17** with **LVGL v9.
 
 ### Modern Theme (Dark & Light)
 
-| Now Playing (GIF Backdrop) | Home (Live Rest Pill) | Workout Hub |
+| Now Playing (Animated GIF Backdrop) | Home (Live Rest Pill) | Workout Hub |
 | :---: | :---: | :---: |
-| ![Modern Now Playing GIF](docs/images/qvga/modern_now_playing_gif.png) | ![Modern Home](docs/images/qvga/modern_home_live_pill.png) | ![Workout Hub](docs/images/qvga/modern_workout_hub.png) |
+| ![Modern Now Playing GIF](docs/images/qvga/modern_now_playing_gif.gif) | ![Modern Home](docs/images/qvga/modern_home_live_pill.png) | ![Workout Hub](docs/images/qvga/modern_workout_hub.png) |
 
 | Active Workout (Dark) | Active Workout (Light) | Exercise Library |
 | :---: | :---: | :---: |
