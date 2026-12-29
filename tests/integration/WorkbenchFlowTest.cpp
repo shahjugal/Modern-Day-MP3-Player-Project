@@ -40,7 +40,9 @@
 #include "apps/MusicAppModule.hpp"
 #include "apps/SettingsAppModule.hpp"
 #include "apps/WorkoutAppModule.hpp"
+#include "shell/AppHost.hpp"
 #include "shell/AppRegistry.hpp"
+#include "shell/ShellHostController.hpp"
 #include "shell/SystemSlotProviders.hpp"
 #include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchHomeScreen.hpp"
@@ -1908,6 +1910,22 @@ public:
     void HandlePrev() override { ++prevCount; }
     void HandleSeekRelativeMs(int64_t deltaMs) override { lastSeekMs = deltaMs; }
 
+    bool OnAudioRouteLost(bool pauseIfPlaying) override {
+        ++routeLostCount;
+        lastPauseOnUnplug = pauseIfPlaying;
+        if (pauseIfPlaying && playing_) {
+            playing_ = false;
+            return true;
+        }
+        return false;
+    }
+    void OnAudioRouteRestored(bool autoPlay) override {
+        ++routeRestoredCount;
+        lastAutoPlay = autoPlay;
+    }
+    void OnStorageMounted() override { ++storageMountedCount; }
+    void OnStorageRemoved() override { ++storageRemovedCount; }
+
     const char* id_;
     bool active_ = true;
     bool playing_ = false;
@@ -1915,6 +1933,32 @@ public:
     int nextCount = 0;
     int prevCount = 0;
     int64_t lastSeekMs = 0;
+    int routeLostCount = 0;
+    int routeRestoredCount = 0;
+    int storageMountedCount = 0;
+    int storageRemovedCount = 0;
+    bool lastPauseOnUnplug = false;
+    bool lastAutoPlay = false;
+};
+
+class DummyAppHost final : public IAppHost {
+public:
+    explicit DummyAppHost(const AppRegistry& reg, core::UiStyle style) : reg_(reg), style_(style) {}
+    core::UiStyle CurrentStyle() const override { return style_; }
+    void Push(std::unique_ptr<IScreen>) override { ++pushCount; }
+    void Pop() override { ++popCount; }
+    void ReplaceTop(std::unique_ptr<IScreen>) override { ++replaceCount; }
+    void LaunchApp(const char* appId) override {
+        lastLaunchedId = (appId != nullptr) ? appId : "";
+        reg_.LaunchApp(appId, *this);
+    }
+
+    const AppRegistry& reg_;
+    core::UiStyle style_ = core::UiStyle::Modern;
+    int pushCount = 0;
+    int popCount = 0;
+    int replaceCount = 0;
+    std::string lastLaunchedId;
 };
 
 class DummyAppModule final : public IAppModule {
@@ -1926,6 +1970,14 @@ public:
     std::unique_ptr<IScreen> MakeRootScreen(core::UiStyle, std::function<void()>) override {
         return nullptr;
     }
+    void Launch(IAppHost& host) override {
+        ++launchCount;
+        lastLaunchStyle = host.CurrentStyle();
+        IAppModule::Launch(host);
+    }
+
+    int launchCount = 0;
+    core::UiStyle lastLaunchStyle = core::UiStyle::Classic;
 
 private:
     AppTileDescriptor desc_;
@@ -1995,6 +2047,74 @@ TEST(WorkbenchFlowTest, AppRegistryMediaSessionRouterAndSlotPlanContracts) {
     EXPECT_EQ(router.ActiveSession(), &music);
     EXPECT_TRUE(router.Dispatch(platform::InputEvent::NextLong, 7000));
     EXPECT_EQ(music.lastSeekMs, 7000);
+
+    // AppRegistry::LaunchApp routes through IAppHost without concrete app types.
+    DummyAppHost host(reg, core::UiStyle::Modern);
+    EXPECT_FALSE(reg.LaunchApp("missing", host));
+    EXPECT_TRUE(reg.LaunchApp("doom", host));
+    EXPECT_EQ(doom.launchCount, 1);
+    EXPECT_EQ(doom.lastLaunchStyle, core::UiStyle::Modern);
+
+    // ShellHostController routes audio-route, SD, and volume/display callbacks via contracts only.
+    HeadlessHarness h(320, 240);
+    core::SettingsManager sm(h.internal);
+    core::UserSettings cfg = sm.Get();
+    cfg.music_pause_on_unplug = true;
+    cfg.music_autoplay_on_headphones = true;
+    sm.Update(cfg);
+    core::events::SystemBus bus;
+    music.playing_ = true;
+
+    bool lastPausedFlag = false;
+    bool lastDisplayFlag = true;
+    uint8_t lastExternalVol = 0U;
+    ShellHostController controller;
+    ShellHostBindings bindings{};
+    bindings.bus = &bus;
+    bindings.app = &h.app;
+    bindings.power = &h.power;
+    bindings.settings = &sm;
+    bindings.mediaRouter = &router;
+    bindings.handleInputEvents = true;
+    bindings.isSdMounted = []() { return true; };
+    bindings.onHeadphonesChanged = [&](bool connected, bool pausedOnUnplug) {
+        if (!connected) {
+            lastPausedFlag = pausedOnUnplug;
+        }
+    };
+    bindings.onDisplayAwakeChanged = [&](bool awake) { lastDisplayFlag = awake; };
+    bindings.onExternalVolumeChanged = [&](uint8_t vol) { lastExternalVol = vol; };
+    controller.Attach(std::move(bindings));
+
+    using namespace core::events;
+    bus.PublishImmediate(SystemEvent::MakeSimple(SystemEventKind::HeadphonesRemoved,
+                                                 EventSeverity::Info, 10U));
+    EXPECT_EQ(music.routeLostCount, 1);
+    EXPECT_TRUE(lastPausedFlag);
+    EXPECT_FALSE(music.playing_);
+
+    bus.PublishImmediate(SystemEvent::MakeSimple(SystemEventKind::HeadphonesInserted,
+                                                 EventSeverity::Info, 20U));
+    EXPECT_EQ(music.routeRestoredCount, 1);
+    EXPECT_TRUE(music.lastAutoPlay);
+
+    bus.PublishImmediate(
+        SystemEvent::MakeSimple(SystemEventKind::SdInserted, EventSeverity::Info, 30U));
+    bus.PublishImmediate(
+        SystemEvent::MakeSimple(SystemEventKind::SdRemoved, EventSeverity::Info, 40U));
+    EXPECT_EQ(music.storageMountedCount, 1);
+    EXPECT_EQ(music.storageRemovedCount, 1);
+
+    SystemEvent volEv = SystemEvent::MakeSimple(SystemEventKind::Input, EventSeverity::Info, 50U);
+    volEv.data.input.event = platform::InputEvent::VolUp;
+    bus.PublishImmediate(volEv);
+    EXPECT_GT(lastExternalVol, 0U);
+
+    SystemEvent pwrEv = SystemEvent::MakeSimple(SystemEventKind::Input, EventSeverity::Info, 60U);
+    pwrEv.data.input.event = platform::InputEvent::PowerShort;
+    bus.PublishImmediate(pwrEv);
+    EXPECT_FALSE(lastDisplayFlag);
+    controller.Detach();
 
     // MusicViewState::TotalTrackCount covers both live paged mode and seeded tests.
     MusicViewState seeded = MusicViewState::CreateSeeded();

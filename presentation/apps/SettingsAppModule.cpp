@@ -2,6 +2,8 @@
 
 #include <lvgl.h>
 
+#include "workbench/UiScreenFactory.hpp"
+
 namespace player::presentation {
 
 SettingsAppModule::SettingsAppModule(UiFactoryContext& uiCtx)

@@ -3,7 +3,44 @@
 #include <algorithm>
 #include <cstring>
 
+#include "common/navigation/Navigator.hpp"
+#include "shell/AppHost.hpp"
+
 namespace player::presentation {
+
+void IAppModule::Launch(IAppHost& host) {
+    if (auto screen = MakeRootScreen(host.CurrentStyle(), [&host]() { host.Pop(); })) {
+        host.Push(std::move(screen));
+    }
+}
+
+NavigatorAppHost::NavigatorAppHost(Navigator& navigator, const AppRegistry& registry,
+                                   std::function<core::UiStyle()> styleGetter)
+    : navigator_(navigator), registry_(registry), styleGetter_(std::move(styleGetter)) {}
+
+core::UiStyle NavigatorAppHost::CurrentStyle() const {
+    return styleGetter_ ? styleGetter_() : core::UiStyle::Classic;
+}
+
+void NavigatorAppHost::Push(std::unique_ptr<IScreen> screen) {
+    if (screen != nullptr) {
+        navigator_.QueuePush(std::move(screen));
+    }
+}
+
+void NavigatorAppHost::Pop() {
+    navigator_.QueuePop();
+}
+
+void NavigatorAppHost::ReplaceTop(std::unique_ptr<IScreen> screen) {
+    if (screen != nullptr) {
+        navigator_.QueueReplaceTop(std::move(screen));
+    }
+}
+
+void NavigatorAppHost::LaunchApp(const char* appId) {
+    registry_.LaunchApp(appId, *this);
+}
 
 bool AppRegistry::RegisterSlotProviderInternal(IHomeSlotProvider* provider) {
     if (provider == nullptr) {
@@ -46,6 +83,15 @@ IAppModule* AppRegistry::FindModuleById(const char* id) const {
         }
     }
     return nullptr;
+}
+
+bool AppRegistry::LaunchApp(const char* id, IAppHost& host) const {
+    IAppModule* mod = FindModuleById(id);
+    if (mod == nullptr) {
+        return false;
+    }
+    mod->Launch(host);
+    return true;
 }
 
 IHomeSlotProvider* AppRegistry::FindSlotProviderById(const char* id) const {
@@ -118,6 +164,30 @@ bool MediaSessionRouter::Dispatch(platform::InputEvent event, int64_t seekStepMs
             return true;
         default:
             return false;
+    }
+}
+
+bool MediaSessionRouter::NotifyAudioRouteLost(const bool pauseIfPlaying) {
+    IMediaSession* target = ActiveSession();
+    return (target != nullptr) ? target->OnAudioRouteLost(pauseIfPlaying) : false;
+}
+
+void MediaSessionRouter::NotifyAudioRouteRestored(const bool autoPlay) {
+    IMediaSession* target = ActiveSession();
+    if (target != nullptr) {
+        target->OnAudioRouteRestored(autoPlay);
+    }
+}
+
+void MediaSessionRouter::NotifyStorageMounted() {
+    if (IMediaSession* target = ActiveSession()) {
+        target->OnStorageMounted();
+    }
+}
+
+void MediaSessionRouter::NotifyStorageRemoved() {
+    if (IMediaSession* target = ActiveSession()) {
+        target->OnStorageRemoved();
     }
 }
 

@@ -25,7 +25,7 @@ struct FwBusFlags {
 
 inline void AttachFirmwareShellHost(
     presentation::ShellHostController& shellHost, FirmwareContext* ctx, core::App& app,
-    presentation::MusicPresenter& musicPresenter, presentation::MusicViewState& musicState,
+    presentation::MusicViewState& musicState,
     presentation::MediaSessionRouter& mediaRouter,
     presentation::SettingsPresenter& settingsPresenter, presentation::IStatusBar*& activeBar,
     presentation::WorkbenchStatusBar& wbBar, presentation::StatusBar& classicBar,
@@ -36,12 +36,15 @@ inline void AttachFirmwareShellHost(
     hostBindings.app = &app;
     hostBindings.power = &ctx->power;
     hostBindings.settings = ctx->settingsManager.get();
-    hostBindings.musicPresenter = &musicPresenter;
-    hostBindings.musicState = &musicState;
     hostBindings.mediaRouter = &mediaRouter;
-    hostBindings.settingsPresenter = &settingsPresenter;
     hostBindings.activeBarPtr = &activeBar;
     hostBindings.handleInputEvents = true;
+    hostBindings.onExternalVolumeChanged = [&settingsPresenter](const uint8_t nextVol) {
+        settingsPresenter.OnExternalVolumeChanged(nextVol);
+    };
+    hostBindings.onDisplayAwakeChanged = [&musicState](const bool awake) {
+        musicState.displayAwake = awake;
+    };
     hostBindings.isSdMounted = [ctx]() { return ctx->sdStorage.IsMounted(); };
     hostBindings.onBeforeSdUnmount = [ctx, &busCtx]() {
         ctx->playback->HandleStorageRemoved();

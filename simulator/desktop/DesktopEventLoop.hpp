@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "DesktopInputPolicy.hpp"
 #include "DesktopShellHelpers.hpp"
 #include "WindowsClock.hpp"
@@ -19,6 +21,7 @@
 #include "common/navigation/Navigator.hpp"
 #include "core/App.hpp"
 #include "settings/SettingsPresenter.hpp"
+#include "shell/AppHost.hpp"
 #include "shell/AppRegistry.hpp"
 #include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchLoadingOverlay.hpp"
@@ -43,6 +46,10 @@ void RunEventLoop(platform::WindowsClock& clock, platform::WindowsDisplay& displ
                   presentation::Navigator& navigator, LiveStates& states,
                   SimDeviceState& simDevice, presentation::UiFactoryContext& uiCtx,
                   PendingUiTasks& pending, const presentation::AppRegistry& appRegistry,
+                  presentation::IAppHost& appHost, presentation::MediaSessionRouter& mediaRouter,
+                  std::function<void()> onOpenNowPlaying,
+                  std::function<void()> onShuffleSongs,
+                  std::function<void(uint8_t)> onExternalVolumeChanged,
                   HomeTelemetryCache& telemetryCache);
 
 }  // namespace player::desktop

@@ -33,6 +33,7 @@
 #include "music/MusicViewState.hpp"
 #include "settings/SettingsPresenter.hpp"
 #include "settings/SettingsViewState.hpp"
+#include "shell/AppHost.hpp"
 #include "shell/AppRegistry.hpp"
 #include "shell/ShellHostController.hpp"
 #include "shell/SystemSlotProviders.hpp"
@@ -46,7 +47,6 @@
 #include "workbench/WorkbenchToast.hpp"
 #include "workbench/WorkbenchUiFeedback.hpp"
 #include "workbench/WorkbenchVolumeHud.hpp"
-#include "workbench/workout/WorkbenchWorkoutScreens.hpp"
 #include "workout/WorkoutViewState.hpp"
 
 namespace player::firmware {
@@ -158,7 +158,7 @@ void UiTask(void* arg) {
     }
     musicState.displayAwake = ctx->power.IsDisplayOn();
     wbBar.SetDisplayAwake(ctx->power.IsDisplayOn());
-    SyncWorkoutPrefsFromSettings(loaded, *ctx->workoutService);
+    WorkoutAppModule::SyncPrefsFromSettings(loaded, *ctx->workoutService);
 
     bool useModern = (loaded.ui_style == core::UiStyle::Modern) &&
                      !ctx->bootDiag.safeModeRecommended;
@@ -219,55 +219,6 @@ void UiTask(void* arg) {
                                                   requestedUiStyle, &FormatClockText);
     settingsPresenter.SetObserver(&fwSettingsObserver);
 
-    auto openNowPlaying = [&]() { OpenFirmwareNowPlaying(navigator, uiCtx); };
-    std::function<void(MusicCategory, const std::string&)> openMusicCategory;
-    openMusicCategory = [&](MusicCategory cat, const std::string& filter) {
-        navigator.QueuePush(UiScreenFactory::MakeMusicLibrary(
-            uiCtx, cat, filter, openNowPlaying,
-            [&openMusicCategory, cat](const std::string& sub) { openMusicCategory(cat, sub); },
-            [&]() {
-                navigator.QueuePush(
-                    UiScreenFactory::MakePlaylistPicker(uiCtx, [&]() { navigator.QueuePop(); }));
-            },
-            [&]() { navigator.QueuePop(); }));
-    };
-    auto openAppById = [&](const char* appId) {
-        OpenFirmwareAppById(appId, registry, navigator, uiCtx);
-    };
-    auto openWorkoutRoute = [&](WorkoutRoute route, bool pickForActive) {
-        OpenFirmwareWorkoutRoute(route, pickForActive, ctx, navigator, uiCtx, registry, kTag);
-    };
-
-    MusicModuleCallbacks musicCbs{};
-    musicCbs.onOpenNowPlaying = openNowPlaying;
-    musicCbs.onShuffleSongs = [&]() {
-        musicPresenter.ShuffleAll();
-        openNowPlaying();
-    };
-    musicCbs.onMenuAction = [&](MusicMenuAction action) {
-        switch (action) {
-            case MusicMenuAction::NowPlaying: openNowPlaying(); return;
-            case MusicMenuAction::Albums: openMusicCategory(MusicCategory::Albums, {}); return;
-            case MusicMenuAction::Artists: openMusicCategory(MusicCategory::Artists, {}); return;
-            case MusicMenuAction::Genres: openMusicCategory(MusicCategory::Genres, {}); return;
-            case MusicMenuAction::AllSongs: openMusicCategory(MusicCategory::AllSongs, {}); return;
-            case MusicMenuAction::RecentlyPlayed:
-                openMusicCategory(MusicCategory::RecentlyPlayed, {});
-                return;
-            case MusicMenuAction::Playlists: openMusicCategory(MusicCategory::Playlists, {}); return;
-            case MusicMenuAction::ShuffleAll:
-                musicPresenter.ShuffleAll();
-                openNowPlaying();
-                return;
-            case MusicMenuAction::RescanLibrary:
-                musicPresenter.RescanLibrary();
-                return;
-        }
-    };
-    WorkoutModuleCallbacks workoutCbs{};
-    workoutCbs.onOpenWorkout = [&]() { openAppById("workout"); };
-    workoutCbs.onNavigate = [&](WorkoutRoute route) { openWorkoutRoute(route, false); };
-
     auto runWorkoutExport = [ctx, &toast](bool csv) {
         const auto nowUtc = MakeUtcWallClock();
         const uint64_t stamp = nowUtc.hasWallClock ? nowUtc.epochSecUtc : 0U;
@@ -286,12 +237,9 @@ void UiTask(void* arg) {
     };
     uiCtx.onExportWorkoutJson = [runWorkoutExport]() { runWorkoutExport(false); };
     uiCtx.onExportWorkoutCsv = [runWorkoutExport]() { runWorkoutExport(true); };
-    uiCtx.onOpenWorkoutImport = [&openWorkoutRoute]() {
-        openWorkoutRoute(WorkoutRoute::Transfer, false);
-    };
 
-    MusicAppModule musicModule(uiCtx, std::move(musicCbs));
-    WorkoutAppModule workoutModule(uiCtx, std::move(workoutCbs), ctx->workoutService.get(),
+    MusicAppModule musicModule(uiCtx);
+    WorkoutAppModule workoutModule(uiCtx, {}, ctx->workoutService.get(),
                                    ctx->workoutTransfer.get());
     SettingsAppModule settingsModule(uiCtx);
     SystemSlotProviders systemProviders(wbTheme);
@@ -303,13 +251,15 @@ void UiTask(void* arg) {
     }
     mediaRouter.RegisterDefault(musicModule.MediaSession());
 
+    NavigatorAppHost appHost(navigator, registry, [&uiCtx]() { return uiCtx.style; });
+    musicModule.AttachHost(&appHost);
+    workoutModule.AttachHost(&appHost);
+    uiCtx.onOpenWorkoutImport = [&workoutModule]() { workoutModule.OpenTransfer(); };
+
     WorkbenchHomeCallbacks homeCbs{};
-    homeCbs.onSelectApp = openAppById;
-    homeCbs.onSelectEntry = [&](core::ShellEntry entry) {
-        const char* id = (entry == core::ShellEntry::Music)
-                             ? "music"
-                             : ((entry == core::ShellEntry::Workout) ? "workout" : "settings");
-        openAppById(id);
+    homeCbs.onSelectApp = [&appHost](const char* appId) { appHost.LaunchApp(appId); };
+    homeCbs.onSelectEntry = [&appHost](core::ShellEntry entry) {
+        appHost.LaunchApp(ShellEntryToAppId(entry));
     };
 #if PLAYER_BOARD_PROFILE_QEMU
     navigator.SetNavigationLogCallback(
@@ -320,19 +270,12 @@ void UiTask(void* arg) {
 #endif
     FwBusFlags busCtx{};
     ShellHostController shellHost;
-    AttachFirmwareShellHost(shellHost, ctx, app, musicPresenter, musicState, mediaRouter,
+    AttachFirmwareShellHost(shellHost, ctx, app, musicState, mediaRouter,
                             settingsPresenter, activeBar, wbBar, classicBar, volHud, busCtx, kTag);
 
     navigator.SetInputInterceptCallback([](InputEvent) -> bool { return false; });
-    homeCbs.onOpenNowPlaying = [&]() {
-        navigator.QueuePush(UiScreenFactory::MakeNowPlaying(
-            uiCtx, [&]() { navigator.QueuePush(UiScreenFactory::MakeQueueAndRate(uiCtx)); },
-            [&navigator]() { navigator.QueuePop(); }));
-    };
-    homeCbs.onShuffleSongs = [&]() {
-        musicPresenter.ShuffleAll();
-        homeCbs.onOpenNowPlaying();
-    };
+    homeCbs.onOpenNowPlaying = [&musicModule]() { musicModule.OpenNowPlaying(); };
+    homeCbs.onShuffleSongs = [&musicModule]() { musicModule.ShuffleAndOpenNowPlaying(); };
     homeCbs.onGetSlotProviderId = [ctx](HomeSlotKey key) {
         return GetConfiguredSlotId(ctx->settingsManager->Get(), key);
     };

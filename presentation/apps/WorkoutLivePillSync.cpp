@@ -311,11 +311,7 @@ void WorkoutLivePillInstance::SetAllControlsClickable(const bool clickable) {
 }
 
 int16_t WorkoutLivePillInstance::EffectiveTzOffsetMin() const {
-    if (settings_.clockTimezone == core::ClockTimezone::Local && getLocalTzOffset_) {
-        return static_cast<int16_t>(getLocalTzOffset_() + settings_.clockManualOffsetMin);
-    }
-    return static_cast<int16_t>(core::ClockTimezoneOffsetMinutes(settings_.clockTimezone) +
-                                settings_.clockManualOffsetMin);
+    return getEffectiveTzOffsetMin_ ? getEffectiveTzOffsetMin_() : 0;
 }
 
 uint16_t WorkoutLivePillInstance::CurrentRestStep() const {

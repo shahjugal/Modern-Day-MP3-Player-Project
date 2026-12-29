@@ -8,6 +8,7 @@
 
 #include "apps/WorkoutAppModule.hpp"
 #include "apps/WorkoutSlotUiHelpers.hpp"
+#include "workbench/WorkbenchTheme.hpp"
 
 namespace player::presentation::workout_slot {
 
@@ -16,8 +17,7 @@ public:
     enum class Mode : uint8_t { Idle, Active, Rest };
 
     WorkoutLivePillInstance(lv_obj_t* parent, WorkbenchTheme& theme,
-                            const SettingsViewState& settings,
-                            const std::function<int16_t()>& getLocalTzOffset,
+                            std::function<int16_t()> getEffectiveTzOffsetMin,
                             core::WorkoutService* svc, WorkoutModuleCallbacks& callbacks,
                             HomeSlotSize size, const HomeSlotRenderContext& ctx);
     ~WorkoutLivePillInstance() override;
@@ -35,8 +35,7 @@ private:
     void ApplyMode(Mode next, bool force);
 
     WorkbenchTheme& theme_;
-    const SettingsViewState& settings_;
-    std::function<int16_t()> getLocalTzOffset_;
+    std::function<int16_t()> getEffectiveTzOffsetMin_;
     core::WorkoutService* svc_ = nullptr;
     WorkoutModuleCallbacks& callbacks_;
     HomeSlotSize size_;

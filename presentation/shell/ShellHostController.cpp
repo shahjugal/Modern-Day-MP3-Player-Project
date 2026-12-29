@@ -14,8 +14,8 @@ bool HandleVolumeInput(ShellHostBindings& bindings, const platform::InputEvent i
     const VolumeStepResult result = ComputeAdjustedVolume(
         bindings.app->State().volumePercent, inputEvent, cfg.volume_step, cfg.max_volume_cap);
     bindings.app->SetVolume(result.nextPercent);
-    if (bindings.settingsPresenter != nullptr) {
-        bindings.settingsPresenter->OnExternalVolumeChanged(result.nextPercent);
+    if (bindings.onExternalVolumeChanged) {
+        bindings.onExternalVolumeChanged(result.nextPercent);
     }
     if (bindings.onVolumeChanged) {
         bindings.onVolumeChanged(result.nextPercent, result.atLimit);
@@ -65,8 +65,8 @@ bool HandleSafetyInputEvent(ShellHostBindings& bindings, const platform::InputEv
         if (bindings.app != nullptr) {
             bindings.app->SetDisplayOn(displayOn);
         }
-        if (bindings.musicState != nullptr) {
-            bindings.musicState->displayAwake = displayOn;
+        if (bindings.onDisplayAwakeChanged) {
+            bindings.onDisplayAwakeChanged(displayOn);
         }
         bindings.bus->SetDisplayAwake(displayOn);
         if (bindings.onPowerToggled) {
@@ -93,7 +93,8 @@ bool HandleSafetyInputEvent(ShellHostBindings& bindings, const platform::InputEv
 }
 
 void HandleSdInsertedUi(ShellHostBindings& bindings, IStatusBar* bar) {
-    const bool mounted = bindings.isSdMounted ? bindings.isSdMounted() : bindings.bus->State().sdMounted;
+    const bool mounted =
+        bindings.isSdMounted ? bindings.isSdMounted() : bindings.bus->State().sdMounted;
     if (!mounted) {
         return;
     }
@@ -108,43 +109,18 @@ void HandleSdInsertedUi(ShellHostBindings& bindings, IStatusBar* bar) {
 void HandleHeadphoneServicePolicy(const bool connected, const ShellHostBindings& bindings,
                                   bool& outPausedOnUnplug) {
     outPausedOnUnplug = false;
-    if (bindings.settings == nullptr || bindings.musicPresenter == nullptr ||
-        bindings.musicState == nullptr) {
+    if (bindings.settings == nullptr || bindings.mediaRouter == nullptr) {
         return;
     }
-    const bool paused = ApplyHeadphonePlugPolicy(connected, bindings.settings->Get(),
-                                                 *bindings.musicPresenter, *bindings.musicState);
+    const auto& cfg = bindings.settings->Get();
     if (!connected) {
-        outPausedOnUnplug = paused;
-    }
-}
-
-void StartPlaybackFromStopped(MusicPresenter& musicPresenter, const MusicViewState& musicState) {
-    if (musicPresenter.TotalTrackCount() == 0U) {
+        outPausedOnUnplug = bindings.mediaRouter->NotifyAudioRouteLost(cfg.music_pause_on_unplug);
         return;
     }
-    if (musicState.isPagedLibrary) {
-        musicPresenter.PlayPagedTrackAt(0U);
-        return;
-    }
-    musicPresenter.PlaySubset({0}, 0, /*shuffleNow=*/false);
+    bindings.mediaRouter->NotifyAudioRouteRestored(cfg.music_autoplay_on_headphones);
 }
 
 }  // namespace
-
-void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
-                                  core::WorkoutService& workoutService) {
-    core::WorkoutPrefs prefs{};
-    prefs.defaultRestSec = cfg.workout_rest_seconds;
-    prefs.restAdjustStepSec = cfg.workout_rest_adjust_step_sec;
-    prefs.useMetricUnits = cfg.workout_unit_metric;
-    prefs.preferCsvExport = (cfg.workout_export_format == core::WorkoutExportFormat::Csv);
-    prefs.autoStartRest = cfg.workout_auto_start_rest;
-    prefs.restCuesEnabled = cfg.workout_rest_cues_enabled;
-    prefs.weightStepKgX10 = cfg.workout_weight_step_kg_x10;
-    prefs.weightStepLbX10 = cfg.workout_weight_step_lb_x10;
-    workoutService.SetPrefs(prefs);
-}
 
 VolumeStepResult ComputeAdjustedVolume(const uint8_t currentPercent,
                                        const platform::InputEvent inputEvent,
@@ -184,28 +160,6 @@ std::string FormatShellClockText(const int64_t epochSecUtc, const core::UserSett
 #endif
     return core::FormatClockFromHm(static_cast<uint8_t>(utcTm.tm_hour),
                                    static_cast<uint8_t>(utcTm.tm_min), cfg.clock_24h);
-}
-
-bool ApplyHeadphonePlugPolicy(const bool connected, const core::UserSettings& cfg,
-                              MusicPresenter& musicPresenter, const MusicViewState& musicState) {
-    if (!connected) {
-        const bool isPlaying = musicPresenter.PlaybackState() == core::PlaybackState::Playing;
-        if (cfg.music_pause_on_unplug && isPlaying) {
-            musicPresenter.TogglePlayPause();
-            return true;
-        }
-        return false;
-    }
-    if (!cfg.music_autoplay_on_headphones) {
-        return false;
-    }
-    const core::PlaybackState playbackState = musicPresenter.PlaybackState();
-    if (playbackState == core::PlaybackState::Paused) {
-        musicPresenter.TogglePlayPause();
-    } else if (playbackState == core::PlaybackState::Stopped) {
-        StartPlaybackFromStopped(musicPresenter, musicState);
-    }
-    return false;
 }
 
 void SyncStatusBarFromSystemState(const core::events::SystemStateSnapshot& snapshot,
@@ -281,14 +235,14 @@ bool ShellHostController::OnServiceEvent(const core::events::SystemEvent& event,
                 bindings.isSdMounted ? bindings.isSdMounted() : bindings.bus->State().sdMounted;
             if (!mounted && bindings.onRequestSdMount) {
                 bindings.onRequestSdMount();
-            } else if (mounted && bindings.musicPresenter != nullptr) {
-                bindings.musicPresenter->RescanLibrary();
+            } else if (mounted && bindings.mediaRouter != nullptr) {
+                bindings.mediaRouter->NotifyStorageMounted();
             }
             return false;
         }
         case SystemEventKind::SdRemoved:
-            if (bindings.musicPresenter != nullptr) {
-                bindings.musicPresenter->SyncFromPlayback();
+            if (bindings.mediaRouter != nullptr) {
+                bindings.mediaRouter->NotifyStorageRemoved();
             }
             return false;
         case SystemEventKind::SdStatusChanged:

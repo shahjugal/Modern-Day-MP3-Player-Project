@@ -29,7 +29,26 @@ RULES = [
         re.compile(r'#\s*include\s*[<"](freertos|esp_|driver/|windows\.h|SDL)'),
         "presentation must not depend on OS, FreeRTOS, ESP-IDF, or SDL headers",
     ),
+    (
+        "presentation/shell",
+        re.compile(r'#\s*include\s*[<"](apps|music|workout|settings|home|workbench)/'),
+        "presentation/shell must not depend on concrete apps, Home, or workbench headers",
+    ),
 ]
+
+# Explicit allowlist for theme-bound system widget providers living under presentation/shell/.
+SHELL_ALLOW_WORKBENCH_FILES = {
+    "presentation/shell/SystemSlotProviders.hpp",
+    "presentation/shell/SystemSlotProviders.cpp",
+}
+
+APP_ISOLATION_RULES = [
+    ("Music", re.compile(r'#\s*include\s*[<"](workout|settings)/'), "Music app must not include Workout or Settings"),
+    ("Workout", re.compile(r'#\s*include\s*[<"](music|settings)/'), "Workout app must not include Music or Settings"),
+    ("Settings", re.compile(r'#\s*include\s*[<"](music|workout)/'), "Settings app must not include Music or Workout"),
+]
+
+HOST_NO_APP_ROUTE_RE = re.compile(r'#\s*include\s*[<"]workbench/workout/')
 
 SOURCE_MANIFEST_RE = re.compile(
     r"set\(\s*(PLAYER_[A-Z_]+_SRCS)\s*(.*?)\s*\)", re.DOTALL
@@ -208,7 +227,54 @@ def check_include_boundaries() -> list[str]:
                         and any(f'"{h}"' in line or f"<{h}>" in line for h in allowed_headers)
                     ):
                         continue
+                    if rel in SHELL_ALLOW_WORKBENCH_FILES and rel_dir == "presentation/shell":
+                        if re.search(r'#\s*include\s*[<"]workbench/', line):
+                            continue
                     errors.append(f"{rel}:{idx}: {message}: {line.strip()}")
+    return errors
+
+
+def check_app_isolation() -> list[str]:
+    errors: list[str] = []
+    apps_dir = ROOT / "presentation" / "apps"
+    if apps_dir.is_dir():
+        for path in sorted(apps_dir.rglob("*")):
+            if path.suffix.lower() not in INCLUDE_EXTS or not path.is_file():
+                continue
+            name = path.name
+            rel = path.relative_to(ROOT).as_posix()
+            cleaned = _strip_comments_and_strings(
+                path.read_text(encoding="utf-8", errors="ignore"), strip_strings=False
+            )
+            for prefix, pattern, message in APP_ISOLATION_RULES:
+                if not name.startswith(prefix):
+                    continue
+                for idx, line in enumerate(cleaned.splitlines(), start=1):
+                    if pattern.search(line):
+                        errors.append(f"{rel}:{idx}: {message}: {line.strip()}")
+            if path.suffix.lower() == ".hpp" and name.endswith("AppModule.hpp"):
+                for idx, line in enumerate(cleaned.splitlines(), start=1):
+                    if re.search(r'#\s*include\s*[<"]workbench/', line):
+                        errors.append(
+                            f"{rel}:{idx}: app module header must not include workbench/ internals: {line.strip()}"
+                        )
+
+    for host_dir in ("simulator/desktop", "esp32s3/main"):
+        base = ROOT / host_dir
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.suffix.lower() not in INCLUDE_EXTS or not path.is_file():
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            cleaned = _strip_comments_and_strings(
+                path.read_text(encoding="utf-8", errors="ignore"), strip_strings=False
+            )
+            for idx, line in enumerate(cleaned.splitlines(), start=1):
+                if HOST_NO_APP_ROUTE_RE.search(line):
+                    errors.append(
+                        f"{rel}:{idx}: host must delegate Workout routes to WorkoutAppModule: {line.strip()}"
+                    )
     return errors
 
 
@@ -295,13 +361,20 @@ def check_exception_rtti_guards() -> list[str]:
 
 
 def main() -> int:
-    errors = check_include_boundaries() + check_source_manifest() + check_exception_rtti_guards()
+    errors = (
+        check_include_boundaries()
+        + check_app_isolation()
+        + check_source_manifest()
+        + check_exception_rtti_guards()
+    )
     if errors:
         print("Architecture checks FAILED:", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
-    print("Architecture checks OK (include boundaries, PlayerSources.cmake, no-exceptions/no-RTTI).")
+    print(
+        "Architecture checks OK (include boundaries, app isolation, PlayerSources.cmake, no-exceptions/no-RTTI)."
+    )
     return 0
 
 

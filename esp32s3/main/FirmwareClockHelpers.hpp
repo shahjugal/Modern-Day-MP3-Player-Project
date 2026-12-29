@@ -6,6 +6,7 @@
 #include <string>
 
 #include "QemuDebugBridge.hpp"
+#include "application/workout/WorkoutService.hpp"
 #include "domain/settings/UserSettings.hpp"
 #include "shell/ShellHostController.hpp"
 

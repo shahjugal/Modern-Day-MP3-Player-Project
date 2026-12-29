@@ -3,9 +3,10 @@
 #include <memory>
 
 #include "shell/AppContracts.hpp"
-#include "workbench/UiScreenFactory.hpp"
 
 namespace player::presentation {
+
+struct UiFactoryContext;
 
 // Built-in Settings app module (offline-ready; no Home slots or media session).
 class SettingsAppModule final : public IAppModule {

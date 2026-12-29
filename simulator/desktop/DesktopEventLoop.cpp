@@ -185,18 +185,26 @@ void RunEventLoop(platform::WindowsClock& clock, platform::WindowsDisplay& displ
                   core::App& app, StatusBar& classicBar, WorkbenchStatusBar& wbBar,
                   IUiFeedback& wbFeedback, IUiFeedback& nullFeedback, Navigator& navigator,
                   LiveStates& states, SimDeviceState& simDevice, UiFactoryContext& uiCtx,
-                  PendingUiTasks& pending, const AppRegistry& appRegistry,
+                  PendingUiTasks& pending, const AppRegistry& appRegistry, IAppHost& appHost,
+                  MediaSessionRouter& mediaRouter, std::function<void()> onOpenNowPlaying,
+                  std::function<void()> onShuffleSongs,
+                  std::function<void(uint8_t)> onExternalVolumeChanged,
                   HomeTelemetryCache& telemetryCache) {
     core::events::HardwareEventTranslator hwTranslator;
     core::events::SystemBus sysBus;
     DesktopBusCtx busCtx{};
-    LoopContext ctx{clock,           display,         input,           power,
-                    internalStorage, sdStorage,       musicLibrary,    playback,
-                    workoutService,  workoutTransfer, loadingOverlay,  settingsManager,
-                    logCapture,      fileSink,        app,             classicBar,
-                    wbBar,           wbFeedback,      nullFeedback,    navigator,
-                    states,          simDevice,       uiCtx,           pending,
-                    appRegistry,     telemetryCache,  hwTranslator,    sysBus,
+    LoopContext ctx{clock,           display,         input,
+                    power,           internalStorage, sdStorage,
+                    musicLibrary,    playback,        workoutService,
+                    workoutTransfer, loadingOverlay,  settingsManager,
+                    logCapture,      fileSink,        app,
+                    classicBar,      wbBar,           wbFeedback,
+                    nullFeedback,    navigator,       states,
+                    simDevice,       uiCtx,           pending,
+                    appRegistry,     appHost,         mediaRouter,
+                    std::move(onOpenNowPlaying), std::move(onShuffleSongs),
+                    std::move(onExternalVolumeChanged),
+                    telemetryCache,  hwTranslator,    sysBus,
                     busCtx};
     ctx.activeBar = &ActivateUiChrome(uiCtx.style, classicBar, wbBar, navigator);
     ctx.activeFeedback = (uiCtx.style == core::UiStyle::Modern) ? &wbFeedback : &nullFeedback;

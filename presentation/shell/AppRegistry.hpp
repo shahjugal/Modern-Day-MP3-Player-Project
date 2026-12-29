@@ -20,6 +20,7 @@ public:
     const std::vector<IHomeSlotProvider*>& SlotProviders() const { return providers_; }
 
     IAppModule* FindModuleById(const char* id) const;
+    bool LaunchApp(const char* id, IAppHost& host) const;
     IHomeSlotProvider* FindSlotProviderById(const char* id) const;
     std::vector<IHomeSlotProvider*> ListProvidersForSize(HomeSlotSize size) const;
 
@@ -40,6 +41,10 @@ public:
 
     IMediaSession* ActiveSession() const;
     bool Dispatch(platform::InputEvent event, int64_t seekStepMs);
+    bool NotifyAudioRouteLost(bool pauseIfPlaying);
+    void NotifyAudioRouteRestored(bool autoPlay);
+    void NotifyStorageMounted();
+    void NotifyStorageRemoved();
 
 private:
     IMediaSession* defaultSession_ = nullptr;

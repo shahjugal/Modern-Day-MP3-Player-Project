@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "DesktopEventLoop.hpp"
@@ -41,6 +42,11 @@ struct LoopContext {
     presentation::UiFactoryContext& uiCtx;
     PendingUiTasks& pending;
     const presentation::AppRegistry& appRegistry;
+    presentation::IAppHost& appHost;
+    presentation::MediaSessionRouter& mediaRouter;
+    std::function<void()> onOpenNowPlaying;
+    std::function<void()> onShuffleSongs;
+    std::function<void(uint8_t)> onExternalVolumeChanged;
     HomeTelemetryCache& telemetryCache;
     core::events::HardwareEventTranslator& hwTranslator;
     core::events::SystemBus& sysBus;

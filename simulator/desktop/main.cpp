@@ -20,6 +20,7 @@
 #include "apps/SettingsAppModule.hpp"
 #include "apps/WorkoutAppModule.hpp"
 #include "common/fs/LvglStorageBridge.hpp"
+#include "shell/AppHost.hpp"
 #include "shell/SystemSlotProviders.hpp"
 #include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchTheme.hpp"
@@ -106,7 +107,7 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         states.workout.useMetricUnits = cfg.workout_unit_metric;
         states.workout.preferCsvExport =
             (cfg.workout_export_format == player::core::WorkoutExportFormat::Csv);
-        SyncWorkoutPrefsFromSettings(cfg, workoutService);
+        WorkoutAppModule::SyncPrefsFromSettings(cfg, workoutService);
     };
 
     PendingUiTasks pending;
@@ -286,44 +287,8 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     HomeTelemetryCache telemetryCache{};
     MediaSessionRouter mediaRouter;
     AppRegistry appRegistry;
-    MusicModuleCallbacks musicModCbs{};
-    musicModCbs.onOpenNowPlaying = [&navPtr, &uiCtx]() {
-        if (navPtr != nullptr) {
-            QueueNowPlaying(*navPtr, uiCtx);
-        }
-    };
-    musicModCbs.onShuffleSongs = [&navPtr, &uiCtx]() {
-        uiCtx.musicPresenter.ShuffleAll();
-        if (navPtr != nullptr) {
-            QueueNowPlaying(*navPtr, uiCtx);
-        }
-    };
-    musicModCbs.onMenuAction = [&navPtr, &uiCtx](MusicMenuAction action) {
-        if (navPtr != nullptr) {
-            HandleMusicMenuAction(action, *navPtr, uiCtx);
-        }
-    };
-    WorkoutModuleCallbacks workoutModCbs{};
-    workoutModCbs.onOpenWorkout = [&navPtr, &uiCtx, &appRegistry]() {
-        if (navPtr != nullptr) {
-            QueueAppById("workout", appRegistry, *navPtr, uiCtx);
-        }
-    };
-    workoutModCbs.onMenuAction = [&navPtr, &uiCtx](WorkoutMenuAction action) {
-        if (navPtr != nullptr) {
-            HandleWorkoutMenuAction(action, *navPtr, uiCtx.classicTheme, uiCtx.workoutState);
-        }
-    };
-    workoutModCbs.onNavigate = [&navPtr, &uiCtx, &workoutService, &workoutTransfer,
-                                &appRegistry](WorkoutRoute route) {
-        if (navPtr != nullptr) {
-            QueueWorkoutRoute(route, false, *navPtr, uiCtx, workoutService, workoutTransfer,
-                              appRegistry);
-        }
-    };
-    MusicAppModule musicModule(uiCtx, std::move(musicModCbs));
-    WorkoutAppModule workoutModule(uiCtx, std::move(workoutModCbs), &workoutService,
-                                   &workoutTransfer);
+    MusicAppModule musicModule(uiCtx);
+    WorkoutAppModule workoutModule(uiCtx, {}, &workoutService, &workoutTransfer);
     SettingsAppModule settingsModule(uiCtx);
     SystemSlotProviders systemProviders(wbTheme);
     appRegistry.RegisterModule(&musicModule);
@@ -333,19 +298,18 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         appRegistry.RegisterSystemSlotProvider(p);
     }
     mediaRouter.RegisterDefault(musicModule.MediaSession());
-    uiCtx.onOpenWorkoutImport = [&navPtr, &uiCtx, &workoutService, &workoutTransfer,
-                                 &appRegistry]() {
-        if (navPtr != nullptr) {
-            QueueWorkoutRoute(WorkoutRoute::Transfer, false, *navPtr, uiCtx, workoutService,
-                              workoutTransfer, appRegistry);
-        }
-    };
 
     IStatusBar& initialBar =
         (uiCtx.style == player::core::UiStyle::Modern) ? static_cast<IStatusBar&>(wbBar)
                                                        : static_cast<IStatusBar&>(classicBar);
     Navigator navigator(app, input, classicTheme, initialBar, contentHost);
     navPtr = &navigator;
+    NavigatorAppHost appHost(navigator, appRegistry, [&uiCtx]() { return uiCtx.style; });
+    musicModule.AttachHost(&appHost);
+    workoutModule.AttachHost(&appHost);
+    uiCtx.onOpenWorkoutImport = [&workoutModule]() { workoutModule.OpenTransfer(); };
+    auto openNowPlaying = [&musicModule]() { musicModule.OpenNowPlaying(); };
+    auto shuffleAndOpen = [&musicModule]() { musicModule.ShuffleAndOpenNowPlaying(); };
     {
         const bool motionOn = (uiCtx.style == player::core::UiStyle::Modern &&
                                !settingsManager.Get().reduce_motion);
@@ -459,9 +423,9 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
             SaveLastTopScreen(internalStorage, "Home");
         }
     });
-    wbBar.SetEqClickCallback([&navigator, &uiCtx]() {
+    wbBar.SetEqClickCallback([&musicModule, &uiCtx]() {
         if (uiCtx.musicState.isPlaying) {
-            QueueNowPlaying(navigator, uiCtx);
+            musicModule.OpenNowPlaying();
         }
     });
     // Keep SFX mixer enabled from boot regardless of key_click_sound (key clicks are gated
@@ -474,27 +438,28 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         settingsManager.Get().clock_24h, settingsManager.Get().clock_timezone,
         settingsManager.Get().clock_manual_offset_min);
     telemetryCache.dateText = FormatLocalDateShort();
-    navigator.Push(MakeHomeRootScreen(navigator, uiCtx, appRegistry, settingsManager, logCapture,
-                                      simDevice, telemetryCache));
+    navigator.Push(MakeHomeRootScreen(appHost, navigator, uiCtx, appRegistry, settingsManager,
+                                      logCapture, simDevice, telemetryCache, openNowPlaying,
+                                      shuffleAndOpen));
     const player::core::StartupScreen startup = settingsManager.Get().startup_screen;
     if (startup == player::core::StartupScreen::NowPlaying && uiCtx.musicState.sdAvailable &&
         uiCtx.musicState.HasAnyTracks()) {
-        QueueNowPlaying(navigator, uiCtx);
+        musicModule.OpenNowPlaying();
         navigator.FlushPending();
     } else if (startup == player::core::StartupScreen::Last) {
         const std::string lastScreen = LoadLastTopScreen(internalStorage);
         if (lastScreen == "NowPlaying" && uiCtx.musicState.sdAvailable &&
             uiCtx.musicState.HasAnyTracks()) {
-            QueueNowPlaying(navigator, uiCtx);
+            musicModule.OpenNowPlaying();
             navigator.FlushPending();
         } else if (lastScreen == "Music" && uiCtx.musicState.sdAvailable) {
-            QueueAppById("music", appRegistry, navigator, uiCtx);
+            appHost.LaunchApp("music");
             navigator.FlushPending();
         } else if (lastScreen == "Workout") {
-            QueueAppById("workout", appRegistry, navigator, uiCtx);
+            appHost.LaunchApp("workout");
             navigator.FlushPending();
         } else if (lastScreen == "Settings") {
-            QueueAppById("settings", appRegistry, navigator, uiCtx);
+            appHost.LaunchApp("settings");
             navigator.FlushPending();
         }
     }
@@ -507,7 +472,11 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     RunEventLoop(clock, display, input, power, internalStorage, sdStorage, musicLibrary, playback,
                  workoutService, workoutTransfer, loadingOverlay, settingsManager,
                  settingsPresenter, logCapture, fileSink, app, classicBar, wbBar, wbFeedback,
-                 nullFeedback, navigator, states, simDevice, uiCtx, pending, appRegistry,
+                 nullFeedback, navigator, states, simDevice, uiCtx, pending, appRegistry, appHost,
+                 mediaRouter, openNowPlaying, shuffleAndOpen,
+                 [&settingsPresenter](uint8_t vol) {
+                     settingsPresenter.OnExternalVolumeChanged(vol);
+                 },
                  telemetryCache);
 }
 

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "common/navigation/IScreen.hpp"
+#include "core/App.hpp"
 #include "core/DisplayProfile.hpp"
 #include "domain/settings/UserSettings.hpp"
 
@@ -15,6 +16,8 @@ typedef struct _lv_obj_t lv_obj_t;
 typedef struct _lv_group_t lv_group_t;
 
 namespace player::presentation {
+
+struct IAppHost;
 
 struct AppBadgeColors {
     static constexpr uint32_t kMusic = 0xFF375FU;
@@ -148,6 +151,15 @@ struct IMediaSession {
     virtual void HandleNext() = 0;
     virtual void HandlePrev() = 0;
     virtual void HandleSeekRelativeMs(int64_t deltaMs) = 0;
+    // Optional OS lifecycle hooks (default no-ops keep simple sessions minimal).
+    // Returns true when playback was actively paused because the audio route was lost.
+    virtual bool OnAudioRouteLost(bool pauseIfPlaying) {
+        (void)pauseIfPlaying;
+        return false;
+    }
+    virtual void OnAudioRouteRestored(bool autoPlay) { (void)autoPlay; }
+    virtual void OnStorageMounted() {}
+    virtual void OnStorageRemoved() {}
 };
 
 struct AppTileDescriptor {
@@ -165,9 +177,22 @@ struct IAppModule {
     virtual std::string SubtitleForLayout(core::LayoutClass layout) const = 0;
     virtual std::unique_ptr<IScreen> MakeRootScreen(core::UiStyle style,
                                                     std::function<void()> onBack) = 0;
+    virtual void Launch(IAppHost& host);
     virtual std::vector<IHomeSlotProvider*> SlotProviders() { return {}; }
     virtual IMediaSession* MediaSession() { return nullptr; }
 };
+
+inline const char* ShellEntryToAppId(core::ShellEntry entry) {
+    switch (entry) {
+        case core::ShellEntry::Music:
+            return "music";
+        case core::ShellEntry::Workout:
+            return "workout";
+        case core::ShellEntry::Settings:
+            return "settings";
+    }
+    return "music";
+}
 
 inline const char* HomeSlotKeyLabel(HomeSlotKey key) {
     switch (key) {

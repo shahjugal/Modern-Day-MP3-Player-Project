@@ -9,9 +9,16 @@
 
 #include "application/workout/WorkoutService.hpp"
 #include "common/LvglCallback.hpp"
+#include "domain/settings/UserSettings.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
+#include "shell/AppHost.hpp"
+#include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/workout/WorkbenchWorkoutScreens.hpp"
+#include "workout/WorkoutExportScreen.hpp"
+#include "workout/WorkoutHistoryScreen.hpp"
 #include "workout/WorkoutHomeScreen.hpp"
+#include "workout/WorkoutSessionScreen.hpp"
 
 namespace player::presentation {
 using namespace workout_slot;
@@ -238,9 +245,19 @@ public:
     std::unique_ptr<IHomeSlotInstance> Build(lv_obj_t* parent, const HomeSlotSize size,
                                              HomeSlotRenderContext& ctx) override {
         if (livePill_) {
-            return CreateWorkoutLivePillSlot(parent, uiCtx_.wbTheme, uiCtx_.settingsState,
-                                             uiCtx_.getLocalTzOffsetMin, svc_, callbacks_, size,
-                                             ctx);
+            auto getEffectiveTz = [this_ctx = &uiCtx_]() -> int16_t {
+                const auto& settings = this_ctx->settingsState;
+                if (settings.clockTimezone == core::ClockTimezone::Local &&
+                    this_ctx->getLocalTzOffsetMin) {
+                    return static_cast<int16_t>(this_ctx->getLocalTzOffsetMin() +
+                                                settings.clockManualOffsetMin);
+                }
+                return static_cast<int16_t>(
+                    core::ClockTimezoneOffsetMinutes(settings.clockTimezone) +
+                    settings.clockManualOffsetMin);
+            };
+            return CreateWorkoutLivePillSlot(parent, uiCtx_.wbTheme, std::move(getEffectiveTz),
+                                             svc_, callbacks_, size, ctx);
         }
         return std::make_unique<WorkoutSlotInstance>(parent, uiCtx_.wbTheme, uiCtx_.workoutState,
                                                      svc_, callbacks_.onOpenWorkout, size, kind_,
@@ -324,9 +341,133 @@ WorkoutAppModule::WorkoutAppModule(UiFactoryContext& uiCtx, WorkoutModuleCallbac
       transferService_(transferService),
       desc_{"workout", "Workout", "", AppBadgeColors::kWorkout,
             static_cast<int>(MediaIcon::Dumbbell)},
-      impl_(std::make_unique<Impl>(uiCtx_, workoutService_, callbacks_)) {}
+      impl_(std::make_unique<Impl>(uiCtx_, workoutService_, callbacks_)) {
+    if (!callbacks_.onOpenWorkout) {
+        callbacks_.onOpenWorkout = [this]() {
+            if (host_ != nullptr) {
+                host_->LaunchApp("workout");
+            }
+        };
+    }
+    if (!callbacks_.onNavigate) {
+        callbacks_.onNavigate = [this](WorkoutRoute route) { OpenRoute(route, false); };
+    }
+    if (!callbacks_.onMenuAction) {
+        callbacks_.onMenuAction = [this](WorkoutMenuAction action) { HandleMenuAction(action); };
+    }
+}
 
 WorkoutAppModule::~WorkoutAppModule() = default;
+
+void WorkoutAppModule::SyncPrefsFromSettings(const core::UserSettings& cfg,
+                                             core::WorkoutService& workoutService) {
+    core::WorkoutPrefs prefs{};
+    prefs.defaultRestSec = cfg.workout_rest_seconds;
+    prefs.restAdjustStepSec = cfg.workout_rest_adjust_step_sec;
+    prefs.useMetricUnits = cfg.workout_unit_metric;
+    prefs.preferCsvExport = (cfg.workout_export_format == core::WorkoutExportFormat::Csv);
+    prefs.autoStartRest = cfg.workout_auto_start_rest;
+    prefs.restCuesEnabled = cfg.workout_rest_cues_enabled;
+    prefs.weightStepKgX10 = cfg.workout_weight_step_kg_x10;
+    prefs.weightStepLbX10 = cfg.workout_weight_step_lb_x10;
+    workoutService.SetPrefs(prefs);
+}
+
+WorkoutScreenCallbacks WorkoutAppModule::MakeScreenCallbacks(const bool activeOrigin) {
+    WorkoutScreenCallbacks screenCbs{};
+    screenCbs.onBack = [this]() {
+        if (host_ != nullptr) {
+            host_->Pop();
+        }
+    };
+    screenCbs.onNavigate = [this, activeOrigin](WorkoutRoute next) {
+        OpenRoute(next, activeOrigin && next == WorkoutRoute::Exercises);
+    };
+    screenCbs.onReplaceWith = [this](WorkoutRoute next) {
+        if (next == WorkoutRoute::Active && host_ != nullptr && workoutService_ != nullptr) {
+            host_->ReplaceTop(MakeWorkbenchWorkoutActiveScreen(
+                uiCtx_, *workoutService_, MakeScreenCallbacks(/*activeOrigin=*/true)));
+            return;
+        }
+        OpenRoute(next, false);
+    };
+    screenCbs.onEditRoutine = [this](const core::Routine& draft) {
+        if (host_ == nullptr || workoutService_ == nullptr) {
+            return;
+        }
+        host_->Push(MakeWorkbenchWorkoutCreateRoutineScreen(
+            uiCtx_, *workoutService_, MakeScreenCallbacks(/*activeOrigin=*/false), &draft));
+    };
+    return screenCbs;
+}
+
+void WorkoutAppModule::OpenRoute(const WorkoutRoute route, const bool pickForActive) {
+    if (host_ == nullptr || workoutService_ == nullptr) {
+        return;
+    }
+    uiCtx_.style = host_->CurrentStyle();
+    switch (route) {
+        case WorkoutRoute::Hub:
+            host_->LaunchApp("workout");
+            return;
+        case WorkoutRoute::Active:
+            host_->Push(MakeWorkbenchWorkoutActiveScreen(uiCtx_, *workoutService_,
+                                                         MakeScreenCallbacks(true)));
+            return;
+        case WorkoutRoute::CreateRoutine:
+            host_->Push(MakeWorkbenchWorkoutCreateRoutineScreen(uiCtx_, *workoutService_,
+                                                                MakeScreenCallbacks(false)));
+            return;
+        case WorkoutRoute::Routines:
+            host_->Push(MakeWorkbenchWorkoutRoutinesScreen(uiCtx_, *workoutService_,
+                                                           MakeScreenCallbacks(false)));
+            return;
+        case WorkoutRoute::Exercises:
+            host_->Push(MakeWorkbenchWorkoutExercisesScreen(uiCtx_, *workoutService_, pickForActive,
+                                                            MakeScreenCallbacks(false)));
+            return;
+        case WorkoutRoute::History:
+            host_->Push(MakeWorkbenchWorkoutHistoryScreen(uiCtx_, *workoutService_,
+                                                          MakeScreenCallbacks(false)));
+            return;
+        case WorkoutRoute::Transfer:
+            if (transferService_ != nullptr) {
+                host_->Push(MakeWorkbenchWorkoutTransferScreen(
+                    uiCtx_, *workoutService_, *transferService_, MakeScreenCallbacks(false)));
+            }
+            return;
+    }
+}
+
+void WorkoutAppModule::OpenTransfer() {
+    OpenRoute(WorkoutRoute::Transfer, false);
+}
+
+void WorkoutAppModule::HandleMenuAction(const WorkoutMenuAction action) {
+    if (host_ == nullptr) {
+        return;
+    }
+    if (action == WorkoutMenuAction::StartOrResume) {
+        host_->Push(std::make_unique<WorkoutSessionScreen>(
+            uiCtx_.classicTheme, uiCtx_.workoutState, [this]() {
+                if (host_ != nullptr) {
+                    host_->Pop();
+                }
+            }));
+        return;
+    }
+    if (action == WorkoutMenuAction::History) {
+        host_->Push(
+            std::make_unique<WorkoutHistoryScreen>(uiCtx_.classicTheme, uiCtx_.workoutState));
+        return;
+    }
+    host_->Push(std::make_unique<WorkoutExportScreen>(uiCtx_.classicTheme, uiCtx_.workoutState));
+}
+
+void WorkoutAppModule::Launch(IAppHost& host) {
+    host_ = &host;
+    host.Push(MakeRootScreen(host.CurrentStyle(), [&host]() { host.Pop(); }));
+}
 
 std::string WorkoutAppModule::SubtitleForLayout(core::LayoutClass) const {
     if (workoutService_ != nullptr) {

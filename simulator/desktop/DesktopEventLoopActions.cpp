@@ -251,9 +251,9 @@ void ApplyDesktopStyleSwitch(LoopContext& ctx) {
     const bool motionOn = (isModern && !ctx.settingsManager.Get().reduce_motion);
     motion::SetEnabled(motionOn);
     ctx.navigator.SetAnimationsEnabled(motionOn);
-    ctx.navigator.ResetToRoot(MakeHomeRootScreen(ctx.navigator, ctx.uiCtx, ctx.appRegistry,
-                                                 ctx.settingsManager, ctx.logCapture, ctx.simDevice,
-                                                 ctx.telemetryCache));
+    ctx.navigator.ResetToRoot(MakeHomeRootScreen(
+        ctx.appHost, ctx.navigator, ctx.uiCtx, ctx.appRegistry, ctx.settingsManager, ctx.logCapture,
+        ctx.simDevice, ctx.telemetryCache, ctx.onOpenNowPlaying, ctx.onShuffleSongs));
     LogInfo("UI.SwitchStyle", std::string("Switched style -> ") + core::ToString(ctx.uiCtx.style));
 }
 
@@ -283,10 +283,13 @@ ShellHostBindings BuildDesktopHostBindings(LoopContext& ctx) {
     bindings.app = &ctx.app;
     bindings.power = &ctx.power;
     bindings.settings = &ctx.settingsManager;
-    bindings.musicPresenter = &ctx.uiCtx.musicPresenter;
-    bindings.musicState = &ctx.states.music;
+    bindings.mediaRouter = &ctx.mediaRouter;
     bindings.activeBarPtr = &ctx.activeBar;
     bindings.handleInputEvents = false;
+    bindings.onExternalVolumeChanged = ctx.onExternalVolumeChanged;
+    bindings.onDisplayAwakeChanged = [&ctx](const bool awake) {
+        ctx.states.music.displayAwake = awake;
+    };
     bindings.isSdMounted = [&ctx]() { return ctx.sdStorage.GetInfo().available; };
     bindings.onBeforeSdUnmount = [&ctx]() {
         ctx.busCtx.pendingUnmount = true;

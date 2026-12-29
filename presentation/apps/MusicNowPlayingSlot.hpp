@@ -3,6 +3,9 @@
 #include <memory>
 
 #include "apps/MusicAppModule.hpp"
+#include "music/MusicPresenter.hpp"
+#include "music/MusicViewState.hpp"
+#include "workbench/WorkbenchTheme.hpp"
 
 namespace player::presentation::music_slot {
 

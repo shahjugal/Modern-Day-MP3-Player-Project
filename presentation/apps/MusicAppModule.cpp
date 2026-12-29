@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <string>
 
+#include "shell/AppHost.hpp"
+#include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
 
 namespace player::presentation {
@@ -283,9 +285,116 @@ MusicAppModule::MusicAppModule(UiFactoryContext& uiCtx, MusicModuleCallbacks cal
     : uiCtx_(uiCtx),
       callbacks_(std::move(callbacks)),
       desc_{"music", "Music", LV_SYMBOL_AUDIO, AppBadgeColors::kMusic},
-      impl_(std::make_unique<Impl>(uiCtx_, callbacks_)) {}
+      impl_(std::make_unique<Impl>(uiCtx_, callbacks_)) {
+    if (!callbacks_.onOpenNowPlaying) {
+        callbacks_.onOpenNowPlaying = [this]() { OpenNowPlaying(); };
+    }
+    if (!callbacks_.onShuffleSongs) {
+        callbacks_.onShuffleSongs = [this]() { ShuffleAndOpenNowPlaying(); };
+    }
+    if (!callbacks_.onMenuAction) {
+        callbacks_.onMenuAction = [this](MusicMenuAction action) { HandleMenuAction(action); };
+    }
+}
 
 MusicAppModule::~MusicAppModule() = default;
+
+void MusicAppModule::OpenNowPlaying() {
+    if (host_ == nullptr) {
+        return;
+    }
+    uiCtx_.style = host_->CurrentStyle();
+    auto openQueue = [this]() {
+        if (host_ != nullptr) {
+            uiCtx_.style = host_->CurrentStyle();
+            host_->Push(UiScreenFactory::MakeQueueAndRate(uiCtx_));
+        }
+    };
+    auto onBack = [this]() {
+        if (host_ != nullptr) {
+            host_->Pop();
+        }
+    };
+    host_->Push(UiScreenFactory::MakeNowPlaying(uiCtx_, std::move(openQueue), std::move(onBack)));
+}
+
+void MusicAppModule::OpenPlaylistPicker() {
+    if (host_ == nullptr) {
+        return;
+    }
+    uiCtx_.style = host_->CurrentStyle();
+    host_->Push(UiScreenFactory::MakePlaylistPicker(uiCtx_, [this]() {
+        if (host_ != nullptr) {
+            host_->Pop();
+        }
+    }));
+}
+
+void MusicAppModule::OpenLibrary(const MusicCategory category, const std::string& filter) {
+    if (host_ == nullptr) {
+        return;
+    }
+    uiCtx_.style = host_->CurrentStyle();
+    auto openNowPlaying = [this]() { OpenNowPlaying(); };
+    auto openSubList = [this, category](const std::string& subFilter) {
+        OpenLibrary(category, subFilter);
+    };
+    auto openNewPlaylist = [this]() { OpenPlaylistPicker(); };
+    auto onBack = [this]() {
+        if (host_ != nullptr) {
+            host_->Pop();
+        }
+    };
+    host_->Push(UiScreenFactory::MakeMusicLibrary(uiCtx_, category, filter,
+                                                  std::move(openNowPlaying), std::move(openSubList),
+                                                  std::move(openNewPlaylist), std::move(onBack)));
+}
+
+void MusicAppModule::ShuffleAndOpenNowPlaying() {
+    uiCtx_.musicPresenter.ShuffleAll();
+    OpenNowPlaying();
+}
+
+void MusicAppModule::HandleMenuAction(const MusicMenuAction action) {
+    switch (action) {
+        case MusicMenuAction::NowPlaying:
+            OpenNowPlaying();
+            return;
+        case MusicMenuAction::Albums:
+            OpenLibrary(MusicCategory::Albums);
+            return;
+        case MusicMenuAction::Artists:
+            OpenLibrary(MusicCategory::Artists);
+            return;
+        case MusicMenuAction::Genres:
+            OpenLibrary(MusicCategory::Genres);
+            return;
+        case MusicMenuAction::AllSongs:
+            OpenLibrary(MusicCategory::AllSongs);
+            return;
+        case MusicMenuAction::RecentlyPlayed:
+            OpenLibrary(MusicCategory::RecentlyPlayed);
+            return;
+        case MusicMenuAction::Playlists:
+            OpenLibrary(MusicCategory::Playlists);
+            return;
+        case MusicMenuAction::ShuffleAll:
+            ShuffleAndOpenNowPlaying();
+            return;
+        case MusicMenuAction::RescanLibrary:
+            if (uiCtx_.onRebuildCache) {
+                uiCtx_.onRebuildCache();
+                return;
+            }
+            uiCtx_.musicPresenter.RescanLibrary();
+            return;
+    }
+}
+
+void MusicAppModule::Launch(IAppHost& host) {
+    host_ = &host;
+    host.Push(MakeRootScreen(host.CurrentStyle(), [&host]() { host.Pop(); }));
+}
 
 std::string MusicAppModule::SubtitleForLayout(core::LayoutClass) const {
     if (!uiCtx_.musicState.sdAvailable) {
@@ -322,6 +431,43 @@ void MusicAppModule::HandlePrev() {
 
 void MusicAppModule::HandleSeekRelativeMs(int64_t deltaMs) {
     uiCtx_.musicPresenter.SeekRelativeMs(deltaMs);
+}
+
+bool MusicAppModule::OnAudioRouteLost(const bool pauseIfPlaying) {
+    const bool isPlaying = uiCtx_.musicPresenter.PlaybackState() == core::PlaybackState::Playing;
+    if (pauseIfPlaying && isPlaying) {
+        uiCtx_.musicPresenter.TogglePlayPause();
+        return true;
+    }
+    return false;
+}
+
+void MusicAppModule::OnAudioRouteRestored(const bool autoPlay) {
+    if (!autoPlay) {
+        return;
+    }
+    const core::PlaybackState playbackState = uiCtx_.musicPresenter.PlaybackState();
+    if (playbackState == core::PlaybackState::Paused) {
+        uiCtx_.musicPresenter.TogglePlayPause();
+        return;
+    }
+    if (playbackState != core::PlaybackState::Stopped ||
+        uiCtx_.musicPresenter.TotalTrackCount() == 0U) {
+        return;
+    }
+    if (uiCtx_.musicState.isPagedLibrary) {
+        uiCtx_.musicPresenter.PlayPagedTrackAt(0U);
+        return;
+    }
+    uiCtx_.musicPresenter.PlaySubset({0}, 0, /*shuffleNow=*/false);
+}
+
+void MusicAppModule::OnStorageMounted() {
+    uiCtx_.musicPresenter.RescanLibrary();
+}
+
+void MusicAppModule::OnStorageRemoved() {
+    uiCtx_.musicPresenter.SyncFromPlayback();
 }
 
 }  // namespace player::presentation

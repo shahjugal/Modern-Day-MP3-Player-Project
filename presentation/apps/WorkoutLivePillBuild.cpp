@@ -9,18 +9,17 @@
 #include "application/workout/WorkoutService.hpp"
 #include "domain/workout/WorkoutUnits.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
+#include "workbench/workout/WorkbenchWorkoutScreens.hpp"
 
 namespace player::presentation::workout_slot {
 
 WorkoutLivePillInstance::WorkoutLivePillInstance(lv_obj_t* parent, WorkbenchTheme& theme,
-                            const SettingsViewState& settings,
-                            const std::function<int16_t()>& getLocalTzOffset,
+                            std::function<int16_t()> getEffectiveTzOffsetMin,
                             core::WorkoutService* svc,
                             WorkoutModuleCallbacks& callbacks, HomeSlotSize size,
                             const HomeSlotRenderContext& ctx)
         : theme_(theme),
-          settings_(settings),
-          getLocalTzOffset_(getLocalTzOffset),
+          getEffectiveTzOffsetMin_(std::move(getEffectiveTzOffsetMin)),
           svc_(svc),
           callbacks_(callbacks),
           size_(size),
@@ -535,11 +534,12 @@ WorkoutLivePillInstance::WorkoutLivePillInstance(lv_obj_t* parent, WorkbenchThem
 
 
 std::unique_ptr<IHomeSlotInstance> CreateWorkoutLivePillSlot(
-    lv_obj_t* parent, WorkbenchTheme& theme, const SettingsViewState& settings,
-    const std::function<int16_t()>& getLocalTzOffset, core::WorkoutService* svc,
+    lv_obj_t* parent, WorkbenchTheme& theme,
+    std::function<int16_t()> getEffectiveTzOffsetMin, core::WorkoutService* svc,
     WorkoutModuleCallbacks& callbacks, HomeSlotSize size, const HomeSlotRenderContext& ctx) {
-    return std::make_unique<WorkoutLivePillInstance>(parent, theme, settings, getLocalTzOffset,
-                                                     svc, callbacks, size, ctx);
+    return std::make_unique<WorkoutLivePillInstance>(parent, theme,
+                                                     std::move(getEffectiveTzOffsetMin), svc,
+                                                     callbacks, size, ctx);
 }
 
 }  // namespace player::presentation::workout_slot

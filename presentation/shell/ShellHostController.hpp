@@ -6,14 +6,10 @@
 
 #include "application/events/SystemBus.hpp"
 #include "application/settings/SettingsManager.hpp"
-#include "application/workout/WorkoutService.hpp"
 #include "common/components/IStatusBar.hpp"
 #include "core/App.hpp"
-#include "music/MusicPresenter.hpp"
-#include "music/MusicViewState.hpp"
 #include "platform/IInput.hpp"
 #include "platform/IPowerManager.hpp"
-#include "settings/SettingsPresenter.hpp"
 #include "shell/AppRegistry.hpp"
 
 namespace player::presentation {
@@ -24,14 +20,11 @@ struct VolumeStepResult {
 };
 
 // Shared OS shell policy helpers used identically by ESP32-S3 firmware and desktop simulator.
-void SyncWorkoutPrefsFromSettings(const core::UserSettings& cfg,
-                                  core::WorkoutService& workoutService);
+// Completely independent of concrete apps (Music, Workout, Settings).
 VolumeStepResult ComputeAdjustedVolume(uint8_t currentPercent, platform::InputEvent ev,
                                        uint8_t stepPercent, uint8_t maxVolumeCap);
 std::string FormatShellClockText(int64_t epochSecUtc, const core::UserSettings& cfg,
                                  int16_t localTzOffsetMin);
-bool ApplyHeadphonePlugPolicy(bool connected, const core::UserSettings& cfg,
-                              MusicPresenter& musicPresenter, const MusicViewState& musicState);
 void SyncStatusBarFromSystemState(const core::events::SystemStateSnapshot& st, IStatusBar& bar);
 
 struct ShellHostBindings {
@@ -39,10 +32,7 @@ struct ShellHostBindings {
     core::App* app = nullptr;
     platform::IPowerManager* power = nullptr;
     core::SettingsManager* settings = nullptr;
-    MusicPresenter* musicPresenter = nullptr;
-    MusicViewState* musicState = nullptr;
     MediaSessionRouter* mediaRouter = nullptr;
-    SettingsPresenter* settingsPresenter = nullptr;
     IStatusBar** activeBarPtr = nullptr;
 
     // When true, Safety/Service subscribers also handle PowerShort/PowerLong, sleep veto,
@@ -62,15 +52,17 @@ struct ShellHostBindings {
     std::function<void(int64_t epochSecUtc, int16_t tzOffsetMin)> onClockSynced;
     std::function<void(platform::InputEvent)> onForwardInput;
     std::function<void(bool displayOn)> onPowerToggled;
+    std::function<void(bool displayOn)> onDisplayAwakeChanged;
     std::function<void()> onShutdownRequested;
+    std::function<void(uint8_t nextVol)> onExternalVolumeChanged;
     std::function<void(uint8_t nextVol, bool atLimit)> onVolumeChanged;
     std::function<void(platform::InputEvent)> onMediaKey;
     std::function<void(platform::InputEvent)> onSleepIgnoredKey;
     std::function<void(const core::events::SystemEvent&)> onSysEventLogged;
 };
 
-// Shared OS-layer coordinator binding SystemBus (Safety -> Service -> Ui) to core services
-// and UI chrome identically on ESP32-S3, QEMU, and desktop simulator.
+// Shared OS-layer coordinator binding SystemBus (Safety -> Service -> Ui) to OS services,
+// active IMediaSession lifecycle hooks, and UI chrome without depending on concrete apps.
 class ShellHostController {
 public:
     ShellHostController() = default;
