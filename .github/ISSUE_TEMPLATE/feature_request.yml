@@ -1,0 +1,31 @@
+name: Feature Request
+description: Propose a feature, UI refinement, or architecture improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Goal / Problem
+      description: What problem does this solve?
+    validations:
+      required: true
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Primary Layer
+      options:
+        - Core (`core/`)
+        - Presentation / UI (`presentation/`)
+        - Platform / Hardware (`platform/`)
+        - Simulator (`simulator/desktop/`)
+        - Firmware / Bring-up (`esp32s3/`)
+        - Tooling / CI (`scripts/`, `.github/`)
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      placeholder: How will we verify this works (unit tests, visual goldens, QEMU ITs)?
+    validations:
+      required: true

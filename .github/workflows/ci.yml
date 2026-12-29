@@ -4,49 +4,92 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   architecture-checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Run architecture, manifest, and no-exceptions/RTTI checks
         run: python3 scripts/check_architecture.py
+      - name: Verify cmake/Dependencies.cmake pins parse cleanly
+        run: python3 scripts/fetch_esp32_deps.py --check-only
 
   windows-build-and-test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure Windows Release
         run: cmake -S . -B build/windows-release -DCMAKE_BUILD_TYPE=Release -DPLAYER_BUILD_SIMULATOR=ON -DPLAYER_BUILD_TESTS=ON
       - name: Build Windows Release
         run: cmake --build build/windows-release --config Release -j
       - name: Run CTest suite
-        run: ctest --test-dir build/windows-release -C Release --output-on-failure
+        run: ctest --test-dir build/windows-release -C Release --output-on-failure --output-junit build/windows-release/ctest.xml
+      - name: Upload failure screenshots and CTest report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-test-diagnostics
+          path: |
+            build/screenshots
+            build/windows-release/ctest.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   esp32s3-firmware-build:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Fetch pinned LVGL and dr_libs sources
-        # Pins match cmake/Dependencies.cmake (resolve_deps.cmake reads build/deps-only/_deps/*).
-        run: |
-          mkdir -p build/deps-only/_deps/dr_libs-src
-          git -c advice.detachedHead=false clone --depth 1 --branch v9.6.1 \
-            https://github.com/lvgl/lvgl.git build/deps-only/_deps/lvgl-src
-          git -C build/deps-only/_deps/dr_libs-src init -q
-          git -C build/deps-only/_deps/dr_libs-src remote add origin https://github.com/mackron/dr_libs.git
-          git -C build/deps-only/_deps/dr_libs-src fetch --depth 1 origin dfbebc36e7a17a0f9511798c1bd77d96f0e74413
-          git -C build/deps-only/_deps/dr_libs-src checkout -q FETCH_HEAD
-      - name: Build ESP32-S3 firmware
+        run: python3 scripts/fetch_esp32_deps.py
+      - name: Build ESP32-S3 firmware and merged flash image
         run: |
           . /opt/esp/idf/export.sh
           cd esp32s3
           idf.py set-target esp32s3
           idf.py build
-      - name: Check firmware partition budget
-        run: python3 scripts/check_firmware_budget.py --min-free-pct 35.0
+          idf.py merge-bin -o flash_image.bin --fill-flash-size 16MB
+      - name: Check firmware partition budget and record summary
+        run: |
+          set +e
+          budget_out="$(python3 scripts/check_firmware_budget.py --min-free-pct 35.0 2>&1)"
+          budget_rc=$?
+          set -e
+          printf '%s\n' "$budget_out"
+          {
+            echo "### ESP32-S3 Firmware Budget"
+            echo '```'
+            printf '%s\n' "$budget_out"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          . /opt/esp/idf/export.sh >/dev/null 2>&1
+          cd esp32s3
+          {
+            echo "### ESP32-S3 Size Summary"
+            echo '```'
+            idf.py size
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$budget_rc"
+      - name: Upload ESP32-S3 firmware artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: esp32s3-firmware
+          path: |
+            esp32s3/build/modern_player_esp32s3.bin
+            esp32s3/build/flash_image.bin
+            esp32s3/partitions.csv
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-architecture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Run architecture, manifest, and no-exceptions/RTTI checks
+        run: python3 scripts/check_architecture.py
+      - name: Verify cmake/Dependencies.cmake pins parse cleanly
+        run: python3 scripts/fetch_esp32_deps.py --check-only
+
+  package-windows:
+    needs: verify-architecture
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure Windows Release
+        run: cmake -S . -B build/windows-release -DCMAKE_BUILD_TYPE=Release -DPLAYER_BUILD_SIMULATOR=ON -DPLAYER_BUILD_TESTS=ON
+      - name: Build Windows Release
+        run: cmake --build build/windows-release --config Release -j
+      - name: Run CTest suite
+        run: ctest --test-dir build/windows-release -C Release --output-on-failure
+      - name: Package Windows simulator archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build/windows-release/simulator/desktop/Release/*" `
+            -DestinationPath "dist/modern-player-windows-x64.zip" -Force
+      - name: Upload Windows release package
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/modern-player-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  package-esp32s3:
+    needs: verify-architecture
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.4
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch pinned LVGL and dr_libs sources
+        run: python3 scripts/fetch_esp32_deps.py
+      - name: Build ESP32-S3 firmware and merged flash image
+        run: |
+          . /opt/esp/idf/export.sh
+          cd esp32s3
+          idf.py set-target esp32s3
+          idf.py build
+          idf.py merge-bin -o flash_image.bin --fill-flash-size 16MB
+      - name: Check firmware partition budget
+        run: python3 scripts/check_firmware_budget.py --min-free-pct 35.0
+      - name: Stage ESP32-S3 release assets
+        run: |
+          mkdir -p dist-esp32s3
+          cp esp32s3/build/modern_player_esp32s3.bin \
+             esp32s3/build/flash_image.bin \
+             esp32s3/build/modern_player_esp32s3.elf \
+             esp32s3/partitions.csv \
+             esp32s3/build/bootloader/bootloader.bin \
+             esp32s3/build/partition_table/partition-table.bin \
+             dist-esp32s3/
+      - name: Upload ESP32-S3 release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-esp32s3
+          path: dist-esp32s3/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [package-windows, package-esp32s3]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: release-assets/*

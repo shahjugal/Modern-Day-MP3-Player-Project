@@ -1,0 +1,43 @@
+name: Bug Report
+description: Report a bug in the Windows simulator, QEMU target, or ESP32-S3 firmware
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target
+      options:
+        - Windows Simulator
+        - ESP32-S3 QEMU 9.2.2
+        - Real ESP32-S3 Hardware
+        - Build / CI
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit / Tag
+      placeholder: e.g. 2d651ec or v0.3.0-dev
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Launch simulator / QEMU / device
+        2. Navigate to ...
+        3. Press ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Serial / Test / Screenshot Details
+      render: text
