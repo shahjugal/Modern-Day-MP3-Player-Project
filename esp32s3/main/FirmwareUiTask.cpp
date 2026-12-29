@@ -18,7 +18,9 @@
 
 #include "apps/MusicAppModule.hpp"
 #include "apps/SettingsAppModule.hpp"
+#if PLAYER_APP_WORKOUT_ENABLED
 #include "apps/WorkoutAppModule.hpp"
+#endif
 #include "board_config.hpp"
 #include "common/components/StatusBar.hpp"
 #include "common/fs/LvglStorageBridge.hpp"
@@ -158,7 +160,9 @@ void UiTask(void* arg) {
     }
     musicState.displayAwake = ctx->power.IsDisplayOn();
     wbBar.SetDisplayAwake(ctx->power.IsDisplayOn());
+#if PLAYER_APP_WORKOUT_ENABLED
     WorkoutAppModule::SyncPrefsFromSettings(loaded, *ctx->workoutService);
+#endif
 
     bool useModern = (loaded.ui_style == core::UiStyle::Modern) &&
                      !ctx->bootDiag.safeModeRecommended;
@@ -239,12 +243,16 @@ void UiTask(void* arg) {
     uiCtx.onExportWorkoutCsv = [runWorkoutExport]() { runWorkoutExport(true); };
 
     MusicAppModule musicModule(uiCtx);
+#if PLAYER_APP_WORKOUT_ENABLED
     WorkoutAppModule workoutModule(uiCtx, {}, ctx->workoutService.get(),
                                    ctx->workoutTransfer.get());
+#endif
     SettingsAppModule settingsModule(uiCtx);
     SystemSlotProviders systemProviders(wbTheme);
     registry.RegisterModule(&musicModule);
+#if PLAYER_APP_WORKOUT_ENABLED
     registry.RegisterModule(&workoutModule);
+#endif
     registry.RegisterModule(&settingsModule);
     for (IHomeSlotProvider* p : systemProviders.All()) {
         registry.RegisterSystemSlotProvider(p);
@@ -253,8 +261,10 @@ void UiTask(void* arg) {
 
     NavigatorAppHost appHost(navigator, registry, [&uiCtx]() { return uiCtx.style; });
     musicModule.AttachHost(&appHost);
+#if PLAYER_APP_WORKOUT_ENABLED
     workoutModule.AttachHost(&appHost);
     uiCtx.onOpenWorkoutImport = [&workoutModule]() { workoutModule.OpenTransfer(); };
+#endif
 
     WorkbenchHomeCallbacks homeCbs{};
     homeCbs.onSelectApp = [&appHost](const char* appId) { appHost.LaunchApp(appId); };

@@ -42,6 +42,10 @@ TEST(ArtworkPolicyTest, InspectsGifPngAndJpegDimensionsAndEnforcesCaps) {
     EXPECT_EQ(dim.width, 500u);
     EXPECT_EQ(dim.height, 500u);
     EXPECT_TRUE(ArtworkPolicy::IsCoverAllowed(256 * 1024, dim));
+#ifndef ESP_PLATFORM
+    // Real FLAC embedded cover edge case (1,100,996 B) is allowed on desktop.
+    EXPECT_TRUE(ArtworkPolicy::IsCoverAllowed(1100996U, dim));
+#endif
     EXPECT_FALSE(ArtworkPolicy::IsCoverAllowed(ArtworkPolicy::kMaxCoverBytes + 1, dim));
     EXPECT_FALSE(ArtworkPolicy::IsCoverAllowed(1024, ImageDimensions{1024, 1024}));
 

@@ -6,6 +6,7 @@
 
 #include "workbench/WorkbenchMediaIcons.hpp"
 #include "workbench/WorkbenchMiniEq.hpp"
+#include "workbench/WorkbenchMotion.hpp"
 #include "workbench/WorkbenchMusicListHelpers.hpp"
 
 namespace player::presentation {
@@ -93,6 +94,9 @@ void WorkbenchMusicLibraryScreen::BuildView(lv_obj_t* root, const core::DisplayP
     isTrackListMode_ = false;
     hasShuffleRow_ = false;
     totalVirtualRows_ = 0;
+    for (const PooledRow& row : pool_) {
+        motion::CancelTranslate(row.btn);
+    }
     pool_.clear();
     metaWindow_.clear();
     ring_.Detach(/*deleteWidgets=*/false);
@@ -264,6 +268,9 @@ void WorkbenchMusicLibraryScreen::DestroyView() {
     savedFocusIndex_ = FocusIndex();
     StopEqTimer();
     eqBars_.fill(nullptr);
+    for (const PooledRow& row : pool_) {
+        motion::CancelTranslate(row.btn);
+    }
     pool_.clear();
     metaWindow_.clear();
     thumbCache_.Clear();
@@ -302,6 +309,7 @@ void WorkbenchMusicLibraryScreen::SetFocusIndex(std::size_t index) {
             std::min<std::size_t>(index, static_cast<std::size_t>(totalVirtualRows_ - 1U)));
         const int32_t poolSz = static_cast<int32_t>(std::max<std::size_t>(1U, pool_.size()));
         const int32_t maxTop = std::max<int32_t>(0, static_cast<int32_t>(totalVirtualRows_) - poolSz);
+        const int32_t prevTopRow = topRow_;
         if (selectedRow_ < topRow_) {
             topRow_ = selectedRow_;
         } else if (selectedRow_ >= topRow_ + poolSz) {
@@ -311,6 +319,14 @@ void WorkbenchMusicLibraryScreen::SetFocusIndex(std::size_t index) {
         savedFocusIndex_ = static_cast<std::size_t>(selectedRow_);
         ring_.SetSelectedRowSilent(static_cast<std::size_t>(selectedRow_));
         BindVirtualWindow(/*decodeBudget=*/4);
+        if (topRow_ != prevTopRow && motion::IsEnabled()) {
+            const int32_t slidePx = std::clamp<int32_t>((topRow_ - prevTopRow) * 20, -24, 24);
+            for (const PooledRow& row : pool_) {
+                if (row.btn != nullptr && !lv_obj_has_flag(row.btn, LV_OBJ_FLAG_HIDDEN)) {
+                    motion::SlideInY(row.btn, slidePx, motion::kMicroNudgeMs);
+                }
+            }
+        }
         return;
     }
     if (focusables_.empty()) {

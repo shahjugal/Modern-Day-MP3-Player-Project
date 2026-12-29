@@ -43,7 +43,13 @@ struct DominantPalette {
 // Zero LVGL/SDL/Win32 dependencies.
 class ArtworkPolicy {
 public:
+    // 1.5 MiB on desktop accommodates large real FLAC covers (~1.1 MB); keep 1 MiB on ESP32-S3
+    // to protect constrained internal SRAM on no-PSRAM targets.
+#ifdef ESP_PLATFORM
     static constexpr std::size_t kMaxCoverBytes = 1024U * 1024U;
+#else
+    static constexpr std::size_t kMaxCoverBytes = 1536U * 1024U;
+#endif
     static constexpr uint16_t kMaxCoverWidth = 640U;
     static constexpr uint16_t kMaxCoverHeight = 640U;
     static constexpr std::size_t kMaxGifBytes = 32U * 1024U * 1024U;

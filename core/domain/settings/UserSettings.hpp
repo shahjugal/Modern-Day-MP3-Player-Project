@@ -94,7 +94,7 @@ struct UserSettings {
     static constexpr std::size_t kMaxHomeSlotIdLen = 48U;
     std::string home_slot_pill_wide_0 = "music.now_playing";
     std::string home_slot_widget_large_0 = "music.now_playing";
-    std::string home_slot_widget_medium_0 = "workout.summary";  // Backend-reserved (not shown yet).
+    std::string home_slot_widget_medium_0 = "workout.summary";  // Mounted on Wide (800x480).
     std::string home_slot_pill_small_0 = "workout.status";
     std::string home_slot_pill_small_1 = "system.storage";
 

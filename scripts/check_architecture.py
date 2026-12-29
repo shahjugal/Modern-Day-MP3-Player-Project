@@ -288,7 +288,11 @@ def check_source_manifest() -> list[str]:
     prefix_map = {
         "PLAYER_CORE_SRCS": ROOT / "core",
         "PLAYER_PRESENTATION_MODEL_SRCS": ROOT / "presentation",
+        "PLAYER_OS_SHELL_SRCS": ROOT / "presentation",
         "PLAYER_PRESENTATION_UI_SRCS": ROOT / "presentation",
+        "PLAYER_APP_MUSIC_SRCS": ROOT / "presentation",
+        "PLAYER_APP_SETTINGS_SRCS": ROOT / "presentation",
+        "PLAYER_APP_WORKOUT_SRCS": ROOT / "presentation",
     }
     manifest_disk_files: set[pathlib.Path] = set()
     seen_vars: set[str] = set()

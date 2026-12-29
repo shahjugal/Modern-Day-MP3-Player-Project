@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "music/ListWindowMetrics.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
 
 namespace player::presentation {
@@ -242,15 +243,16 @@ std::string WorkbenchHomeScreen::MusicSubtitle() const {
     if (!musicState_.sdAvailable) {
         return "No SD";
     }
-    return std::to_string(musicState_.TotalTrackCount()) + " tracks";
+    return PluralizeCount(musicState_.TotalTrackCount(), "track", "tracks");
 }
 
 std::string WorkbenchHomeScreen::WorkoutSubtitle() const {
     if (workoutState_.session.active) {
         return WorkoutViewState::FormatClock(workoutState_.session.elapsedSec);
     }
-    return workoutState_.history.empty() ? "Ready"
-                                         : (std::to_string(workoutState_.history.size()) + " logs");
+    return workoutState_.history.empty()
+               ? "Ready"
+               : PluralizeCount(workoutState_.history.size(), "log", "logs");
 }
 
 std::string WorkbenchHomeScreen::SettingsSubtitle() const {

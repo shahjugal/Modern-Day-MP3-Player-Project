@@ -6,7 +6,9 @@
 #include "common/components/StatusBar.hpp"
 #include "common/navigation/Navigator.hpp"
 #include "common/theme/Theme.hpp"
+#if PLAYER_APP_WORKOUT_ENABLED
 #include "apps/WorkoutAppModule.hpp"
+#endif
 #include "music/MusicViewState.hpp"
 #include "settings/ISettingsObserver.hpp"
 #include "shell/ShellHostController.hpp"
@@ -100,7 +102,9 @@ struct FirmwareSettingsObserver final : presentation::ISettingsObserver {
         if (ctx.bootDiag.safeModeRecommended || !hasPsram) {
             musicState.animatedArtworkEnabled = false;
         }
+#if PLAYER_APP_WORKOUT_ENABLED
         presentation::WorkoutAppModule::SyncPrefsFromSettings(cfg, *ctx.workoutService);
+#endif
     }
     void OnFactoryReset() override {
         ctx.musicLibrary->ClearCache();

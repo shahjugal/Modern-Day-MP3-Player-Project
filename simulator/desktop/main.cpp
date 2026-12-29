@@ -18,7 +18,9 @@
 #include "application/workout/WorkoutStore.hpp"
 #include "apps/MusicAppModule.hpp"
 #include "apps/SettingsAppModule.hpp"
+#if PLAYER_APP_WORKOUT_ENABLED
 #include "apps/WorkoutAppModule.hpp"
+#endif
 #include "common/fs/LvglStorageBridge.hpp"
 #include "shell/AppHost.hpp"
 #include "shell/SystemSlotProviders.hpp"
@@ -107,7 +109,9 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
         states.workout.useMetricUnits = cfg.workout_unit_metric;
         states.workout.preferCsvExport =
             (cfg.workout_export_format == player::core::WorkoutExportFormat::Csv);
+#if PLAYER_APP_WORKOUT_ENABLED
         WorkoutAppModule::SyncPrefsFromSettings(cfg, workoutService);
+#endif
     };
 
     PendingUiTasks pending;
@@ -288,11 +292,15 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     MediaSessionRouter mediaRouter;
     AppRegistry appRegistry;
     MusicAppModule musicModule(uiCtx);
+#if PLAYER_APP_WORKOUT_ENABLED
     WorkoutAppModule workoutModule(uiCtx, {}, &workoutService, &workoutTransfer);
+#endif
     SettingsAppModule settingsModule(uiCtx);
     SystemSlotProviders systemProviders(wbTheme);
     appRegistry.RegisterModule(&musicModule);
+#if PLAYER_APP_WORKOUT_ENABLED
     appRegistry.RegisterModule(&workoutModule);
+#endif
     appRegistry.RegisterModule(&settingsModule);
     for (IHomeSlotProvider* p : systemProviders.All()) {
         appRegistry.RegisterSystemSlotProvider(p);
@@ -306,8 +314,10 @@ void RunSimulator(player::platform::WindowsClock& clock, player::platform::Windo
     navPtr = &navigator;
     NavigatorAppHost appHost(navigator, appRegistry, [&uiCtx]() { return uiCtx.style; });
     musicModule.AttachHost(&appHost);
+#if PLAYER_APP_WORKOUT_ENABLED
     workoutModule.AttachHost(&appHost);
     uiCtx.onOpenWorkoutImport = [&workoutModule]() { workoutModule.OpenTransfer(); };
+#endif
     auto openNowPlaying = [&musicModule]() { musicModule.OpenNowPlaying(); };
     auto shuffleAndOpen = [&musicModule]() { musicModule.ShuffleAndOpenNowPlaying(); };
     {

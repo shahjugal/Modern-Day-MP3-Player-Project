@@ -91,13 +91,19 @@ lv_obj_t* WorkbenchHomeScreen::MountDynamicSlot(lv_obj_t* parent, const HomeSlot
         }
     }
     const int32_t radius =
-        pillRadius ? LV_RADIUS_CIRCLE : (def.size == HomeSlotSize::WidgetLarge ? 20 : 12);
+        pillRadius ? LV_RADIUS_CIRCLE
+                   : (def.size == HomeSlotSize::WidgetLarge
+                          ? 20
+                          : (def.size == HomeSlotSize::WidgetMedium ? 16 : 12));
     lv_obj_set_style_radius(outer, radius, LV_PART_MAIN);
     if (def.size == HomeSlotSize::PillSmall) {
         lv_obj_set_style_pad_hor(outer, 11, LV_PART_MAIN);
         lv_obj_set_style_pad_ver(outer, 6, LV_PART_MAIN);
     } else if (def.size == HomeSlotSize::WidgetLarge) {
         lv_obj_set_style_pad_all(outer, 16, LV_PART_MAIN);
+    } else if (def.size == HomeSlotSize::WidgetMedium) {
+        lv_obj_set_style_pad_hor(outer, 14, LV_PART_MAIN);
+        lv_obj_set_style_pad_ver(outer, 10, LV_PART_MAIN);
     } else {
         lv_obj_set_style_pad_hor(outer, 8, LV_PART_MAIN);
         lv_obj_set_style_pad_ver(outer, 5, LV_PART_MAIN);
@@ -362,7 +368,11 @@ void WorkbenchHomeScreen::BuildWideLayout(lv_obj_t* root) {
         const HomeSlotPlan plan = HomeSlotPlan::ForLayout(core::LayoutClass::Wide);
         MountDynamicSlot(infoRow, plan.slots[0], 46, 0, true, /*pillRadius=*/false);
         MountDynamicSlot(infoRow, plan.slots[1], 46, 0, true, /*pillRadius=*/false);
-        MountDynamicSlot(root, plan.slots[2], LV_PCT(100), 300, false, /*pillRadius=*/false);
+        lv_obj_t* rightCol = MakeFlexColumn(root, 12, LV_FLEX_ALIGN_SPACE_BETWEEN);
+        lv_obj_set_size(rightCol, 300, LV_PCT(100));
+        lv_obj_set_style_pad_all(rightCol, 0, LV_PART_MAIN);
+        MountDynamicSlot(rightCol, plan.slots[2], 0, 0, true, /*pillRadius=*/false);
+        MountDynamicSlot(rightCol, plan.slots[3], 108, 0, false, /*pillRadius=*/false);
         return;
     }
 

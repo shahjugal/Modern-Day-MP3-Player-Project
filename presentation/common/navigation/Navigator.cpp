@@ -196,15 +196,20 @@ void Navigator::StartLaunchZoom(const LaunchRect& origin, bool isClosing) {
     lv_obj_set_style_shadow_width(launchRectObj_, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(launchRectObj_, 0, LV_PART_MAIN);
 
+    const int32_t origW = std::clamp<int32_t>(origin.w, 1, hostW);
+    const int32_t origH = std::clamp<int32_t>(origin.h, 1, hostH);
+    const int32_t origX = std::clamp<int32_t>(origin.x, 0, hostW - origW);
+    const int32_t origY = std::clamp<int32_t>(origin.y, 0, hostH - origH);
+
     auto* data = new int32_t[10]{
-        isClosing ? 0 : origin.x,
-        isClosing ? 0 : origin.y,
-        isClosing ? hostW : origin.w,
-        isClosing ? hostH : origin.h,
-        isClosing ? origin.x : 0,
-        isClosing ? origin.y : 0,
-        isClosing ? origin.w : hostW,
-        isClosing ? origin.h : hostH,
+        isClosing ? 0 : origX,
+        isClosing ? 0 : origY,
+        isClosing ? hostW : origW,
+        isClosing ? hostH : origH,
+        isClosing ? origX : 0,
+        isClosing ? origY : 0,
+        isClosing ? origW : hostW,
+        isClosing ? origH : hostH,
         isClosing ? 0 : 14,
         isClosing ? 14 : 0,
     };

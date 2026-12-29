@@ -1,4 +1,4 @@
-# Single source of truth for cross-platform core and presentation source lists.
+# Single source of truth for cross-platform core, OS shell, presentation, and per-app source lists.
 # Consumed by core/CMakeLists.txt, presentation/CMakeLists.txt, and esp32s3/main/CMakeLists.txt.
 
 set(PLAYER_CORE_SRCS
@@ -43,13 +43,14 @@ set(PLAYER_PRESENTATION_MODEL_SRCS
     workout/WorkoutViewState.cpp
 )
 
+# OS shell contracts, static registry, media router, and event coordinator (zero app dependencies).
+set(PLAYER_OS_SHELL_SRCS
+    shell/AppRegistry.cpp
+    shell/ShellHostController.cpp
+)
+
+# Shared presentation base (common widgets, navigation, theme, Home shell, image/blur helpers).
 set(PLAYER_PRESENTATION_UI_SRCS
-    apps/MusicAppModule.cpp
-    apps/MusicNowPlayingSlot.cpp
-    apps/SettingsAppModule.cpp
-    apps/WorkoutAppModule.cpp
-    apps/WorkoutLivePillBuild.cpp
-    apps/WorkoutLivePillSync.cpp
     common/components/BootScreen.cpp
     common/components/FocusList.cpp
     common/components/SentinelRing.cpp
@@ -58,20 +59,43 @@ set(PLAYER_PRESENTATION_UI_SRCS
     common/navigation/Navigator.cpp
     common/navigation/NavigatorLifecycle.cpp
     common/theme/Theme.cpp
-    shell/AppRegistry.cpp
-    shell/ShellHostController.cpp
-    shell/SystemSlotProviders.cpp
     home/HomeScreen.cpp
     home/layouts/HomeQvgaLayout.cpp
     home/layouts/HomeCompactLayout.cpp
     home/layouts/HomeStandardLayout.cpp
     home/layouts/HomeWideLayout.cpp
     music/CoverArtDecoder.cpp
+    music/ThumbnailCache.cpp
+    shell/SystemSlotProviders.cpp
+    workbench/UiScreenFactory.cpp
+    workbench/WorkbenchGaussianBlur.cpp
+    workbench/WorkbenchHardwareBanner.cpp
+    workbench/WorkbenchHomeLayouts.cpp
+    workbench/WorkbenchHomeMedia.cpp
+    workbench/WorkbenchHomeScreen.cpp
+    workbench/WorkbenchHomeTiles.cpp
+    workbench/WorkbenchLoadingOverlay.cpp
+    workbench/WorkbenchMediaIcons.cpp
+    workbench/WorkbenchSlotPickerCarousel.cpp
+    workbench/WorkbenchSlotPickerOverlay.cpp
+    workbench/WorkbenchStatusBar.cpp
+    workbench/WorkbenchStatusBarState.cpp
+    workbench/WorkbenchTheme.cpp
+    workbench/WorkbenchToast.cpp
+    workbench/WorkbenchVolumeHud.cpp
+    workbench/WorkbenchWallpapers.cpp
+    src/PlaceholderScreen.cpp
+    src/ShellScreen.cpp
+)
+
+# Built-in Music app module, slots, presenters, Classic + Modern screens.
+set(PLAYER_APP_MUSIC_SRCS
+    apps/MusicAppModule.cpp
+    apps/MusicNowPlayingSlot.cpp
     music/MusicMenuScreen.cpp
     music/MusicLibraryScreen.cpp
     music/MusicPresenter.cpp
     music/MusicPresenterMedia.cpp
-    music/ThumbnailCache.cpp
     music/NowPlayingScreen.cpp
     music/PlaylistPickerScreen.cpp
     music/QueueAndRateScreen.cpp
@@ -79,6 +103,22 @@ set(PLAYER_PRESENTATION_UI_SRCS
     music/layouts/NowPlayingCompactLayout.cpp
     music/layouts/NowPlayingStandardLayout.cpp
     music/layouts/NowPlayingWideLayout.cpp
+    workbench/MusicScreenFactory.cpp
+    workbench/WorkbenchMusicLibraryVirtual.cpp
+    workbench/WorkbenchMusicListHelpers.cpp
+    workbench/WorkbenchMusicListScreens.cpp
+    workbench/WorkbenchMusicMenuScreen.cpp
+    workbench/WorkbenchNowPlayingArtwork.cpp
+    workbench/WorkbenchNowPlayingControls.cpp
+    workbench/WorkbenchNowPlayingLayouts.cpp
+    workbench/WorkbenchNowPlayingOverlays.cpp
+    workbench/WorkbenchNowPlayingScreen.cpp
+    workbench/WorkbenchPlaylistPickerScreen.cpp
+)
+
+# Built-in Settings app module, presenter, Classic + Modern screens.
+set(PLAYER_APP_SETTINGS_SRCS
+    apps/SettingsAppModule.cpp
     settings/SettingsPresenter.cpp
     settings/SettingsPresenterTelemetry.cpp
     settings/SettingsScreen.cpp
@@ -87,37 +127,18 @@ set(PLAYER_PRESENTATION_UI_SRCS
     settings/layouts/SettingsCompactLayout.cpp
     settings/layouts/SettingsStandardLayout.cpp
     settings/layouts/SettingsWideLayout.cpp
-    workbench/UiScreenFactory.cpp
-    workbench/WorkbenchGaussianBlur.cpp
-    workbench/WorkbenchHomeLayouts.cpp
-    workbench/WorkbenchHomeMedia.cpp
-    workbench/WorkbenchHomeScreen.cpp
-    workbench/WorkbenchHomeTiles.cpp
-    workbench/WorkbenchLoadingOverlay.cpp
-    workbench/WorkbenchMediaIcons.cpp
-    workbench/WorkbenchMusicLibraryVirtual.cpp
-    workbench/WorkbenchMusicListHelpers.cpp
-    workbench/WorkbenchMusicListScreens.cpp
-    workbench/WorkbenchMusicMenuScreen.cpp
-    workbench/WorkbenchPlaylistPickerScreen.cpp
-    workbench/WorkbenchNowPlayingArtwork.cpp
-    workbench/WorkbenchNowPlayingControls.cpp
-    workbench/WorkbenchNowPlayingLayouts.cpp
-    workbench/WorkbenchNowPlayingOverlays.cpp
-    workbench/WorkbenchNowPlayingScreen.cpp
+    workbench/SettingsScreenFactory.cpp
+    workbench/WorkbenchSettingsActions.cpp
     workbench/WorkbenchSettingsPanes.cpp
     workbench/WorkbenchSettingsScreen.cpp
-    workbench/WorkbenchSettingsActions.cpp
     workbench/WorkbenchSettingsSystemPanes.cpp
-    workbench/WorkbenchSlotPickerCarousel.cpp
-    workbench/WorkbenchSlotPickerOverlay.cpp
-    workbench/WorkbenchStatusBar.cpp
-    workbench/WorkbenchStatusBarState.cpp
-    workbench/WorkbenchTheme.cpp
-    workbench/WorkbenchToast.cpp
-    workbench/WorkbenchVolumeHud.cpp
-    workbench/WorkbenchHardwareBanner.cpp
-    workbench/WorkbenchWallpapers.cpp
+)
+
+# Built-in Workout app module, live pill slot, Classic + Modern screens (optional via PLAYER_APP_WORKOUT).
+set(PLAYER_APP_WORKOUT_SRCS
+    apps/WorkoutAppModule.cpp
+    apps/WorkoutLivePillBuild.cpp
+    apps/WorkoutLivePillSync.cpp
     workbench/workout/WorkbenchBodyPartIcons.cpp
     workbench/workout/WorkbenchWorkoutActiveRightPane.cpp
     workbench/workout/WorkbenchWorkoutActiveRows.cpp
@@ -135,6 +156,4 @@ set(PLAYER_PRESENTATION_UI_SRCS
     workout/layouts/WorkoutSessionCompactLayout.cpp
     workout/layouts/WorkoutSessionStandardLayout.cpp
     workout/layouts/WorkoutSessionWideLayout.cpp
-    src/PlaceholderScreen.cpp
-    src/ShellScreen.cpp
 )

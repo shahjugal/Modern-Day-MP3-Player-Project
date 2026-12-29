@@ -11,7 +11,11 @@ add_executable(modern_player_sim
 target_link_libraries(modern_player_sim
     PRIVATE
         player_core
+        player_os_shell
         player_presentation
+        player_app_music
+        player_app_settings
+        $<$<BOOL:${PLAYER_APP_WORKOUT}>:player_app_workout>
         player_platform_windows
 )
 

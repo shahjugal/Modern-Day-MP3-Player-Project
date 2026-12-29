@@ -65,11 +65,12 @@ struct HomeSlotPlan {
                 plan.slots[0] = {HomeSlotKey::PillWide0, HomeSlotSize::PillWide, "Bottom Slot"};
                 return plan;
             case core::LayoutClass::Wide:
-                // WidgetMedium0 stays backend-reserved and is NOT mounted on Wide in Stage 1.
-                plan.count = 3U;
+                plan.count = 4U;
                 plan.slots[0] = {HomeSlotKey::PillSmall0, HomeSlotSize::PillSmall, "Left Pill 1"};
                 plan.slots[1] = {HomeSlotKey::PillSmall1, HomeSlotSize::PillSmall, "Left Pill 2"};
                 plan.slots[2] = {HomeSlotKey::WidgetLarge0, HomeSlotSize::WidgetLarge, "Hero Slot"};
+                plan.slots[3] = {HomeSlotKey::WidgetMedium0, HomeSlotSize::WidgetMedium,
+                                 "Medium Slot"};
                 return plan;
         }
         return plan;

@@ -39,7 +39,9 @@
 #include "settings/SettingsViewState.hpp"
 #include "apps/MusicAppModule.hpp"
 #include "apps/SettingsAppModule.hpp"
+#if PLAYER_APP_WORKOUT_ENABLED
 #include "apps/WorkoutAppModule.hpp"
+#endif
 #include "shell/AppHost.hpp"
 #include "shell/AppRegistry.hpp"
 #include "shell/ShellHostController.hpp"
@@ -2001,7 +2003,7 @@ private:
 }  // namespace
 
 TEST(WorkbenchFlowTest, AppRegistryMediaSessionRouterAndSlotPlanContracts) {
-    // HomeSlotPlan: WidgetMedium stays backend-reserved (NOT mounted on Wide yet).
+    // HomeSlotPlan: Wide mounts 2 PillSmall + WidgetLarge + WidgetMedium (4 slots).
     EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Qvga).count, 1U);
     EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Qvga).slots[0].size,
               HomeSlotSize::PillWide);
@@ -2012,10 +2014,11 @@ TEST(WorkbenchFlowTest, AppRegistryMediaSessionRouterAndSlotPlanContracts) {
     EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Standard).slots[0].size,
               HomeSlotSize::PillWide);
     const HomeSlotPlan widePlan = HomeSlotPlan::ForLayout(core::LayoutClass::Wide);
-    EXPECT_EQ(widePlan.count, 3U);
-    for (uint8_t i = 0; i < widePlan.count; ++i) {
-        EXPECT_NE(widePlan.slots[i].size, HomeSlotSize::WidgetMedium);
-    }
+    EXPECT_EQ(widePlan.count, 4U);
+    EXPECT_EQ(widePlan.slots[0].size, HomeSlotSize::PillSmall);
+    EXPECT_EQ(widePlan.slots[1].size, HomeSlotSize::PillSmall);
+    EXPECT_EQ(widePlan.slots[2].size, HomeSlotSize::WidgetLarge);
+    EXPECT_EQ(widePlan.slots[3].size, HomeSlotSize::WidgetMedium);
 
     // Registry null-safety & duplicate rejection.
     AppRegistry reg;
@@ -2125,6 +2128,114 @@ TEST(WorkbenchFlowTest, AppRegistryMediaSessionRouterAndSlotPlanContracts) {
     EXPECT_EQ(paged.TotalTrackCount(), 50000U);
 }
 
+TEST(WorkbenchFlowTest, RealAppModulesNavigatorAppHostPluralizationAndWideMediumSlot) {
+    HeadlessHarness h(800, 480);
+    ASSERT_TRUE(h.display.IsInitialized());
+
+    core::MusicLibraryService lib(h.sd, h.internal);
+    NullAudioDecoder dec;
+    NullAudioOutput out;
+    core::PlaybackService playback(h.sd, lib, dec, out, h.clock);
+    MusicViewState musicState{};
+    musicState.sdAvailable = true;
+    WorkoutViewState workoutState{};
+    SettingsViewState settingsState{};
+    MusicPresenter musicPresenter(lib, playback, h.sd, musicState);
+    core::SettingsManager sm(h.internal);
+    SettingsPresenter settingsPresenter(sm, h.power, h.internal, h.sd, h.app, h.classicTheme,
+                                        musicState, settingsState);
+    WorkbenchToast toast(lv_screen_active(), h.wbTheme);
+    UiFactoryContext uiCtx{core::UiStyle::Modern, h.app,          h.classicTheme,
+                           h.wbTheme,             toast,          musicState,
+                           workoutState,          settingsState,  musicPresenter,
+                           settingsPresenter};
+
+    // Context slice views compile and bind cleanly without cross-app leakage.
+    ShellUiContext shellSlice = uiCtx.AsShell();
+    EXPECT_EQ(shellSlice.style, core::UiStyle::Modern);
+    EXPECT_EQ(&uiCtx.AsMusic().musicPresenter, &musicPresenter);
+    EXPECT_EQ(&uiCtx.AsSettings().settingsPresenter, &settingsPresenter);
+
+    // Pluralization for 0, 1, and 2+ tracks/songs/playlists.
+    AppRegistry reg;
+    MusicAppModule musicMod(uiCtx);
+    SettingsAppModule settingsMod(uiCtx);
+#if PLAYER_APP_WORKOUT_ENABLED
+    WorkoutAppModule workoutMod(uiCtx);
+#endif
+    SystemSlotProviders sysProviders(h.wbTheme);
+    EXPECT_EQ(musicMod.SubtitleForLayout(core::LayoutClass::Standard), "0 tracks");
+    musicState.isPagedLibrary = true;
+    musicState.totalTrackCount = 1U;
+    EXPECT_EQ(musicMod.SubtitleForLayout(core::LayoutClass::Standard), "1 track");
+    musicState.totalTrackCount = 2U;
+    EXPECT_EQ(musicMod.SubtitleForLayout(core::LayoutClass::Standard), "2 tracks");
+    EXPECT_EQ(PluralizeCount(0U, "song", "songs"), "0 songs");
+    EXPECT_EQ(PluralizeCount(1U, "song", "songs"), "1 song");
+    EXPECT_EQ(PluralizeCount(1U, "playlist", "playlists"), "1 playlist");
+    EXPECT_EQ(PluralizeCount(2U, "playlist", "playlists"), "2 playlists");
+
+    // Audio-route hooks safely handle stopped playback (no crash, false when nothing paused).
+    EXPECT_FALSE(musicMod.OnAudioRouteLost(true));
+    musicMod.OnAudioRouteRestored(false);
+    musicMod.OnStorageRemoved();
+
+    reg.RegisterModule(&musicMod);
+#if PLAYER_APP_WORKOUT_ENABLED
+    reg.RegisterModule(&workoutMod);
+#endif
+    reg.RegisterModule(&settingsMod);
+    for (IHomeSlotProvider* p : sysProviders.All()) {
+        reg.RegisterSystemSlotProvider(p);
+    }
+
+    // Real NavigatorAppHost launches Music, Library, Now Playing, Settings (and Workout when on).
+    WorkbenchStatusBar bar(lv_screen_active(), h.wbTheme, h.app.State().displayProfile);
+    Navigator nav(h.app, h.input, h.classicTheme, bar, h.host);
+    NavigatorAppHost host(nav, reg, [&uiCtx]() { return uiCtx.style; });
+    musicMod.AttachHost(&host);
+#if PLAYER_APP_WORKOUT_ENABLED
+    workoutMod.AttachHost(&host);
+#endif
+
+    core::UserSettings slotCfg{};
+    WorkbenchHomeCallbacks homeCbs{};
+    homeCbs.onGetSlotProviderId = [&](HomeSlotKey k) { return GetConfiguredSlotId(slotCfg, k); };
+    homeCbs.onSelectApp = [&](const char* id) { host.LaunchApp(id); };
+    nav.ResetToRoot(std::make_unique<WorkbenchHomeScreen>(
+        h.app, h.wbTheme, musicState, workoutState, settingsState, &musicPresenter, homeCbs,
+        &reg));
+    h.display.ForceRefresh();
+
+    // Wide (800x480) mounts 4 slots including WidgetMedium0 inside the right column.
+    EXPECT_EQ(HomeSlotPlan::ForLayout(core::LayoutClass::Wide).count, 4U);
+    host.LaunchApp("music");
+    nav.FlushPending();
+    EXPECT_EQ(nav.Depth(), 2U);
+    musicMod.OpenLibrary(MusicCategory::AllSongs);
+    nav.FlushPending();
+    EXPECT_EQ(nav.Depth(), 3U);
+    musicMod.OpenNowPlaying();
+    nav.FlushPending();
+    EXPECT_EQ(nav.Depth(), 4U);
+    host.Pop();
+    nav.FlushPending();
+    EXPECT_EQ(nav.Depth(), 3U);
+    host.LaunchApp("settings");
+    nav.FlushPending();
+    EXPECT_EQ(nav.Depth(), 4U);
+#if PLAYER_APP_WORKOUT_ENABLED
+    host.LaunchApp("workout");
+    nav.FlushPending();
+    EXPECT_EQ(nav.Depth(), 5U);
+#endif
+    nav.ResetToRoot(nullptr);
+    musicMod.AttachHost(nullptr);
+#if PLAYER_APP_WORKOUT_ENABLED
+    workoutMod.AttachHost(nullptr);
+#endif
+}
+
 TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
     HeadlessHarness h(480, 320);
     ASSERT_TRUE(h.display.IsInitialized());
@@ -2150,12 +2261,16 @@ TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
 
     AppRegistry reg;
     MusicAppModule musicMod(uiCtx, {});
+#if PLAYER_APP_WORKOUT_ENABLED
     WorkoutAppModule workoutMod(uiCtx, {});
+#endif
     SettingsAppModule settingsMod(uiCtx);
     SystemSlotProviders sysProviders(h.wbTheme);
     DummyAppModule doom("doom", "Doom");
     reg.RegisterModule(&musicMod);
+#if PLAYER_APP_WORKOUT_ENABLED
     reg.RegisterModule(&workoutMod);
+#endif
     reg.RegisterModule(&settingsMod);
     reg.RegisterModule(&doom);  // 4th app verifies overflow safety across all 4 presets.
     for (IHomeSlotProvider* p : sysProviders.All()) {
@@ -2187,18 +2302,19 @@ TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
         {uint16_t{320}, uint16_t{480}},
         {uint16_t{480}, uint16_t{320}},
         {uint16_t{800}, uint16_t{480}}};
+    const std::size_t expectedApps = reg.Modules().size();
     for (const auto& [pw, ph] : presets) {
         h.app.ApplyDisplayPreset(pw, ph);
         const auto prof = h.app.State().displayProfile;
         home.BuildView(h.host, prof);
-        EXPECT_EQ(home.AppTileCount(), 4U);
-        const std::size_t expectedSlots = (prof.layoutClass == core::LayoutClass::Wide) ? 3U : 1U;
+        EXPECT_EQ(home.AppTileCount(), expectedApps);
+        const std::size_t expectedSlots = (prof.layoutClass == core::LayoutClass::Wide) ? 4U : 1U;
         EXPECT_EQ(home.MountedSlotCount(), expectedSlots);
         // Zero duplicate blur patches: exactly 1 target per app tile + 1 per outer slot.
-        EXPECT_EQ(home.GaussianTargetCount(), 4U + expectedSlots);
+        EXPECT_EQ(home.GaussianTargetCount(), expectedApps + expectedSlots);
 
         // Hold Enter on outer slot 0 opens picker asynchronously in SyncFromState().
-        home.SetFocusIndex(4U);  // First slot after 4 app tiles.
+        home.SetFocusIndex(expectedApps);  // First slot after registered app tiles.
         EXPECT_TRUE(home.HandleSelectLong());
         EXPECT_FALSE(home.IsSlotPickerOpen());
         home.SyncFromState();
@@ -2226,7 +2342,7 @@ TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
     // Hold Enter returns false inside controls, Esc exits back to outer slot.
     h.app.ApplyDisplayPreset(480, 320);
     home.BuildView(h.host, h.app.State().displayProfile);
-    home.SetFocusIndex(4U);  // music.now_playing outerBtn
+    home.SetFocusIndex(expectedApps);  // music.now_playing outerBtn
     lv_obj_t* outer = lv_group_get_focused(home.Group());
     lv_obj_send_event(outer, LV_EVENT_CLICKED, nullptr);
     home.SyncFromState();
@@ -2240,7 +2356,7 @@ TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
     EXPECT_EQ(home.ActiveFocusMode(), WorkbenchHomeScreen::FocusMode::HomeTop);
 
     // Choose "none" via picker -> saves "none" and renders Empty slot (still Hold-Enter swappable).
-    home.SetFocusIndex(4U);
+    home.SetFocusIndex(expectedApps);
     EXPECT_TRUE(home.HandleSelectLong());
     home.SyncFromState();
     ASSERT_TRUE(home.IsSlotPickerOpen());
@@ -2268,13 +2384,19 @@ TEST(WorkbenchFlowTest, WorkbenchHomeSlotsDrillInHybridPickerBlurAndOverflow) {
     home.DestroyView();
     lv_obj_clean(h.host);
     home.BuildView(h.host, h.app.State().displayProfile);
-    EXPECT_EQ(home.MountedSlotCount(), 3U);
+    EXPECT_EQ(home.MountedSlotCount(), 4U);
 
-    // Verify Hold Enter on microSD Removed slot still opens picker.
+    // Verify Hold Enter on microSD Removed WidgetLarge0 and on WidgetMedium0 both open picker.
     slotCfg.home_slot_widget_large_0 = "music.now_playing";
     musicState.sdAvailable = false;
     home.SyncFromState();
-    home.SetFocusIndex(6U);  // WidgetLarge0 (after 4 tiles + 2 pills)
+    home.SetFocusIndex(expectedApps + 2U);  // WidgetLarge0 (after app tiles + 2 pills)
+    EXPECT_TRUE(home.HandleSelectLong());
+    home.SyncFromState();
+    EXPECT_TRUE(home.IsSlotPickerOpen());
+    EXPECT_TRUE(home.HandleBack());
+    home.SyncFromState();
+    home.SetFocusIndex(expectedApps + 3U);  // WidgetMedium0
     EXPECT_TRUE(home.HandleSelectLong());
     home.SyncFromState();
     EXPECT_TRUE(home.IsSlotPickerOpen());
@@ -2357,11 +2479,15 @@ TEST(WorkbenchFlowTest, SlotControlsFocusKeyAccentSyncAndOwnedPickerTelemetry) {
 
     AppRegistry reg;
     MusicAppModule musicMod(uiCtx, {});
+#if PLAYER_APP_WORKOUT_ENABLED
     WorkoutAppModule workoutMod(uiCtx, {});
+#endif
     SettingsAppModule settingsMod(uiCtx);
     SystemSlotProviders sysProviders(h.wbTheme);
     reg.RegisterModule(&musicMod);
+#if PLAYER_APP_WORKOUT_ENABLED
     reg.RegisterModule(&workoutMod);
+#endif
     reg.RegisterModule(&settingsMod);
     for (IHomeSlotProvider* p : sysProviders.All()) {
         reg.RegisterSystemSlotProvider(p);
@@ -2447,6 +2573,7 @@ TEST(WorkbenchFlowTest, SlotControlsFocusKeyAccentSyncAndOwnedPickerTelemetry) {
     EXPECT_TRUE(home.HandleBack());
     home.SyncFromState();
 
+#if PLAYER_APP_WORKOUT_ENABLED
     // 4. Workout Open button under LV_STATE_FOCUS_KEY uses high-contrast dark inset ring on
     // bright green kWorkout (9.47:1 vs 2.02:1 white, never LVGL default #2196F3).
     slotCfg.home_slot_pill_wide_0 = "workout.summary";
@@ -2461,6 +2588,7 @@ TEST(WorkbenchFlowTest, SlotControlsFocusKeyAccentSyncAndOwnedPickerTelemetry) {
     EXPECT_EQ(lv_obj_get_style_outline_pad(openBtn, LV_PART_MAIN), -2);
     EXPECT_EQ(lv_color_to_u32(lv_obj_get_style_outline_color(openBtn, LV_PART_MAIN)) & 0xFFFFFFU,
               0x0B0F19U);
+#endif
 
     // 5. Wide Settings subtitle refreshes live on accent switch (Rose -> Cyan).
     home.DestroyView();

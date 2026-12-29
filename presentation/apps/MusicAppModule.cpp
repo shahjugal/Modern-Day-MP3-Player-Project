@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <string>
 
+#include "music/ListWindowMetrics.hpp"
 #include "shell/AppHost.hpp"
 #include "workbench/UiScreenFactory.hpp"
 #include "workbench/WorkbenchMediaIcons.hpp"
@@ -88,7 +89,8 @@ public:
         if (subLbl_ == nullptr) {
             return;
         }
-        const std::string text = std::to_string(musicState_.TotalTrackCount()) + " songs";
+        const std::string text =
+            PluralizeCount(musicState_.TotalTrackCount(), "song", "songs");
         const char* cur = lv_label_get_text(subLbl_);
         if (cur == nullptr || text != cur) {
             lv_label_set_text(subLbl_, text.c_str());
@@ -161,9 +163,10 @@ public:
         }
         const std::string text =
             (size_ == HomeSlotSize::PillSmall)
-                ? (std::to_string(musicState_.TotalTrackCount()) + " Tracks")
-                : (std::to_string(musicState_.TotalTrackCount()) + " tracks  \xE2\x80\xA2  " +
-                   std::to_string(musicState_.playlists.size()) + " playlists");
+                ? PluralizeCount(musicState_.TotalTrackCount(), "Track", "Tracks")
+                : (PluralizeCount(musicState_.TotalTrackCount(), "track", "tracks") +
+                   "  \xE2\x80\xA2  " +
+                   PluralizeCount(musicState_.playlists.size(), "playlist", "playlists"));
         const char* cur = lv_label_get_text(valueLbl_);
         if (cur == nullptr || text != cur) {
             lv_label_set_text(valueLbl_, text.c_str());
@@ -400,7 +403,7 @@ std::string MusicAppModule::SubtitleForLayout(core::LayoutClass) const {
     if (!uiCtx_.musicState.sdAvailable) {
         return "No SD";
     }
-    return std::to_string(uiCtx_.musicState.TotalTrackCount()) + " tracks";
+    return PluralizeCount(uiCtx_.musicState.TotalTrackCount(), "track", "tracks");
 }
 
 std::unique_ptr<IScreen> MusicAppModule::MakeRootScreen(core::UiStyle style,

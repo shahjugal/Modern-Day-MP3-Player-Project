@@ -9,8 +9,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(PLAYER_BUILD_SIMULATOR "Build desktop simulator dependencies and targets" ON)
 option(PLAYER_BUILD_TESTS "Build unit tests" ON)
 option(PLAYER_ENABLE_DEV_SETTINGS "Show Developer section (UI Style switch) in Settings" ON)
+option(PLAYER_APP_WORKOUT "Build and register built-in Workout app module" ON)
 
-add_compile_definitions(PLAYER_ENABLE_DEV_SETTINGS=$<BOOL:${PLAYER_ENABLE_DEV_SETTINGS}>)
+add_compile_definitions(
+    PLAYER_ENABLE_DEV_SETTINGS=$<BOOL:${PLAYER_ENABLE_DEV_SETTINGS}>
+    PLAYER_APP_WORKOUT_ENABLED=$<BOOL:${PLAYER_APP_WORKOUT}>
+)
 
 if(PLAYER_BUILD_TESTS)
     enable_testing()
