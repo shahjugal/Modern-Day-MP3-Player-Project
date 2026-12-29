@@ -28,6 +28,7 @@ else()
 endif()
 
 if(WIN32)
+    target_sources(modern_player_sim PRIVATE modern_player.rc)
     add_custom_command(TARGET modern_player_sim POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_RUNTIME_DLLS:modern_player_sim>

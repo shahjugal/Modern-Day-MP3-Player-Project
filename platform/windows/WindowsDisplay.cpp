@@ -1,6 +1,7 @@
 #include "WindowsDisplay.hpp"
 
 #include <SDL.h>
+#include <SDL_syswm.h>
 #include <lvgl.h>
 
 #include <algorithm>
@@ -54,6 +55,27 @@ WindowsDisplay::WindowsDisplay(IClock& clock, uint16_t width, uint16_t height,
         std::fprintf(stderr, "WindowsDisplay: SDL_CreateWindow failed: %s\n", SDL_GetError());
         return;
     }
+
+#if defined(_WIN32)
+    if (!headless_) {
+        SDL_SysWMinfo wmInfo{};
+        SDL_VERSION(&wmInfo.version);
+        if (SDL_GetWindowWMInfo(window_, &wmInfo) == SDL_TRUE && wmInfo.info.win.window != nullptr) {
+            HINSTANCE hInst = GetModuleHandleW(nullptr);
+            auto setIcon = [&wmInfo, hInst](WPARAM slot, int metric) {
+                const int sz = GetSystemMetrics(metric);
+                HANDLE icon = LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, sz, sz,
+                                         LR_DEFAULTCOLOR | LR_SHARED);
+                if (icon != nullptr) {
+                    SendMessageW(wmInfo.info.win.window, WM_SETICON, slot,
+                                 reinterpret_cast<LPARAM>(icon));
+                }
+            };
+            setIcon(ICON_BIG, SM_CXICON);
+            setIcon(ICON_SMALL, SM_CXSMICON);
+        }
+    }
+#endif
 
     const Uint32 renderFlags =
         headless_ ? SDL_RENDERER_SOFTWARE : (SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
