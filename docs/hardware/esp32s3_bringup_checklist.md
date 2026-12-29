@@ -30,6 +30,8 @@ Expected serial output:
 
 ## 2. Physical Hardware Pin Mapping Template (`platform/esp32s3/board_config.hpp`)
 
+> See [`esp32s3_bom_and_pinout.md`](esp32s3_bom_and_pinout.md) for the recommended shopping list, INR pricing breakdown, verified conflict-free N16R8 pinout (Options A/B/C), and pre-7b `PLAYER_BOARD_PROFILE_QEMU=OFF` compile-check baseline (`0x1e9690 / 0x400000` bytes, `52.2%` free, `0` warnings in `platform/esp32s3/` and `esp32s3/main/`).
+
 Pass `-DPLAYER_BOARD_PROFILE_QEMU=OFF` to CMake (`idf.py -DPLAYER_BOARD_PROFILE_QEMU=OFF build`) and populate:
 
 | Subsystem | Config Constant | Notes |

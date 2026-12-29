@@ -246,6 +246,7 @@ Every push and pull request runs automated verification so architecture drift, d
 
 ## Documentation
 
+- [`docs/hardware/esp32s3_bom_and_pinout.md`](docs/hardware/esp32s3_bom_and_pinout.md) — Recommended N16R8 hardware BOM, INR pricing breakdown, conflict-free pinout (Options A/B/C), `PLAYER_BOARD_PROFILE_QEMU=OFF` baseline, and Phase 7b checklist
 - [`docs/hardware/esp32s3_bringup_checklist.md`](docs/hardware/esp32s3_bringup_checklist.md) — WSL2 build, QEMU 9.2.2 setup, physical pin-mapping template, profiling matrix, and fault-injection checklist
 - [`docs/architecture/shell_app_registry_roadmap.md`](docs/architecture/shell_app_registry_roadmap.md) — Shell and app registry architecture roadmap
 - [`docs/architecture/phase8_cpp23_assessment.md`](docs/architecture/phase8_cpp23_assessment.md) — C++23 compiler matrix and incremental migration plan
@@ -253,5 +254,5 @@ Every push and pull request runs automated verification so architecture drift, d
 ## Current Status
 
 - OS/app decoupling, per-app CMake targets (`PLAYER_APP_WORKOUT` toggle), Wide `WidgetMedium` slot, Windows Debug/Release simulator & test suites (`151/151`), architecture/isolation checks, and ESP32-S3 QEMU 9.2.2 firmware (`0` warnings, `51.9%` flash free, `16/16` HITL ITs) are complete.
-- **Phase 7b (real PCB bring-up):** `platform/esp32s3/board_config.hpp` keeps physical GPIO pins at `-1` until board schematics are finalized.
+- **Phase 7b (real PCB bring-up):** `-DPLAYER_BOARD_PROFILE_QEMU=OFF` compiles cleanly (`52.2%` flash free, `0` platform/main warnings); `platform/esp32s3/board_config.hpp` keeps physical GPIO pins at `-1` until parts are chosen and wired (see BOM & pinout guide above).
 - **Phase 8 (C++23 migration):** deferred until the Windows toolchain is upgraded past VS2022 17.4 (see assessment above).
