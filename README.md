@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/shahjugal/Modern-Day-MP3-Player-Project/actions/workflows/ci.yml/badge.svg)](https://github.com/shahjugal/Modern-Day-MP3-Player-Project/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/shahjugal/Modern-Day-MP3-Player-Project/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/shahjugal/Modern-Day-MP3-Player-Project/security/code-scanning)
+[![Release](https://github.com/shahjugal/Modern-Day-MP3-Player-Project/actions/workflows/release.yml/badge.svg)](https://github.com/shahjugal/Modern-Day-MP3-Player-Project/actions/workflows/release.yml)
 
 Offline portable **music & workout player** written in **C++17** with **LVGL v9.6.1**, targeting **ESP32-S3 (N16R8, 16 MB Flash / 8 MB Octal PSRAM)** with a full **Windows SDL2 simulator** and **QEMU 9.2.2** hardware-in-the-loop test harness.
 
