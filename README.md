@@ -20,9 +20,21 @@ Offline portable **music & workout player** written in **C++17** with **LVGL v9.
 
 ---
 
-## Screenshots (QVGA 320×240)
+## Screenshots
 
-### Modern Theme (Dark & Light)
+### Wide Dashboard (800×480 — Alpine Glass & Frosted Blur)
+
+| Glass Mode (Sharp Alpine Wallpaper) | Gaussian Blur Mode (Frosted Cards) |
+| :---: | :---: |
+| ![Wide Home Glass](docs/images/wide/wide_home_glass.png) | ![Wide Home Gaussian](docs/images/wide/wide_home_gaussian.png) |
+
+### Widget & Pill Selectors (Animated)
+
+| Wide Hero Widget Carousel (800×480) | QVGA Pill Selector (320×240) |
+| :---: | :---: |
+| ![Hero Widget Picker](docs/images/wide/wide_picker_hero.gif) | ![QVGA Pill Picker](docs/images/qvga/modern_picker_pill.gif) |
+
+### QVGA (320×240) — Modern Theme (Dark & Light)
 
 | Now Playing (Animated GIF Backdrop) | Albums (Cover Art Thumbnails) | All Songs |
 | :---: | :---: | :---: |
@@ -36,7 +48,7 @@ Offline portable **music & workout player** written in **C++17** with **LVGL v9.
 | :---: | :---: | :---: |
 | ![Active Workout Light](docs/images/qvga/modern_workout_active_light.png) | ![Exercise Library](docs/images/qvga/modern_bodyparts.png) | ![Session Detail](docs/images/qvga/modern_history_detail.png) |
 
-### Classic Theme (Low-Power Fallback)
+### QVGA (320×240) — Classic Theme (Low-Power Fallback)
 
 | Home | Now Playing | Active Session | Settings |
 | :---: | :---: | :---: | :---: |

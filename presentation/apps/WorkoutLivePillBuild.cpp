@@ -26,8 +26,7 @@ WorkoutLivePillInstance::WorkoutLivePillInstance(lv_obj_t* parent, WorkbenchThem
           profile_(ctx.profile),
           previewMode_(ctx.previewMode) {
         root_ = MakeTransparentContainer(parent);
-        const bool isHero = (size_ == HomeSlotSize::WidgetMedium ||
-                             size_ == HomeSlotSize::WidgetLarge);
+        const bool isHero = (size_ == HomeSlotSize::WidgetLarge);
         const bool isQvga = (profile_.layoutClass == core::LayoutClass::Qvga);
         const bool showSkipText = isHero || (profile_.width >= 400U);
         const uint32_t ringHex = theme_.IsLightMode() ? 0x0F172AU : 0xFFFFFFU;

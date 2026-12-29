@@ -84,6 +84,10 @@ lv_obj_t* WorkbenchHomeScreen::MountDynamicSlot(lv_obj_t* parent, const HomeSlot
     theme_.ApplyFocusable(outer);
     if (widthPx > 0) {
         lv_obj_set_size(outer, widthPx, heightPx);
+    } else if (flexGrow && heightPx == 0) {
+        // Vertical flex-column slot: grow height while spanning full column width.
+        lv_obj_set_size(outer, LV_PCT(100), 0);
+        lv_obj_set_flex_grow(outer, 1);
     } else {
         lv_obj_set_size(outer, flexGrow ? 0 : LV_PCT(100), heightPx);
         if (flexGrow) {

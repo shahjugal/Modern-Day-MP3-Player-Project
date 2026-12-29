@@ -161,8 +161,7 @@ void WorkoutLivePillInstance::Sync(const HomeTelemetrySnapshot*) {
     const uint16_t step = CurrentRestStep();
     if (step != lastStep_) {
         lastStep_ = step;
-        const bool isHero =
-            (size_ == HomeSlotSize::WidgetMedium || size_ == HomeSlotSize::WidgetLarge);
+        const bool isHero = (size_ == HomeSlotSize::WidgetLarge);
         SetIfChanged(restMinusLbl_, "-" + std::to_string(step) + (isHero ? "s" : ""));
         SetIfChanged(restPlusLbl_, "+" + std::to_string(step) + (isHero ? "s" : ""));
     }
