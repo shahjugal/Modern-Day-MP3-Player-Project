@@ -68,21 +68,28 @@ jobs:
           idf.py merge-bin -o flash_image.bin --fill-flash-size 16MB
       - name: Check firmware partition budget
         run: python3 scripts/check_firmware_budget.py --min-free-pct 35.0
-      - name: Stage ESP32-S3 release assets
+      - name: Package ESP32-S3 flash kit archive
         run: |
-          mkdir -p dist-esp32s3
+          mkdir -p esp32s3-pkg dist-esp32s3
           cp esp32s3/build/modern_player_esp32s3.bin \
              esp32s3/build/flash_image.bin \
              esp32s3/build/modern_player_esp32s3.elf \
+             esp32s3/build/ota_data_initial.bin \
              esp32s3/partitions.csv \
              esp32s3/build/bootloader/bootloader.bin \
              esp32s3/build/partition_table/partition-table.bin \
-             dist-esp32s3/
+             esp32s3/flash_kit/flash.bat \
+             esp32s3/flash_kit/flash.sh \
+             esp32s3/flash_kit/FLASH_README.txt \
+             esp32s3-pkg/
+          chmod +x esp32s3-pkg/flash.sh
+          cd esp32s3-pkg
+          python3 -c "import os, zipfile; z=zipfile.ZipFile('../dist-esp32s3/modern-player-esp32s3.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9); [z.write(f) for f in sorted(os.listdir('.')) if f != 'flash.sh']; zi=zipfile.ZipInfo.from_file('flash.sh'); zi.external_attr=(0o100755<<16); zi.compress_type=zipfile.ZIP_DEFLATED; z.writestr(zi, open('flash.sh','rb').read()); z.close()"
       - name: Upload ESP32-S3 release assets
         uses: actions/upload-artifact@v7
         with:
           name: release-esp32s3
-          path: dist-esp32s3/*
+          path: dist-esp32s3/modern-player-esp32s3.zip
           if-no-files-found: error
           retention-days: 7
 
