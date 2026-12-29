@@ -20,6 +20,26 @@ Offline portable **music & workout player** written in **C++17** with **LVGL v9.
 
 ---
 
+## Screenshots (QVGA 320×240)
+
+### Modern Theme (Dark & Light)
+
+| Home (Live Rest Pill) | Workout Hub | Active Workout (Dark) |
+| :---: | :---: | :---: |
+| ![Modern Home](docs/images/qvga/modern_home_live_pill.png) | ![Workout Hub](docs/images/qvga/modern_workout_hub.png) | ![Active Workout Dark](docs/images/qvga/modern_workout_active.png) |
+
+| Active Workout (Light) | Exercise Library | Session Detail |
+| :---: | :---: | :---: |
+| ![Active Workout Light](docs/images/qvga/modern_workout_active_light.png) | ![Exercise Library](docs/images/qvga/modern_bodyparts.png) | ![Session Detail](docs/images/qvga/modern_history_detail.png) |
+
+### Classic Theme (Low-Power Fallback)
+
+| Home | Now Playing | Active Session | Settings |
+| :---: | :---: | :---: | :---: |
+| ![Classic Home](docs/images/qvga/classic_home.png) | ![Classic Now Playing](docs/images/qvga/classic_now_playing.png) | ![Classic Active Session](docs/images/qvga/classic_workout_active.png) | ![Classic Settings](docs/images/qvga/classic_settings.png) |
+
+---
+
 ## Architecture
 
 ```mermaid
