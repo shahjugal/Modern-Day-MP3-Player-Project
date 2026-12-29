@@ -32,12 +32,21 @@ jobs:
     container: espressif/idf:v5.4
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch LVGL and dr_libs deps via desktop configure
-        run: cmake -S . -B build/deps-only -DPLAYER_BUILD_SIMULATOR=OFF -DPLAYER_BUILD_TESTS=OFF
+      - name: Fetch pinned LVGL and dr_libs sources
+        # Pins match cmake/Dependencies.cmake (resolve_deps.cmake reads build/deps-only/_deps/*).
+        run: |
+          mkdir -p build/deps-only/_deps/dr_libs-src
+          git -c advice.detachedHead=false clone --depth 1 --branch v9.6.1 \
+            https://github.com/lvgl/lvgl.git build/deps-only/_deps/lvgl-src
+          git -C build/deps-only/_deps/dr_libs-src init -q
+          git -C build/deps-only/_deps/dr_libs-src remote add origin https://github.com/mackron/dr_libs.git
+          git -C build/deps-only/_deps/dr_libs-src fetch --depth 1 origin dfbebc36e7a17a0f9511798c1bd77d96f0e74413
+          git -C build/deps-only/_deps/dr_libs-src checkout -q FETCH_HEAD
       - name: Build ESP32-S3 firmware
         run: |
           . /opt/esp/idf/export.sh
           cd esp32s3
+          idf.py set-target esp32s3
           idf.py build
       - name: Check firmware partition budget
         run: python3 scripts/check_firmware_budget.py --min-free-pct 35.0
