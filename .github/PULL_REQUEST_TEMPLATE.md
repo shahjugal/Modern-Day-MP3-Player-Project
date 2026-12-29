@@ -11,7 +11,7 @@
 
 ## Verification Checklist
 - [ ] `python3 scripts/check_architecture.py` passes
-- [ ] Windows Release build & CTest pass (150/150 or updated count)
+- [ ] Windows Release build & CTest pass (151/151 or updated count; 140/140 with `-DPLAYER_APP_WORKOUT=OFF`)
 - [ ] ESP32-S3 firmware builds cleanly and meets `check_firmware_budget.py --min-free-pct 35.0`
 - [ ] If ESP32-S3 runtime behavior changed: QEMU ITs run via `.\scripts\run_qemu_tests.ps1`
 - [ ] If UI appearance changed: visual golden screenshots reviewed (`build/screenshots/`)

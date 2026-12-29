@@ -9,11 +9,13 @@ Offline portable **music & workout player** written in **C++17** with **LVGL v9.
 
 ## Highlights
 
+- **Decoupled OS shell & plug-and-play apps:** static `AppRegistry` + `IAppHost` (`NavigatorAppHost`) + `MediaSessionRouter` (`IMediaSession` audio-route & storage lifecycle hooks); each app owns its routing and compiles into its own CMake library (`player_app_music`, `player_app_settings`, optional `player_app_workout` via `-DPLAYER_APP_WORKOUT=OFF`).
 - **Event-driven runtime (`SystemBus` + `HardwareEventTranslator`):** hardware events are translated, debounced/coalesced, retained (`SdState`, `PowerState`, `HeadphoneState`, `ClockState`), and dispatched in strict `Safety -> Service -> Ui` order — including two-phase SD removal (`SdRemoving` -> `Unmount()` -> `SdRemoved`).
-- **Dual UI styles:** `Classic` and `Modern` themes (with `Solid`, `Glass`, and `Gaussian` backdrop modes), safe-mode fallback after 3 consecutive abnormal resets (`TaskWDT`/`Panic`).
-- **Music & audio pipeline:** MP3 (`dr_mp3`) and FLAC playback, PCM mixing, playlists, library indexing, artwork policy, and auto-gated amp enable.
+- **Display-preset Home widgets:** `Qvga`/`Compact`/`Standard` mount 1 `PillWide` slot; `Wide (800×480)` mounts 2 `PillSmall` + `WidgetLarge` + `WidgetMedium` slots (`HomeSlotPlan`).
+- **Dual UI styles:** `Classic` and `Modern` themes (with `Solid`, `Glass`, and `Gaussian` backdrop modes), eased list-window scrolling & clamped launch zoom, and safe-mode fallback after 3 consecutive abnormal resets (`TaskWDT`/`Panic`).
+- **Music & audio pipeline:** MP3 (`dr_mp3`) and FLAC playback, multi-voice PCM/SFX mixing, playlists, 100k-track disk indexing, artwork policy (`1.5 MiB` desktop / `1 MiB` ESP32-S3 cover cap), and auto-gated amp enable.
 - **Workout tracker:** routines, active session timers & chimes, crash-safe checkpoints on internal LittleFS, history, and JSON/CSV export to microSD.
-- **Embedded-ready C++17:** `-fno-exceptions -fno-rtti` compatibility, PSRAM-first `platform::LargeVector` buffers, thread-safe services/stats, and strict compile-time layer isolation enforced in CI.
+- **Embedded-ready C++17:** `-fno-exceptions -fno-rtti` compatibility, PSRAM-first `platform::LargeVector` buffers, thread-safe services/stats, and strict compile-time layer/app isolation enforced in CI.
 - **Dual-core FreeRTOS topology:** Core 0 handles Audio/IO; Core 1 runs LVGL UI (`esp32s3/main/FirmwareUiTask.cpp`).
 
 ---
@@ -32,31 +34,44 @@ flowchart TB
         ESP["platform/esp32s3"]
     end
 
-    PRES["presentation (LVGL v9.6.1 UI & View Models)"]
-    CORE["core (Domain, Services, SystemBus, Codecs)"]
+    subgraph Apps["Per-App Static Libraries"]
+        MUSIC["player_app_music"]
+        SETTINGS["player_app_settings"]
+        WORKOUT["player_app_workout (optional)"]
+    end
+
+    SHELL["player_os_shell (IAppHost, AppRegistry, ShellHostController)"]
+    PRES["player_presentation (LVGL v9.6.1 UI base & View Models)"]
+    CORE["player_core (Domain, Services, SystemBus, Codecs)"]
     IFACE["platform/interfaces (OS/UI-agnostic contracts)"]
 
     SIM --> WIN
+    SIM --> Apps
     SIM --> PRES
     SIM --> CORE
     FW --> ESP
+    FW --> Apps
     FW --> PRES
     FW --> CORE
+    Apps --> PRES
+    PRES --> SHELL
     PRES --> CORE
+    SHELL --> CORE
     WIN --> IFACE
     ESP --> IFACE
     CORE --> IFACE
 ```
 
-Layer boundaries, `cmake/PlayerSources.cmake` completeness, and `-fno-exceptions -fno-rtti` guards are enforced automatically by [`scripts/check_architecture.py`](scripts/check_architecture.py):
+Layer boundaries, app isolation, all 7 `cmake/PlayerSources.cmake` lists, and `-fno-exceptions -fno-rtti` guards are enforced automatically by [`scripts/check_architecture.py`](scripts/check_architecture.py):
 
 | Layer | Allowed / Forbidden |
 | :--- | :--- |
 | `platform/interfaces/` | No OS, LVGL, `core/`, or `presentation/` headers |
 | `core/` | No LVGL, FreeRTOS, ESP-IDF, Windows, or SDL headers |
 | `presentation/` | No FreeRTOS, ESP-IDF, Windows, or SDL headers |
-| `platform/windows/`, `simulator/desktop/` | Desktop SDL2 + Win32 implementation |
-| `platform/esp32s3/`, `esp32s3/` | ESP-IDF v5.4 + FreeRTOS + LittleFS + SDMMC firmware |
+| `presentation/shell/` | No concrete apps, Home, or `workbench/` headers (only allowlisted `SystemSlotProviders.*`) |
+| `presentation/apps/` | Apps cannot include sibling apps; `*AppModule.hpp` cannot include `workbench/` |
+| `simulator/desktop/`, `esp32s3/main/` | Hosts launch apps via `IAppHost` / `AppRegistry` (no `workbench/workout/` includes) |
 
 ---
 
@@ -65,7 +80,7 @@ Layer boundaries, `cmake/PlayerSources.cmake` completeness, and `-fno-exceptions
 | Path | Contents |
 | :--- | :--- |
 | `core/` | Domain models, `SystemBus`, `HardwareEventTranslator`, music/workout/settings services, codecs |
-| `presentation/` | LVGL v9.6.1 screens, `Classic`/`Modern` themes, workbench views, view models |
+| `presentation/` | `shell/` (`IAppHost`, `AppRegistry`, `ShellHostController`), `apps/` (`Music`/`Workout`/`Settings` modules), shared LVGL v9.6.1 base, themes, split screen factories (`UiScreenFactory`, `MusicScreenFactory`, `SettingsScreenFactory`), view models |
 | `platform/interfaces/` | Platform-neutral storage, audio, display, input, clock, power, and `LargeBuffer` interfaces |
 | `platform/windows/` | SDL2 audio/display/input and local directory storage backends |
 | `platform/esp32s3/` | ESP-IDF adapters and `board_config.hpp` pin map (all hardware GPIOs currently `-1` until bring-up) |
@@ -111,7 +126,14 @@ ctest --preset windows-release
 .\build\windows-release\simulator\desktop\modern_player_sim.exe
 ```
 
-CTest runs **unit**, **storage**, **audio pipeline** (headless SDL dummy driver), **visual regression**, and **integration flow** tests (150 tests total).
+CTest runs **unit**, **storage**, **audio pipeline** (headless SDL dummy driver), **visual regression**, and **integration flow** tests (151 tests total; 140 when built with `-DPLAYER_APP_WORKOUT=OFF`).
+
+```powershell
+# Optional: build OS + Music + Settings with Workout physically excluded
+cmake -S . -B build/windows-no-workout -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPLAYER_APP_WORKOUT=OFF
+cmake --build build/windows-no-workout -j
+ctest --test-dir build/windows-no-workout --output-on-failure
+```
 
 ### 2. Architecture & Dependency Pin Checks
 
@@ -177,11 +199,12 @@ Every push and pull request runs automated verification so architecture drift, d
 | **Code ownership** | [`.github/CODEOWNERS`](.github/CODEOWNERS) | Assigns `@shahjugal` for automatic reviewer assignment under branch rulesets. |
 | **Contributor guide** | [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md) | Layer rules, `.clang-format` convention, and pre-push verification commands. |
 
-> [!TIP]
-> **Recommended one-time GitHub UI settings** (not stored in git) to close the loop completely:
-> 1. **Settings → Rules → Rulesets → Protect `master`:** require a PR before merging, block force pushes and branch deletion, and require status checks: `architecture-checks`, `windows-build-and-test`, `esp32s3-firmware-build`, and CodeQL (`Analyze (c-cpp)`, `Analyze (python)`, `Analyze (actions)`).
-> 2. **Settings → General → Pull Requests:** enable **Automatically delete head branches** and restrict merge strategy to squash or rebase.
-> 3. **Settings → Security → Code security:** enable **Dependabot alerts**, **Dependabot security updates**, **Secret scanning**, and **Push protection** (CodeQL is already active).
+> [!NOTE]
+> **Configured GitHub repository protections (`protect-master` ruleset):**
+> - Blocks branch deletion and force pushes; requires PRs with resolved review threads and squash/rebase-only merges (with **Repository Admin** bypass for owner direct pushes).
+> - Requires all 6 GitHub Actions checks up to date with `master`: `architecture-checks`, `windows-build-and-test`, `esp32s3-firmware-build`, `Analyze (c-cpp)`, `Analyze (python)`, and `Analyze (actions)`.
+> - Copilot code review (`review_on_push`, drafts), CodeQL (`medium_or_higher` security / `errors`), Code Quality (`errors`), auto-delete head branches, Dependabot alerts & security updates, Secret scanning, and Push protection are enabled (`0` open CodeQL alerts).
+> - *(Optional later: `LICENSE` file, SSH commit signing if re-enabling `required_signatures`, and `secret_scanning_validity_checks` if enabled on the repo plan.)*
 
 ---
 
@@ -193,6 +216,6 @@ Every push and pull request runs automated verification so architecture drift, d
 
 ## Current Status
 
-- Windows Release/Debug simulator & test suite, architecture checks, and ESP32-S3 QEMU 9.2.2 firmware build/tests are complete.
+- OS/app decoupling, per-app CMake targets (`PLAYER_APP_WORKOUT` toggle), Wide `WidgetMedium` slot, Windows Debug/Release simulator & test suites (`151/151`), architecture/isolation checks, and ESP32-S3 QEMU 9.2.2 firmware (`0` warnings, `51.9%` flash free, `16/16` HITL ITs) are complete.
 - **Phase 7b (real PCB bring-up):** `platform/esp32s3/board_config.hpp` keeps physical GPIO pins at `-1` until board schematics are finalized.
 - **Phase 8 (C++23 migration):** deferred until the Windows toolchain is upgraded past VS2022 17.4 (see assessment above).
