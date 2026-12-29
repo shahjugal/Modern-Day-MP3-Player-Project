@@ -265,8 +265,8 @@ void NowPlayingScreen::CreateLiveBgGif(const std::string& lvglPath) {
     lv_obj_set_size(bgGif_, lv_obj_get_style_width(bgHost_, LV_PART_MAIN),
                     lv_obj_get_style_height(bgHost_, LV_PART_MAIN));
     lv_image_set_inner_align(bgGif_, LV_IMAGE_ALIGN_COVER);
-    lv_gif_set_auto_pause_invisible(bgGif_, true);
     lv_gif_set_src(bgGif_, lvglPath.c_str());
+    lv_gif_set_auto_pause_invisible(bgGif_, true);
     lv_obj_center(bgGif_);
     lastLiveGifLoaded_ = lv_gif_is_loaded(bgGif_);
     if (!lastLiveGifLoaded_) {

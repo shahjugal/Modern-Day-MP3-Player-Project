@@ -180,8 +180,8 @@ void WorkbenchNowPlayingScreen::BuildView(lv_obj_t* root, const core::DisplayPro
     BuildActiveScreenBody(fg);
 
     ApplyArtworkAndBackdrop();
-    if (bgGif_ != nullptr) {
-        (flipped_ || pickingPlaylist_) ? lv_gif_pause(bgGif_) : lv_gif_resume(bgGif_);
+    if (bgGif_ != nullptr && (flipped_ || pickingPlaylist_)) {
+        lv_gif_pause(bgGif_);
     }
     UpdateDynamicTextAndStates();
     FocusPlayButtonIfPresent();

@@ -162,7 +162,7 @@ ctest --preset windows-release
 .\build\windows-release\simulator\desktop\modern_player_sim.exe
 ```
 
-CTest runs **unit**, **storage**, **audio pipeline** (headless SDL dummy driver), **visual regression**, and **integration flow** tests (151 tests total; 140 when built with `-DPLAYER_APP_WORKOUT=OFF`).
+CTest runs **unit**, **storage**, **audio pipeline** (headless SDL dummy driver), **visual regression**, and **integration flow** tests (152 tests total; 141 when built with `-DPLAYER_APP_WORKOUT=OFF`).
 
 ```powershell
 # Optional: build OS + Music + Settings with Workout physically excluded
@@ -253,6 +253,6 @@ Every push and pull request runs automated verification so architecture drift, d
 
 ## Current Status
 
-- OS/app decoupling, per-app CMake targets (`PLAYER_APP_WORKOUT` toggle), Wide `WidgetMedium` slot, Windows Debug/Release simulator & test suites (`151/151`), architecture/isolation checks, and ESP32-S3 QEMU 9.2.2 firmware (`0` warnings, `51.9%` flash free, `16/16` HITL ITs) are complete.
+- OS/app decoupling, per-app CMake targets (`PLAYER_APP_WORKOUT` toggle), Wide `WidgetMedium` slot, Windows Debug/Release simulator & test suites (`152/152`), architecture/isolation checks, and ESP32-S3 QEMU 9.2.2 firmware (`0` warnings, `51.9%` flash free, `16/16` HITL ITs) are complete.
 - **Phase 7b (real PCB bring-up):** `-DPLAYER_BOARD_PROFILE_QEMU=OFF` compiles cleanly (`52.2%` flash free, `0` platform/main warnings); `platform/esp32s3/board_config.hpp` keeps physical GPIO pins at `-1` until parts are chosen and wired (see BOM & pinout guide above).
 - **Phase 8 (C++23 migration):** deferred until the Windows toolchain is upgraded past VS2022 17.4 (see assessment above).

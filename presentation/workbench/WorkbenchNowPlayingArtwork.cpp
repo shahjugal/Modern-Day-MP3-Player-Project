@@ -408,8 +408,8 @@ void WorkbenchNowPlayingScreen::CreateGifBackdrop(const std::string& lvglPath) {
     lv_gif_set_color_format(bgGif_, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_size(bgGif_, profile_.width, bgHeightPx_);
     lv_image_set_inner_align(bgGif_, LV_IMAGE_ALIGN_COVER);
-    lv_gif_set_auto_pause_invisible(bgGif_, true);
     lv_gif_set_src(bgGif_, lvglPath.c_str());
+    lv_gif_set_auto_pause_invisible(bgGif_, true);
     lv_obj_center(bgGif_);
     lastGifLoaded_ = lv_gif_is_loaded(bgGif_);
     if (!lastGifLoaded_) {
@@ -466,7 +466,7 @@ void WorkbenchNowPlayingScreen::OnHide() {
 
 void WorkbenchNowPlayingScreen::OnShow() {
     if (bgGif_ != nullptr && !flipped_ && !pickingPlaylist_) {
-        lv_gif_resume(bgGif_);
+        UpdatePlaybackPausing();
     }
 }
 

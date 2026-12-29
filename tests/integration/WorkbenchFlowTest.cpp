@@ -27,6 +27,7 @@
 #include "platform/IAudioOutput.hpp"
 #include "common/components/BootScreen.hpp"
 #include "common/components/StatusBar.hpp"
+#include "common/fs/LvglStorageBridge.hpp"
 #include "common/navigation/Navigator.hpp"
 #include "common/theme/Theme.hpp"
 #include "core/App.hpp"
@@ -2977,6 +2978,138 @@ TEST(WorkbenchFlowTest, NavigatorAnimationsLaunchZoomCancelSafetyAndReduceMotion
     np.DestroyView();
     lv_obj_delete(npHost);
     lv_group_delete(grp);
+}
+
+TEST(WorkbenchFlowTest, NowPlayingGifResumesAndAdvancesAfterAnimatedNavTransitions) {
+    static constexpr uint8_t kTwoFrameGif[] = {
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x02, 0x00, 0x02, 0x00, 0x81, 0x00, 0x00, 0xFF, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0xFF, 0x0B, 0x4E, 0x45,
+        0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2E, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00, 0x21,
+        0xF9, 0x04, 0x00, 0x04, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02,
+        0x00, 0x00, 0x08, 0x06, 0x00, 0x01, 0x08, 0x04, 0x10, 0x10, 0x00, 0x21, 0xF9, 0x04, 0x01,
+        0x04, 0x00, 0x01, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x81, 0x00,
+        0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x06, 0x00, 0x01,
+        0x08, 0x04, 0x10, 0x10, 0x00, 0x3B,
+    };
+
+    struct MotionGuard {
+        bool prev = motion::IsEnabled();
+        ~MotionGuard() { motion::SetEnabled(prev); }
+    } motionGuard;
+    motion::SetEnabled(true);
+
+    class StubScreen final : public IScreen {
+    public:
+        explicit StubScreen(std::string title) : title_(std::move(title)) {}
+        ~StubScreen() override { DestroyView(); }
+        std::string Title() const override { return title_; }
+        void BuildView(lv_obj_t* root, const core::DisplayProfile&) override {
+            group_ = lv_group_create();
+            lv_obj_t* lbl = lv_label_create(root);
+            lv_label_set_text(lbl, title_.c_str());
+        }
+        void DestroyView() override {
+            if (group_ != nullptr && lv_is_initialized()) {
+                lv_group_delete(group_);
+            }
+            group_ = nullptr;
+        }
+        lv_group_t* Group() const override { return group_; }
+        std::size_t FocusIndex() const override { return 0U; }
+        void SetFocusIndex(std::size_t) override {}
+        void OnResize(const core::DisplayProfile&) override {}
+
+    private:
+        std::string title_;
+        lv_group_t* group_ = nullptr;
+    };
+
+    HeadlessHarness h(320, 240);
+    const fs::path gifDir = h.tmp.Path() / "sdcard" / "Music" / "Test";
+    fs::create_directories(gifDir);
+    {
+        std::ofstream out(gifDir / "anim.gif", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(kTwoFrameGif), sizeof(kTwoFrameGif));
+    }
+    h.sd.SetReadOnly(true);
+    LvglStorageBridge fsBridge(h.sd);
+    fsBridge.Register();
+
+    core::MusicLibraryService lib(h.sd, h.internal);
+    NullAudioDecoder dec;
+    NullAudioOutput audioOut;
+    core::PlaybackService playback(h.sd, lib, dec, audioOut, h.clock);
+    MusicViewState musicState = MusicViewState::CreateSeeded();
+    musicState.sdAvailable = true;
+    musicState.animatedArtworkEnabled = true;
+    musicState.displayAwake = true;
+    musicState.tracks[0].gifPath = "Music/Test/anim.gif";
+    musicState.tracks[0].hasGif = true;
+    musicState.SelectTrack(0);
+    MusicPresenter presenter(lib, playback, h.sd, musicState);
+
+    WorkbenchStatusBar bar(h.root, h.wbTheme, h.app.State().displayProfile);
+    Navigator nav(h.app, h.input, h.classicTheme, bar, h.host);
+    nav.SetAnimationsEnabled(true);
+    nav.ResetToRoot(std::make_unique<StubScreen>("Root"));
+
+    auto findGif = [](auto&& self, lv_obj_t* node) -> lv_obj_t* {
+        if (node == nullptr) return nullptr;
+        if (lv_obj_check_type(node, &lv_gif_class)) return node;
+        const uint32_t count = lv_obj_get_child_count(node);
+        for (uint32_t i = 0; i < count; ++i) {
+            if (lv_obj_t* found = self(self, lv_obj_get_child(node, static_cast<int32_t>(i)))) {
+                return found;
+            }
+        }
+        return nullptr;
+    };
+
+    auto pumpMs = [&](uint32_t totalMs) {
+        const uint32_t steps = (totalMs + 15U) / 16U;
+        for (uint32_t i = 0; i < steps; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            lv_timer_handler();
+        }
+    };
+
+    auto verifyGifAdvances = [&](const char* caseName) {
+        pumpMs(320U);
+        ASSERT_FALSE(nav.IsAnimating()) << caseName;
+        lv_obj_t* gif = findGif(findGif, h.host);
+        ASSERT_NE(gif, nullptr) << caseName;
+        EXPECT_TRUE(lv_gif_is_loaded(gif)) << caseName;
+        const int32_t frameBefore = lv_gif_get_current_frame_index(gif);
+        bool advanced = false;
+        for (int i = 0; i < 20; ++i) {
+            pumpMs(32U);
+            if (lv_gif_get_current_frame_index(gif) != frameBefore) {
+                advanced = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(advanced) << caseName << " (GIF stuck on frame " << frameBefore << ")";
+    };
+
+    // Case 1: Push via LaunchZoom (hides incoming view during 220ms zoom).
+    LaunchRect origin{10, 10, 80, 40, 0x112233U, true};
+    nav.SetNextLaunchOrigin(origin);
+    nav.Push(std::make_unique<WorkbenchNowPlayingScreen>(h.wbTheme, musicState, &presenter));
+    verifyGifAdvances("LaunchZoom");
+
+    // Case 2: Push Queue stub over NowPlaying (OnHide pauses GIF), then Pop back (OnShow resumes).
+    nav.Push(std::make_unique<StubScreen>("Queue"));
+    pumpMs(300U);
+    EXPECT_TRUE(nav.Pop());
+    verifyGifAdvances("PopBackFromQueue");
+
+    // Case 3: Push via SlideTransition (translates incoming view offscreen to x=w).
+    nav.PopToRoot();
+    pumpMs(300U);
+    nav.Push(std::make_unique<WorkbenchNowPlayingScreen>(h.wbTheme, musicState, &presenter));
+    verifyGifAdvances("SlideTransition");
+
+    nav.ResetToRoot(std::make_unique<StubScreen>("Cleanup"));
 }
 
 }  // namespace

@@ -100,6 +100,13 @@ void Navigator::TransitionDoneCb(lv_anim_t* anim) {
     auto* self = static_cast<Navigator*>(lv_anim_get_user_data(anim));
     if (self != nullptr) {
         self->FinishActiveTransition();
+        if (self->activeViewRoot_ != nullptr && lv_is_initialized()) {
+            lv_obj_update_layout(self->activeViewRoot_);
+        }
+        if (auto* top = self->stack_.Top();
+            top != nullptr && top->screen != nullptr && self->activeViewRoot_ != nullptr) {
+            top->screen->OnShow();
+        }
     }
 }
 
