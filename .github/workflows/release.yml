@@ -43,11 +43,43 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build/windows-release/simulator/desktop/Release/*" `
             -DestinationPath "dist/modern-player-windows-x64.zip" -Force
+      - name: Ensure WiX Toolset v3 is available
+        shell: pwsh
+        run: |
+          if ($env:WIX -and (Test-Path "$env:WIX\bin\candle.exe")) {
+            Write-Host "Using preinstalled WiX at $env:WIX\bin"
+            exit 0
+          }
+          if (Get-Command candle.exe -ErrorAction SilentlyContinue) {
+            Write-Host "Using candle.exe from PATH"
+            exit 0
+          }
+          $wixDir = Join-Path $env:RUNNER_TEMP "wix314"
+          $zip = "$wixDir.zip"
+          New-Item -ItemType Directory -Force -Path $wixDir | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -OutFile $zip -UseBasicParsing
+          Expand-Archive -Path $zip -DestinationPath $wixDir -Force
+          Remove-Item $zip -Force
+          echo "WIX_BIN=$wixDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Build Windows MSI installer
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "0.3.0.0" }
+          $args = @(
+            "scripts/build_windows_msi.py",
+            "--exe-dir", "build/windows-release/simulator/desktop/Release",
+            "--out", "dist/ModernPlayer-Setup.msi",
+            "--version", $ver
+          )
+          if ($env:WIX_BIN) { $args += @("--wix-dir", $env:WIX_BIN) }
+          python @args
       - name: Upload Windows release package
         uses: actions/upload-artifact@v7
         with:
           name: release-windows
-          path: dist/modern-player-windows-x64.zip
+          path: |
+            dist/modern-player-windows-x64.zip
+            dist/ModernPlayer-Setup.msi
           if-no-files-found: error
           retention-days: 7
 
