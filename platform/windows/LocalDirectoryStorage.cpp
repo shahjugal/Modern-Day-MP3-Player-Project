@@ -203,13 +203,13 @@ StorageError LocalDirectoryStorage::ResolvePath(const std::string& relative_path
 }
 
 StorageError LocalDirectoryStorage::CheckWriteAllowed() const {
-    if (!mounted_) {
+    if (!mounted_.load(std::memory_order_acquire)) {
         return StorageError::NotPresent;
     }
-    if (read_only_) {
+    if (read_only_.load(std::memory_order_acquire)) {
         return StorageError::ReadOnly;
     }
-    if (simulated_full_) {
+    if (simulated_full_.load(std::memory_order_acquire)) {
         return StorageError::StorageFull;
     }
     return StorageError::Ok;
@@ -219,7 +219,7 @@ StorageError LocalDirectoryStorage::ReadFile(const std::string& relative_path,
                                              std::vector<uint8_t>& out_bytes,
                                              std::size_t max_bytes) const {
     out_bytes.clear();
-    if (!mounted_) {
+    if (!mounted_.load(std::memory_order_acquire)) {
         return StorageError::NotPresent;
     }
 
@@ -262,7 +262,7 @@ StorageError LocalDirectoryStorage::ReadFile(const std::string& relative_path,
 }
 
 bool LocalDirectoryStorage::Exists(const std::string& relative_path) const {
-    if (!mounted_) {
+    if (!mounted_.load(std::memory_order_acquire)) {
         return false;
     }
     fs::path abs_path;
@@ -275,10 +275,10 @@ bool LocalDirectoryStorage::Exists(const std::string& relative_path) const {
 }
 
 StorageError LocalDirectoryStorage::RemoveFile(const std::string& relative_path) {
-    if (!mounted_) {
+    if (!mounted_.load(std::memory_order_acquire)) {
         return StorageError::NotPresent;
     }
-    if (read_only_) {
+    if (read_only_.load(std::memory_order_acquire)) {
         return StorageError::ReadOnly;
     }
 
@@ -306,10 +306,10 @@ StorageError LocalDirectoryStorage::RenameFile(const std::string& from_relative_
                                                const std::string& to_relative_path) {
     // Deliberately skip simulated_full_ (matching RemoveFile) so corrupt-file quarantine still works
     // when internal storage is full.
-    if (!mounted_) {
+    if (!mounted_.load(std::memory_order_acquire)) {
         return StorageError::NotPresent;
     }
-    if (read_only_) {
+    if (read_only_.load(std::memory_order_acquire)) {
         return StorageError::ReadOnly;
     }
     fs::path from_abs;
@@ -354,7 +354,7 @@ StorageError LocalDirectoryStorage::RenameFile(const std::string& from_relative_
 StorageError LocalDirectoryStorage::ListDirectory(const std::string& relative_path,
                                                   std::vector<StorageEntry>& out_entries) const {
     out_entries.clear();
-    if (!mounted_) {
+    if (!mounted_.load(std::memory_order_acquire)) {
         return StorageError::NotPresent;
     }
 
@@ -388,10 +388,10 @@ StorageError LocalDirectoryStorage::ListDirectory(const std::string& relative_pa
 }
 
 StorageError LocalDirectoryStorage::EnsureDirectory(const std::string& relative_path) {
-    if (!mounted_) {
+    if (!mounted_.load(std::memory_order_acquire)) {
         return StorageError::NotPresent;
     }
-    if (read_only_) {
+    if (read_only_.load(std::memory_order_acquire)) {
         return StorageError::ReadOnly;
     }
 
@@ -409,15 +409,17 @@ StorageError LocalDirectoryStorage::EnsureDirectory(const std::string& relative_
 
 StorageInfo LocalDirectoryStorage::GetInfo() const {
     StorageInfo info;
-    info.available = mounted_;
-    info.read_only = read_only_;
-    info.simulated_full = simulated_full_;
+    const bool isMounted = mounted_.load(std::memory_order_acquire);
+    const bool isFull = simulated_full_.load(std::memory_order_acquire);
+    info.available = isMounted;
+    info.read_only = read_only_.load(std::memory_order_acquire);
+    info.simulated_full = isFull;
     info.total_bytes = total_capacity_bytes_;
-    if (!mounted_) {
+    if (!isMounted) {
         return info;
     }
     info.used_bytes =
-        simulated_full_ ? total_capacity_bytes_ : std::min(ComputeUsedBytes(), total_capacity_bytes_);
+        isFull ? total_capacity_bytes_ : std::min(ComputeUsedBytes(), total_capacity_bytes_);
     return info;
 }
 

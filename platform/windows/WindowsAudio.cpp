@@ -14,13 +14,20 @@ WindowsAudio::~WindowsAudio() {
 }
 
 bool WindowsAudio::Configure(uint32_t sample_rate_hz, uint8_t channels) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return ConfigureLocked(sample_rate_hz, channels);
+}
+
+bool WindowsAudio::ConfigureLocked(uint32_t sample_rate_hz, uint8_t channels) {
     if (sample_rate_hz == 0U || channels == 0U || channels > 2U) {
         return false;
     }
-    if (device_id_ != 0U && sample_rate_hz_ == sample_rate_hz && channels_ == channels) {
+    if (device_id_ != 0U &&
+        sample_rate_hz_.load(std::memory_order_relaxed) == sample_rate_hz &&
+        channels_.load(std::memory_order_relaxed) == channels) {
         return true;
     }
-    Close();
+    CloseLocked();
 
     if ((SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) == 0U) {
         if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
@@ -47,8 +54,8 @@ bool WindowsAudio::Configure(uint32_t sample_rate_hz, uint8_t channels) {
     }
 
     device_id_ = static_cast<uint32_t>(id);
-    sample_rate_hz_ = static_cast<uint32_t>(obtained.freq);
-    channels_ = obtained.channels;
+    sample_rate_hz_.store(static_cast<uint32_t>(obtained.freq), std::memory_order_release);
+    channels_.store(obtained.channels, std::memory_order_release);
     mixer_.SyncCurrentGainImmediate();
     mixer_.ResetVoicesUnsafe();
     music_paused_.store(true, std::memory_order_release);
@@ -60,6 +67,7 @@ bool WindowsAudio::Configure(uint32_t sample_rate_hz, uint8_t channels) {
 }
 
 void WindowsAudio::Start() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     music_paused_.store(false, std::memory_order_release);
     if (device_id_ != 0U) {
         SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 0);
@@ -67,6 +75,7 @@ void WindowsAudio::Start() {
 }
 
 void WindowsAudio::Pause() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     music_paused_.store(true, std::memory_order_release);
     if (device_id_ != 0U && !sfx_enabled_.load(std::memory_order_relaxed)) {
         SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 1);
@@ -83,6 +92,7 @@ void WindowsAudio::Stop() {
 }
 
 void WindowsAudio::ClearBuffer() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     if (device_id_ == 0U) {
         ring_.Reset();
         return;
@@ -94,14 +104,19 @@ void WindowsAudio::ClearBuffer() {
 }
 
 void WindowsAudio::Close() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    CloseLocked();
+}
+
+void WindowsAudio::CloseLocked() {
     music_paused_.store(true, std::memory_order_release);
     if (device_id_ != 0U) {
         SDL_CloseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_));
         device_id_ = 0U;
     }
     mixer_.ResetVoicesUnsafe();
-    sample_rate_hz_ = 0U;
-    channels_ = 0U;
+    sample_rate_hz_.store(0U, std::memory_order_release);
+    channels_.store(0U, std::memory_order_release);
     ring_.Reset();
     if (owns_audio_subsystem_) {
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
@@ -110,10 +125,12 @@ void WindowsAudio::Close() {
 }
 
 std::size_t WindowsAudio::WriteSamples(const int16_t* samples, std::size_t sample_count) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     return ring_.Write(samples, sample_count);
 }
 
 std::size_t WindowsAudio::GetWritableSamples() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     return ring_.Writable();
 }
 
@@ -134,10 +151,15 @@ bool WindowsAudio::IsMuted() const {
 }
 
 void WindowsAudio::SetSfxEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    SetSfxEnabledLocked(enabled);
+}
+
+void WindowsAudio::SetSfxEnabledLocked(bool enabled) {
     sfx_enabled_.store(enabled, std::memory_order_relaxed);
     if (enabled) {
         if (device_id_ == 0U) {
-            Configure(kDefaultSfxSampleRateHz, kDefaultSfxChannels);
+            ConfigureLocked(kDefaultSfxSampleRateHz, kDefaultSfxChannels);
         }
         if (device_id_ != 0U) {
             SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 0);
@@ -165,15 +187,16 @@ void WindowsAudio::PlaySfx(SfxKind kind) {
     if (kind == SfxKind::None) {
         return;
     }
+    std::lock_guard<std::mutex> lock(state_mutex_);
     if (device_id_ == 0U) {
-        SetSfxEnabled(true);
+        SetSfxEnabledLocked(true);
     } else {
         sfx_enabled_.store(true, std::memory_order_relaxed);
         if (music_paused_.load(std::memory_order_acquire)) {
             SDL_PauseAudioDevice(static_cast<SDL_AudioDeviceID>(device_id_), 0);
         }
     }
-    if (device_id_ == 0U || sample_rate_hz_ == 0U) {
+    if (device_id_ == 0U || sample_rate_hz_.load(std::memory_order_acquire) == 0U) {
         return;
     }
     mixer_.TriggerSfx(kind);
@@ -190,6 +213,7 @@ void WindowsAudio::RenderMixedSamplesForTest(int16_t* out, std::size_t sample_co
     if (out == nullptr || sample_count == 0U) {
         return;
     }
+    std::lock_guard<std::mutex> lock(state_mutex_);
     if (device_id_ != 0U) {
         const auto id = static_cast<SDL_AudioDeviceID>(device_id_);
         SDL_LockAudioDevice(id);
@@ -211,8 +235,9 @@ void WindowsAudio::AudioCallback(void* userdata, uint8_t* stream, int len) {
 }
 
 void WindowsAudio::FillCallbackBuffer(int16_t* out, std::size_t sample_count) {
-    const uint32_t sr = (sample_rate_hz_ > 0U) ? sample_rate_hz_ : kDefaultSfxSampleRateHz;
-    mixer_.Render(out, sample_count, ring_, sr, channels_,
+    const uint32_t rawSr = sample_rate_hz_.load(std::memory_order_acquire);
+    const uint32_t sr = (rawSr > 0U) ? rawSr : kDefaultSfxSampleRateHz;
+    mixer_.Render(out, sample_count, ring_, sr, channels_.load(std::memory_order_acquire),
                   music_paused_.load(std::memory_order_acquire));
 }
 

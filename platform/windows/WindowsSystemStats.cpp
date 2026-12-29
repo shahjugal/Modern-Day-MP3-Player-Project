@@ -67,6 +67,7 @@ SystemStats WindowsSystemStats::Sample() const {
         const uint64_t nowProc = FileTimeToU64(ftKernel) + FileTimeToU64(ftUser);
         // Sample delta at >= 400 ms intervals (FILETIME units are 100 ns).
         constexpr uint64_t kMinDeltaTicks = 4000000ULL;
+        std::lock_guard<std::mutex> lock(statsMutex_);
         if (!hasBaseline_) {
             prevWallTicks_ = nowWall;
             prevProcTicks_ = nowProc;

@@ -3,6 +3,7 @@
 #include <lvgl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 
 namespace player::presentation::motion {
@@ -26,13 +27,14 @@ constexpr uint32_t kBarSmoothMs = 120U;
 constexpr uint32_t kBounceMs = 110U;
 constexpr uint32_t kMicroNudgeMs = 110U;
 
-inline bool& EnabledFlag() {
-    static bool s_enabled = false;  // Off by default so headless/Classic tests stay deterministic.
+inline std::atomic<bool>& EnabledFlag() {
+    // Off by default so headless/Classic tests stay deterministic.
+    static std::atomic<bool> s_enabled{false};
     return s_enabled;
 }
 
-inline void SetEnabled(bool enabled) { EnabledFlag() = enabled; }
-inline bool IsEnabled() { return EnabledFlag(); }
+inline void SetEnabled(bool enabled) { EnabledFlag().store(enabled, std::memory_order_relaxed); }
+inline bool IsEnabled() { return EnabledFlag().load(std::memory_order_relaxed); }
 
 // Fast-out slow-in cubic deceleration matching iOS UIKit transitions (integer math, ESP32-safe).
 inline int32_t EaseOutCubic(const lv_anim_t* a) {

@@ -58,12 +58,12 @@ constexpr const char* kTag = "ModernPlayer";
 
 void UiTask(void* arg) {
     auto* ctx = static_cast<FirmwareContext*>(arg);
-    ctx->sysStats.SetUiTaskHandle(xTaskGetCurrentTaskHandle());
+    ctx->sysStats.RecordUiTaskStackHwm();
     RegisterTaskWdt();
 
     if (!ctx->display.Initialize()) {
         ESP_LOGE(kTag, "Display initialization failed; aborting UI task");
-        ctx->sysStats.ClearUiTaskHandle();
+        ctx->sysStats.ClearUiTaskStackHwm();
         esp_task_wdt_delete(nullptr);
         vTaskDelete(nullptr);
         return;
@@ -179,16 +179,18 @@ void UiTask(void* arg) {
                            settingsPresenter};
     uiCtx.loadingOverlay = &loadingOverlay;
     uiCtx.getLocalTzOffsetMin = &GetLocalUtcOffsetMinutes;
-    uiCtx.onExportLogs = [ctx]() {
-        if (ctx->ioQueue != nullptr) {
-            const IoCmd cmd = IoCmd::ExportLogs;
-            xQueueSend(ctx->ioQueue, &cmd, 0);
+    uiCtx.onExportLogs = [ctx, &toast]() {
+        const IoCmd cmd = IoCmd::ExportLogs;
+        if (ctx->ioQueue == nullptr || xQueueSend(ctx->ioQueue, &cmd, 0) != pdTRUE) {
+            ctx->logCapture.Warn("IO", "Log export skipped: queue unavailable or full");
+            toast.Show("Export busy", ToastKind::Error);
         }
     };
     uiCtx.onRebuildCache = [ctx]() {
         ctx->rebuildCacheRequested.store(true, std::memory_order_release);
     };
     uiCtx.onClearCache = [ctx, &toast]() {
+        if (ctx->playback) ctx->playback->Stop();
         const auto err = ctx->musicLibrary->ClearCache();
         toast.Show(err == StorageError::Ok ? "Cache cleared" : ToString(err),
                    err == StorageError::Ok ? ToastKind::Success : ToastKind::Error);
@@ -551,6 +553,7 @@ void UiTask(void* arg) {
                      static_cast<unsigned>(REG_READ(UART_STATUS_REG(0)) & UART_RXFIFO_CNT_M));
         }
 
+        ctx->sysStats.RecordUiTaskStackHwm();
         esp_task_wdt_reset();
         ctx->clock.SleepMs(std::clamp<uint32_t>(nextWaitMs, 1U, 16U));
     }
@@ -581,7 +584,7 @@ void UiTask(void* arg) {
     if (ctx->fileSink) {
         ctx->fileSink->Flush();
     }
-    ctx->sysStats.ClearUiTaskHandle();
+    ctx->sysStats.ClearUiTaskStackHwm();
     ctx->power.EnterDeepSleepNow();
     esp_task_wdt_delete(nullptr);
     vTaskDelete(nullptr);

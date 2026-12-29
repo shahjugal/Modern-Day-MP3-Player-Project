@@ -15,14 +15,6 @@ namespace {
 
 using id3_helpers::TrimAscii;
 
-std::string ToLowerAscii(const std::string& raw) {
-    std::string out = raw;
-    for (char& ch : out) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return out;
-}
-
 bool ParseUint32Strict(const std::string& raw, uint32_t& out) {
     if (raw.empty()) {
         return false;
@@ -211,7 +203,7 @@ bool ApplyPlaylistKv(const std::string& key, const std::string& value, bool& sch
 
 }  // namespace
 
-void MusicLibraryService::LoadUserState() {
+void MusicLibraryService::LoadUserStateLocked() {
     ratings_.clear();
     recent_played_.clear();
     std::vector<uint8_t> bytes;
@@ -219,8 +211,7 @@ void MusicLibraryService::LoadUserState() {
         platform::StorageError::Ok) {
         return;
     }
-    const std::string text(bytes.begin(), bytes.end());
-    std::istringstream stream(text);
+    std::istringstream stream(std::string(bytes.begin(), bytes.end()));
     std::string line;
     bool schema_ok = false;
     std::unordered_map<uint32_t, uint8_t> parsed_ratings;
@@ -228,21 +219,17 @@ void MusicLibraryService::LoadUserState() {
     while (std::getline(stream, line)) {
         std::string key;
         std::string value;
-        if (!SplitKeyValue(line, key, value)) {
-            continue;
-        }
+        if (!SplitKeyValue(line, key, value)) continue;
         if (!ParseUserStateLine(key, TrimAscii(value), schema_ok, parsed_ratings, parsed_recent)) {
             return;
         }
     }
-    if (!schema_ok) {
-        return;
-    }
+    if (!schema_ok) return;
     ratings_ = std::move(parsed_ratings);
     recent_played_ = std::move(parsed_recent);
 }
 
-platform::StorageError MusicLibraryService::SaveUserState() const {
+platform::StorageError MusicLibraryService::SaveUserStateLocked() const {
     std::ostringstream oss;
     oss << "# Modern Player music library state\n"
         << "schema_version=" << kUserStateSchemaVersion << "\n";
@@ -250,15 +237,13 @@ platform::StorageError MusicLibraryService::SaveUserState() const {
     for (const auto& entry : sorted_ratings) {
         oss << "rating=" << entry.first << ":" << static_cast<unsigned>(entry.second) << "\n";
     }
-    for (uint32_t id : recent_played_) {
-        oss << "recent=" << id << "\n";
-    }
+    for (uint32_t id : recent_played_) oss << "recent=" << id << "\n";
     const std::string text = oss.str();
     return internal_storage_.WriteFileAtomic(kLibraryStatePath,
                                              std::vector<uint8_t>(text.begin(), text.end()));
 }
 
-void MusicLibraryService::LoadPlaylists() {
+void MusicLibraryService::LoadPlaylistsLocked() {
     playlists_.clear();
     next_playlist_id_ = 1;
     std::vector<uint8_t> bytes;
@@ -266,32 +251,24 @@ void MusicLibraryService::LoadPlaylists() {
         platform::StorageError::Ok) {
         return;
     }
-    const std::string text(bytes.begin(), bytes.end());
-    std::istringstream stream(text);
+    std::istringstream stream(std::string(bytes.begin(), bytes.end()));
     std::string line;
     bool schema_ok = false;
     uint32_t max_id = 0;
     uint32_t file_next_id = 1;
     std::vector<Playlist> parsed;
-
     while (std::getline(stream, line)) {
         std::string key;
         std::string value;
-        if (!SplitKeyValue(line, key, value)) {
-            continue;
-        }
-        if (!ApplyPlaylistKv(key, value, schema_ok, file_next_id, max_id, parsed)) {
-            return;
-        }
+        if (!SplitKeyValue(line, key, value)) continue;
+        if (!ApplyPlaylistKv(key, value, schema_ok, file_next_id, max_id, parsed)) return;
     }
-    if (!schema_ok) {
-        return;
-    }
+    if (!schema_ok) return;
     playlists_ = std::move(parsed);
     next_playlist_id_ = std::max(file_next_id, max_id + 1U);
 }
 
-platform::StorageError MusicLibraryService::SavePlaylists() const {
+platform::StorageError MusicLibraryService::SavePlaylistsLocked() const {
     std::ostringstream oss;
     oss << "# Modern Player playlists\n"
         << "schema_version=" << kUserStateSchemaVersion << "\n"
@@ -310,9 +287,8 @@ platform::StorageError MusicLibraryService::SavePlaylists() const {
 }
 
 platform::StorageError MusicLibraryService::SetRating(uint32_t track_id, uint8_t rating) {
-    if (track_id == 0U) {
-        return platform::StorageError::InvalidPath;
-    }
+    if (track_id == 0U) return platform::StorageError::InvalidPath;
+    std::lock_guard<std::mutex> lock(mutex_);
     const uint8_t clamped = std::min<uint8_t>(rating, 5U);
     if (clamped == 0U) {
         ratings_.erase(track_id);
@@ -320,48 +296,48 @@ platform::StorageError MusicLibraryService::SetRating(uint32_t track_id, uint8_t
         ratings_[track_id] = clamped;
     }
     for (Track& track : tracks_) {
-        if (track.id == track_id) {
-            track.rating = clamped;
-            break;
-        }
+        if (track.id == track_id) { track.rating = clamped; break; }
     }
-    return SaveUserState();
+    return SaveUserStateLocked();
 }
 
-uint8_t MusicLibraryService::GetRating(uint32_t track_id) const {
+uint8_t MusicLibraryService::GetRatingLocked(uint32_t track_id) const {
     const auto it = ratings_.find(track_id);
     return (it != ratings_.end()) ? it->second : 0U;
 }
 
+uint8_t MusicLibraryService::GetRating(uint32_t track_id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return GetRatingLocked(track_id);
+}
+
 platform::StorageError MusicLibraryService::RecordPlayed(uint32_t track_id) {
-    if (track_id == 0U) {
-        return platform::StorageError::InvalidPath;
-    }
+    if (track_id == 0U) return platform::StorageError::InvalidPath;
+    std::lock_guard<std::mutex> lock(mutex_);
     recent_played_.erase(std::remove(recent_played_.begin(), recent_played_.end(), track_id),
                          recent_played_.end());
     recent_played_.insert(recent_played_.begin(), track_id);
-    if (recent_played_.size() > kMaxRecentPlayed) {
-        recent_played_.resize(kMaxRecentPlayed);
-    }
-    return SaveUserState();
+    if (recent_played_.size() > kMaxRecentPlayed) recent_played_.resize(kMaxRecentPlayed);
+    return SaveUserStateLocked();
 }
 
-Playlist* MusicLibraryService::FindPlaylistMutable(uint32_t playlist_id) {
+Playlist* MusicLibraryService::FindPlaylistMutableLocked(uint32_t playlist_id) {
     for (Playlist& pl : playlists_) {
-        if (pl.id == playlist_id) {
-            return &pl;
-        }
+        if (pl.id == playlist_id) return &pl;
+    }
+    return nullptr;
+}
+
+const Playlist* MusicLibraryService::FindPlaylistLocked(uint32_t playlist_id) const {
+    for (const Playlist& pl : playlists_) {
+        if (pl.id == playlist_id) return &pl;
     }
     return nullptr;
 }
 
 const Playlist* MusicLibraryService::FindPlaylist(uint32_t playlist_id) const {
-    for (const Playlist& pl : playlists_) {
-        if (pl.id == playlist_id) {
-            return &pl;
-        }
-    }
-    return nullptr;
+    std::lock_guard<std::mutex> lock(mutex_);
+    return FindPlaylistLocked(playlist_id);
 }
 
 bool MusicLibraryService::CreatePlaylist(const std::string& name, uint32_t& out_id,
@@ -371,9 +347,10 @@ bool MusicLibraryService::CreatePlaylist(const std::string& name, uint32_t& out_
         AssignStorageError(out_err, platform::StorageError::InvalidPath);
         return false;
     }
+    std::lock_guard<std::mutex> lock(mutex_);
     out_id = next_playlist_id_++;
     playlists_.push_back(Playlist{out_id, trimmed, {}});
-    const platform::StorageError err = SavePlaylists();
+    const platform::StorageError err = SavePlaylistsLocked();
     AssignStorageError(out_err, err);
     return err == platform::StorageError::Ok;
 }
@@ -381,18 +358,20 @@ bool MusicLibraryService::CreatePlaylist(const std::string& name, uint32_t& out_
 bool MusicLibraryService::RenamePlaylist(uint32_t playlist_id, const std::string& new_name,
                                          platform::StorageError* out_err) {
     const std::string trimmed = TrimAscii(new_name);
-    Playlist* pl = FindPlaylistMutable(playlist_id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    Playlist* pl = FindPlaylistMutableLocked(playlist_id);
     if (pl == nullptr || trimmed.empty()) {
         AssignStorageError(out_err, platform::StorageError::NotFound);
         return false;
     }
     pl->name = trimmed;
-    const platform::StorageError err = SavePlaylists();
+    const platform::StorageError err = SavePlaylistsLocked();
     AssignStorageError(out_err, err);
     return err == platform::StorageError::Ok;
 }
 
 bool MusicLibraryService::DeletePlaylist(uint32_t playlist_id, platform::StorageError* out_err) {
+    std::lock_guard<std::mutex> lock(mutex_);
     const auto it = std::find_if(playlists_.begin(), playlists_.end(),
                                  [playlist_id](const Playlist& pl) { return pl.id == playlist_id; });
     if (it == playlists_.end()) {
@@ -400,27 +379,29 @@ bool MusicLibraryService::DeletePlaylist(uint32_t playlist_id, platform::Storage
         return false;
     }
     playlists_.erase(it);
-    const platform::StorageError err = SavePlaylists();
+    const platform::StorageError err = SavePlaylistsLocked();
     AssignStorageError(out_err, err);
     return err == platform::StorageError::Ok;
 }
 
 bool MusicLibraryService::AddTrackToPlaylist(uint32_t playlist_id, uint32_t track_id,
                                              platform::StorageError* out_err) {
-    Playlist* pl = FindPlaylistMutable(playlist_id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    Playlist* pl = FindPlaylistMutableLocked(playlist_id);
     if (pl == nullptr || track_id == 0U) {
         AssignStorageError(out_err, platform::StorageError::NotFound);
         return false;
     }
     pl->track_ids.push_back(track_id);
-    const platform::StorageError err = SavePlaylists();
+    const platform::StorageError err = SavePlaylistsLocked();
     AssignStorageError(out_err, err);
     return err == platform::StorageError::Ok;
 }
 
 bool MusicLibraryService::RemoveTrackFromPlaylist(uint32_t playlist_id, uint32_t track_id,
                                                   platform::StorageError* out_err) {
-    Playlist* pl = FindPlaylistMutable(playlist_id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    Playlist* pl = FindPlaylistMutableLocked(playlist_id);
     if (pl == nullptr) {
         AssignStorageError(out_err, platform::StorageError::NotFound);
         return false;
@@ -432,7 +413,7 @@ bool MusicLibraryService::RemoveTrackFromPlaylist(uint32_t playlist_id, uint32_t
         AssignStorageError(out_err, platform::StorageError::NotFound);
         return false;
     }
-    const platform::StorageError err = SavePlaylists();
+    const platform::StorageError err = SavePlaylistsLocked();
     AssignStorageError(out_err, err);
     return err == platform::StorageError::Ok;
 }
@@ -440,67 +421,63 @@ bool MusicLibraryService::RemoveTrackFromPlaylist(uint32_t playlist_id, uint32_t
 bool MusicLibraryService::MoveTrackInPlaylist(uint32_t playlist_id, std::size_t from_index,
                                               std::size_t to_index,
                                               platform::StorageError* out_err) {
-    Playlist* pl = FindPlaylistMutable(playlist_id);
-    if (pl == nullptr || from_index >= pl->track_ids.size() ||
-        to_index >= pl->track_ids.size()) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Playlist* pl = FindPlaylistMutableLocked(playlist_id);
+    if (pl == nullptr || from_index >= pl->track_ids.size() || to_index >= pl->track_ids.size()) {
         AssignStorageError(out_err, platform::StorageError::NotFound);
         return false;
     }
     const uint32_t id = pl->track_ids[from_index];
     pl->track_ids.erase(pl->track_ids.begin() + static_cast<std::ptrdiff_t>(from_index));
     pl->track_ids.insert(pl->track_ids.begin() + static_cast<std::ptrdiff_t>(to_index), id);
-    const platform::StorageError err = SavePlaylists();
+    const platform::StorageError err = SavePlaylistsLocked();
     AssignStorageError(out_err, err);
     return err == platform::StorageError::Ok;
 }
 
-bool MusicLibraryService::FindTrackCopy(uint32_t track_id, Track& out) const {
-    if (const Track* mem = FindTrack(track_id)) {
-        out = *mem;
-        return true;
-    }
-    if (!using_paged_index_ || !index_store_.FindTrackById(track_id, out)) {
-        return false;
-    }
-    out.rating = GetRating(out.id);
+bool MusicLibraryService::FindTrackCopyLocked(uint32_t track_id, Track& out) const {
+    if (const Track* mem = FindTrackLocked(track_id)) { out = *mem; return true; }
+    if (!using_paged_index_ || !index_store_.FindTrackById(track_id, out)) return false;
+    out.rating = GetRatingLocked(out.id);
     return true;
 }
 
-const Track* MusicLibraryService::FindTrack(uint32_t track_id) const {
+bool MusicLibraryService::FindTrackCopy(uint32_t track_id, Track& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return FindTrackCopyLocked(track_id, out);
+}
+
+const Track* MusicLibraryService::FindTrackLocked(uint32_t track_id) const {
     for (const Track& track : tracks_) {
-        if (track.id == track_id) {
-            return &track;
-        }
+        if (track.id == track_id) return &track;
     }
     return nullptr;
 }
 
+const Track* MusicLibraryService::FindTrack(uint32_t track_id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return FindTrackLocked(track_id);
+}
+
 std::vector<Album> MusicLibraryService::ListAlbums() const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::map<std::string, Album> grouped;
     for (const Track& t : tracks_) {
         Album& album = grouped[t.album];
-        if (album.track_count == 0) {
-            album.name = t.album;
-            album.artist = t.artist;
-        }
-        if (album.cover_path.empty() && !t.cover_path.empty()) {
-            album.cover_path = t.cover_path;
-        }
-        if (album.gif_path.empty() && !t.gif_path.empty()) {
-            album.gif_path = t.gif_path;
-        }
+        if (album.track_count == 0) { album.name = t.album; album.artist = t.artist; }
+        if (album.cover_path.empty() && !t.cover_path.empty()) album.cover_path = t.cover_path;
+        if (album.gif_path.empty() && !t.gif_path.empty()) album.gif_path = t.gif_path;
         album.track_ids.push_back(t.id);
         ++album.track_count;
     }
     std::vector<Album> out;
     out.reserve(grouped.size());
-    for (auto& kv : grouped) {
-        out.push_back(std::move(kv.second));
-    }
+    for (auto& kv : grouped) out.push_back(std::move(kv.second));
     return out;
 }
 
 std::vector<Artist> MusicLibraryService::ListArtists() const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::map<std::string, Artist> grouped;
     std::map<std::string, std::set<std::string>> album_sets;
     for (const Track& t : tracks_) {
@@ -521,68 +498,55 @@ std::vector<Artist> MusicLibraryService::ListArtists() const {
 }
 
 std::vector<std::string> MusicLibraryService::ListGenres() const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::set<std::string> unique;
     for (const Track& t : tracks_) {
-        if (!t.genre.empty()) {
-            unique.insert(t.genre);
-        }
+        if (!t.genre.empty()) unique.insert(t.genre);
     }
     return std::vector<std::string>(unique.begin(), unique.end());
 }
 
 std::vector<Track> MusicLibraryService::ListRecentlyPlayed() const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Track> out;
     for (uint32_t id : recent_played_) {
         Track t{};
-        if (FindTrackCopy(id, t)) {
-            out.push_back(std::move(t));
-        }
+        if (FindTrackCopyLocked(id, t)) out.push_back(std::move(t));
     }
     return out;
 }
 
 std::vector<Track> MusicLibraryService::GetTracksForAlbum(const std::string& album) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Track> out;
-    for (const Track& t : tracks_) {
-        if (t.album == album) {
-            out.push_back(t);
-        }
-    }
+    for (const Track& t : tracks_) if (t.album == album) out.push_back(t);
     return out;
 }
 
 std::vector<Track> MusicLibraryService::GetTracksForArtist(const std::string& artist) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Track> out;
     for (const Track& t : tracks_) {
-        const std::string& key = !t.album_artist.empty() ? t.album_artist : t.artist;
-        if (key == artist) {
-            out.push_back(t);
-        }
+        if ((!t.album_artist.empty() ? t.album_artist : t.artist) == artist) out.push_back(t);
     }
     return out;
 }
 
 std::vector<Track> MusicLibraryService::GetTracksForGenre(const std::string& genre) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Track> out;
-    for (const Track& t : tracks_) {
-        if (t.genre == genre) {
-            out.push_back(t);
-        }
-    }
+    for (const Track& t : tracks_) if (t.genre == genre) out.push_back(t);
     return out;
 }
 
 std::vector<Track> MusicLibraryService::GetTracksForPlaylist(uint32_t playlist_id) const {
-    const Playlist* pl = FindPlaylist(playlist_id);
-    if (pl == nullptr) {
-        return {};
-    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    const Playlist* pl = FindPlaylistLocked(playlist_id);
+    if (pl == nullptr) return {};
     std::vector<Track> out;
     for (uint32_t id : pl->track_ids) {
         Track t{};
-        if (FindTrackCopy(id, t)) {
-            out.push_back(std::move(t));
-        }
+        if (FindTrackCopyLocked(id, t)) out.push_back(std::move(t));
     }
     return out;
 }

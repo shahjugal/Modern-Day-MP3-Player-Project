@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstddef>
 
+#include "platform/LargeBuffer.hpp"
+
 namespace player::presentation {
 namespace {
 
@@ -461,27 +463,32 @@ struct AtlasEntry {
     lv_image_dsc_t dsc{};
 };
 
+int CountCoveredSubpixels(MediaIcon icon, uint16_t pxX, uint16_t pxY, int samples) {
+    int covered = 0;
+    const float invSize = 1.0f / static_cast<float>(kAtlasSize);
+    const float invSamples = 1.0f / static_cast<float>(samples);
+    for (int sampleIdx = 0; sampleIdx < samples * samples; ++sampleIdx) {
+        const int subX = sampleIdx % samples;
+        const int subY = sampleIdx / samples;
+        const float normU =
+            (static_cast<float>(pxX) + (static_cast<float>(subX) + 0.5f) * invSamples) * invSize;
+        const float normV =
+            (static_cast<float>(pxY) + (static_cast<float>(subY) + 0.5f) * invSamples) * invSize;
+        if (EvalIcon(icon, {normU, normV}) <= 0.0f) {
+            ++covered;
+        }
+    }
+    return covered;
+}
+
 void RasterizeIcon(MediaIcon icon, AtlasEntry& entry) {
     constexpr int kSamples = 4;
-    for (uint16_t y = 0; y < kAtlasSize; ++y) {
-        for (uint16_t x = 0; x < kAtlasSize; ++x) {
-            int covered = 0;
-            for (int sy = 0; sy < kSamples; ++sy) {
-                for (int sx = 0; sx < kSamples; ++sx) {
-                    const float u =
-                        (static_cast<float>(x) + (static_cast<float>(sx) + 0.5f) / kSamples) /
-                        static_cast<float>(kAtlasSize);
-                    const float v =
-                        (static_cast<float>(y) + (static_cast<float>(sy) + 0.5f) / kSamples) /
-                        static_cast<float>(kAtlasSize);
-                    if (EvalIcon(icon, {u, v}) <= 0.0f) {
-                        ++covered;
-                    }
-                }
-            }
-            const uint32_t alpha = (static_cast<uint32_t>(covered) * 255U) /
-                                   static_cast<uint32_t>(kSamples * kSamples);
-            entry.pixels[static_cast<std::size_t>(y) * kAtlasSize + x] =
+    constexpr uint32_t kSampleCount = static_cast<uint32_t>(kSamples * kSamples);
+    for (uint16_t pxY = 0; pxY < kAtlasSize; ++pxY) {
+        for (uint16_t pxX = 0; pxX < kAtlasSize; ++pxX) {
+            const int covered = CountCoveredSubpixels(icon, pxX, pxY, kSamples);
+            const uint32_t alpha = (static_cast<uint32_t>(covered) * 255U) / kSampleCount;
+            entry.pixels[static_cast<std::size_t>(pxY) * kAtlasSize + pxX] =
                 static_cast<uint8_t>(alpha);
         }
     }
@@ -496,16 +503,22 @@ void RasterizeIcon(MediaIcon icon, AtlasEntry& entry) {
     entry.dsc.data = entry.pixels.data();
 }
 
-const std::array<AtlasEntry, kIconCount>& EnsureAtlas() {
-    static std::array<AtlasEntry, kIconCount> s_atlas;
-    static bool s_ready = false;
-    if (!s_ready) {
-        for (std::size_t i = 0; i < kIconCount; ++i) {
-            RasterizeIcon(static_cast<MediaIcon>(i), s_atlas[i]);
+// Allocated in PSRAM on ESP32-S3 via LargeVector (saves ~21.7 KB internal SRAM .bss)
+// and initialized once thread-safely via C++11 magic static.
+struct AtlasStorage {
+    platform::LargeVector<AtlasEntry> entries;
+
+    AtlasStorage() {
+        entries.resize(kIconCount);
+        for (std::size_t iconIdx = 0; iconIdx < kIconCount; ++iconIdx) {
+            RasterizeIcon(static_cast<MediaIcon>(iconIdx), entries[iconIdx]);
         }
-        s_ready = true;
     }
-    return s_atlas;
+};
+
+const platform::LargeVector<AtlasEntry>& EnsureAtlas() {
+    static const AtlasStorage s_storage;
+    return s_storage.entries;
 }
 
 }  // namespace

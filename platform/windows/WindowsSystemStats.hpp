@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 
 #include "platform/ISystemStats.hpp"
 
@@ -17,6 +18,7 @@ public:
 
 private:
     uint32_t processorCount_ = 1;
+    mutable std::mutex statsMutex_;
     mutable uint64_t prevWallTicks_ = 0;
     mutable uint64_t prevProcTicks_ = 0;
     mutable uint8_t cachedCpuPercent_ = 0;

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -12,22 +13,25 @@ namespace player::platform {
 class Esp32I2sAudio;
 
 // Live ESP32-S3 telemetry using heap_caps_get_* (Internal SRAM / Octal PSRAM),
-// FreeRTOS idle-task CPU %, task stack high-water marks, audio health, and boot reset reason.
+// FreeRTOS idle-task CPU %, in-task sampled stack high-water marks (no cross-task TaskHandle
+// dereference / TOCTOU UAF), audio health, and boot reset reason.
 class Esp32SystemStats final : public ISystemStats {
 public:
     Esp32SystemStats() = default;
 
-    void SetTaskHandles(TaskHandle_t uiTask, TaskHandle_t audioTask, TaskHandle_t ioTask) {
-        uiTask_.store(uiTask, std::memory_order_release);
-        audioTask_.store(audioTask, std::memory_order_release);
-        ioTask_.store(ioTask, std::memory_order_release);
+    // Call from inside each task so uxTaskGetStackHighWaterMark(nullptr) is always valid.
+    void RecordUiTaskStackHwm() {
+        uiStackFreeBytes_.store(SampleCurrentStackBytes(), std::memory_order_relaxed);
     }
-    void SetUiTaskHandle(TaskHandle_t h) { uiTask_.store(h, std::memory_order_release); }
-    void SetAudioTaskHandle(TaskHandle_t h) { audioTask_.store(h, std::memory_order_release); }
-    void SetIoTaskHandle(TaskHandle_t h) { ioTask_.store(h, std::memory_order_release); }
-    void ClearUiTaskHandle() { uiTask_.store(nullptr, std::memory_order_release); }
-    void ClearAudioTaskHandle() { audioTask_.store(nullptr, std::memory_order_release); }
-    void ClearIoTaskHandle() { ioTask_.store(nullptr, std::memory_order_release); }
+    void RecordAudioTaskStackHwm() {
+        audioStackFreeBytes_.store(SampleCurrentStackBytes(), std::memory_order_relaxed);
+    }
+    void RecordIoTaskStackHwm() {
+        ioStackFreeBytes_.store(SampleCurrentStackBytes(), std::memory_order_relaxed);
+    }
+    void ClearUiTaskStackHwm() { uiStackFreeBytes_.store(0U, std::memory_order_relaxed); }
+    void ClearAudioTaskStackHwm() { audioStackFreeBytes_.store(0U, std::memory_order_relaxed); }
+    void ClearIoTaskStackHwm() { ioStackFreeBytes_.store(0U, std::memory_order_relaxed); }
     void SetAudioSource(const Esp32I2sAudio* audio) {
         audio_.store(audio, std::memory_order_release);
     }
@@ -38,11 +42,16 @@ public:
     SystemStats Sample() const override;
 
 private:
-    std::atomic<TaskHandle_t> uiTask_{nullptr};
-    std::atomic<TaskHandle_t> audioTask_{nullptr};
-    std::atomic<TaskHandle_t> ioTask_{nullptr};
+    static uint32_t SampleCurrentStackBytes() {
+        return static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
+    }
+
+    std::atomic<uint32_t> uiStackFreeBytes_{0U};
+    std::atomic<uint32_t> audioStackFreeBytes_{0U};
+    std::atomic<uint32_t> ioStackFreeBytes_{0U};
     std::atomic<const Esp32I2sAudio*> audio_{nullptr};
     std::atomic<uint32_t> audioPumpMaxUs_{0U};
+    mutable std::mutex statsMutex_;
     mutable bool hasBaseline_ = false;
     mutable uint32_t prevIdleTicks_ = 0U;
     mutable uint32_t prevTotalTicks_ = 0U;

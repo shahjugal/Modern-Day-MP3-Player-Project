@@ -1,6 +1,7 @@
 #include "DesktopShellHelpers.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <ctime>
 #include <vector>
@@ -11,12 +12,12 @@ namespace player::desktop {
 using namespace player::presentation;
 namespace {
 
-core::LogCapture* s_logCapture = nullptr;
+std::atomic<core::LogCapture*> s_logCapture{nullptr};
 
 }  // namespace
 
 void SetLogCapture(core::LogCapture* capture) {
-    s_logCapture = capture;
+    s_logCapture.store(capture, std::memory_order_release);
 }
 
 int16_t GetLocalUtcOffsetMinutes() {
@@ -101,7 +102,8 @@ std::string FormatWallClockText(bool use24h, player::core::ClockTimezone tz,
 }
 
 void LvglLogPrintCb(lv_log_level_t level, const char* buf) {
-    if (s_logCapture == nullptr || buf == nullptr) {
+    core::LogCapture* capture = s_logCapture.load(std::memory_order_acquire);
+    if (capture == nullptr || buf == nullptr) {
         return;
     }
     player::core::LogLevel mapped = player::core::LogLevel::Info;
@@ -114,12 +116,13 @@ void LvglLogPrintCb(lv_log_level_t level, const char* buf) {
     while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) {
         msg.pop_back();
     }
-    s_logCapture->Log(mapped, "LVGL", msg);
+    capture->Log(mapped, "LVGL", msg);
 }
 
 void LogInfo(const char* tag, const std::string& msg) {
-    if (s_logCapture != nullptr) {
-        s_logCapture->Info(tag, msg);
+    core::LogCapture* capture = s_logCapture.load(std::memory_order_acquire);
+    if (capture != nullptr) {
+        capture->Info(tag, msg);
     } else {
         std::printf("[%s] %s\n", tag, msg.c_str());
         std::fflush(stdout);

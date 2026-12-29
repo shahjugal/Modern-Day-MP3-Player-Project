@@ -273,8 +273,8 @@ void WorkbenchSettingsScreen::BuildAppearancePane() {
         lv_obj_set_style_border_width(chip, 1, LV_PART_MAIN);
         lv_obj_set_style_border_color(
             chip, lv_color_hex(active ? pal.primary : theme_.BorderHex()), LV_PART_MAIN);
-        lv_obj_set_style_border_opa(chip, active ? LV_OPA_COVER : theme_.BorderOpa(),
-                                    LV_PART_MAIN);
+        lv_obj_set_style_border_opa(
+            chip, active ? static_cast<lv_opa_t>(LV_OPA_COVER) : theme_.BorderOpa(), LV_PART_MAIN);
         lv_obj_set_style_bg_color(
             chip,
             lv_color_hex(active ? theme_.AccentSoftHex()

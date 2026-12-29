@@ -124,7 +124,7 @@ void MusicPresenter::RebuildLibraryView() {
     viewState_.totalTrackCount = library_.GetIndexedTrackCount();
 
     if (!viewState_.isPagedLibrary) {
-        const auto& songs = library_.ListAllSongs();
+        const std::vector<core::Track> songs = library_.CopyAllSongs();
         viewState_.tracks.reserve(songs.size());
         for (std::size_t i = 0; i < songs.size(); ++i) {
             viewState_.tracks.push_back(MapTrack(songs[i]));
@@ -133,7 +133,7 @@ void MusicPresenter::RebuildLibraryView() {
     }
 
     viewState_.playlists.clear();
-    for (const core::Playlist& pl : library_.ListPlaylists()) {
+    for (const core::Playlist& pl : library_.CopyPlaylists()) {
         viewState_.playlists.push_back(
             PlaylistInfo{pl.id, pl.name, MapTrackIdsToIndices(pl.track_ids), pl.track_ids});
     }

@@ -58,20 +58,23 @@ Esp32Input::~Esp32Input() {
     }
 }
 
-void IRAM_ATTR Esp32Input::GpioIsrTrampoline(void* arg) {
-    auto* b = static_cast<IsrPinBinding*>(arg);
-    if (b == nullptr || b->owner == nullptr || b->owner->rawQueue_ == nullptr || b->gpio < 0) {
+// Installed via gpio_install_isr_service(0) (non-IRAM flag); omit IRAM_ATTR because
+// gpio_get_level() is only IRAM-safe when CONFIG_GPIO_CTRL_FUNC_IN_IRAM is enabled.
+void Esp32Input::GpioIsrTrampoline(void* arg) {
+    auto* binding = static_cast<IsrPinBinding*>(arg);
+    if (binding == nullptr || binding->owner == nullptr ||
+        binding->owner->rawQueue_ == nullptr || binding->gpio < 0) {
         return;
     }
-    const int lvl = gpio_get_level(static_cast<gpio_num_t>(b->gpio));
+    const int lvl = gpio_get_level(static_cast<gpio_num_t>(binding->gpio));
     core::events::RawHwEvent raw{};
-    raw.source = b->source;
-    raw.value = (b->activeLow ? (lvl == 0) : (lvl != 0)) ? 1 : 0;
+    raw.source = binding->source;
+    raw.value = (binding->activeLow ? (lvl == 0) : (lvl != 0)) ? 1 : 0;
     raw.timestampMs = static_cast<uint64_t>(esp_timer_get_time() / 1000LL);
     BaseType_t woken = pdFALSE;
-    xQueueSendFromISR(b->owner->rawQueue_, &raw, &woken);
+    xQueueSendFromISR(binding->owner->rawQueue_, &raw, &woken);
     if (woken == pdTRUE) {
-        portYIELD_FROM_ISR();
+        portYIELD_FROM_ISR(woken);
     }
 }
 
@@ -115,7 +118,7 @@ bool Esp32Input::Initialize() {
                  board::kChargeDetectActiveLow, 9U);
     AttachPinIsr(board::kSdCardDetectPin, RawHwSource::SdCardDetect,
                  board::kSdCardDetectActiveLow, 10U);
-    headphonesConnected_ = ReadInitialHeadphones();
+    headphonesConnected_.store(ReadInitialHeadphones(), std::memory_order_release);
 
 #if !PLAYER_BOARD_PROFILE_QEMU
     if (board::kEncAPin >= 0 && board::kEncBPin >= 0) {

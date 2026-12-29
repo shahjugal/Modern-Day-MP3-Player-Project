@@ -57,7 +57,9 @@ inline void PageFlipFocusCb(lv_event_t* event) {
     binding->state->page = binding->targetPage;
     binding->state->savedGridFocus = binding->targetFocus;
     if (binding->onNeedRebuild) {
-        binding->onNeedRebuild();
+        // Copy locally so synchronous host cleanup cannot free binding mid-call.
+        std::function<void()> onRebuild = binding->onNeedRebuild;
+        onRebuild();
     }
 }
 

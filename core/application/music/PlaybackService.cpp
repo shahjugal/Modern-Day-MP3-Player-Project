@@ -138,7 +138,12 @@ bool PlaybackService::ShuffleAll() {
         const uint32_t pickCount = std::min<uint32_t>(totalTracks, 500U);
         trackIds.reserve(pickCount);
         for (uint32_t pickIdx = 0U; pickIdx < pickCount; ++pickIdx) {
-            const uint32_t randomIdx = static_cast<uint32_t>(rng_() % totalTracks);
+            uint32_t rawRand = 0U;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                rawRand = rng_();
+            }
+            const uint32_t randomIdx = rawRand % totalTracks;
             Track sampledTrack{};
             const bool readOk = library_.ReadIndexedTrackAt(randomIdx, sampledTrack);
             if (readOk &&
@@ -148,7 +153,7 @@ bool PlaybackService::ShuffleAll() {
         }
         return !trackIds.empty() && PlayQueue(trackIds, 0U, true);
     }
-    const auto& songs = library_.ListAllSongs();
+    const std::vector<Track> songs = library_.CopyAllSongs();
     if (songs.empty()) {
         std::lock_guard<std::mutex> lock(mutex_);
         last_error_ = "No tracks in library";
@@ -158,7 +163,12 @@ bool PlaybackService::ShuffleAll() {
     for (const Track& song : songs) {
         trackIds.push_back(song.id);
     }
-    const std::size_t startIndex = static_cast<std::size_t>(rng_() % trackIds.size());
+    uint32_t rawRand = 0U;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        rawRand = rng_();
+    }
+    const std::size_t startIndex = static_cast<std::size_t>(rawRand % trackIds.size());
     return PlayQueue(trackIds, startIndex, true);
 }
 

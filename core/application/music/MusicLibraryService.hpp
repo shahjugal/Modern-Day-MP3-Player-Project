@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -89,7 +90,12 @@ public:
                              platform::StorageError* out_err = nullptr);
 
     // Queries (small libraries live in tracks_; >2000-track libraries page from v2 index).
+    // Concurrent callers should prefer CopyAllSongs()/CopyPlaylists()/FindTrackCopy().
     const std::vector<Track>& ListAllSongs() const { return tracks_; }
+    std::vector<Track> CopyAllSongs() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return tracks_;
+    }
     uint32_t GetIndexedTrackCount() const;
     bool ReadIndexedTrackAt(uint32_t index, Track& out);
     bool ReadSortedTrackAt(SortOrder order, uint32_t sorted_pos, Track& out);
@@ -98,10 +104,22 @@ public:
     bool ReadGroupTrackAt(SortOrder order, uint32_t group_index, uint32_t track_offset,
                           Track& out) const;
     bool ReadIndexedTrackSlice(uint32_t startIndex, uint32_t count, std::vector<Track>& out);
-    bool IsUsingPagedIndex() const { return using_paged_index_; }
-    bool HasOpenIndex() const { return index_store_.IsOpen(); }
-    bool IsScanCapped() const { return scan_capped_; }
-    platform::StorageError IndexPersistError() const { return index_persist_error_; }
+    bool IsUsingPagedIndex() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return using_paged_index_;
+    }
+    bool HasOpenIndex() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return index_store_.IsOpen();
+    }
+    bool IsScanCapped() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return scan_capped_;
+    }
+    platform::StorageError IndexPersistError() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return index_persist_error_;
+    }
     bool FindTrackCopy(uint32_t track_id, Track& out) const;
     const Track* FindTrack(uint32_t track_id) const;
     std::vector<Album> ListAlbums() const;
@@ -109,6 +127,10 @@ public:
     std::vector<std::string> ListGenres() const;
     std::vector<Track> ListRecentlyPlayed() const;
     const std::vector<Playlist>& ListPlaylists() const { return playlists_; }
+    std::vector<Playlist> CopyPlaylists() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return playlists_;
+    }
     const Playlist* FindPlaylist(uint32_t playlist_id) const;
 
     std::vector<Track> GetTracksForAlbum(const std::string& album) const;
@@ -116,20 +138,30 @@ public:
     std::vector<Track> GetTracksForGenre(const std::string& genre) const;
     std::vector<Track> GetTracksForPlaylist(uint32_t playlist_id) const;
 
-    LibraryStatus LastStatus() const { return last_status_; }
+    LibraryStatus LastStatus() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return last_status_;
+    }
 
 private:
     void ScanDirectoryRecursive(const std::string& rel_dir, std::size_t depth,
-                                std::vector<Track>& out_tracks);
-    void ApplyRatingsToTracks();
-    void LoadUserState();
-    void LoadPlaylists();
-    LibraryStatus LoadCache();
-    platform::StorageError SaveCache(const LibraryDirStamp* stamp = nullptr) const;
-    platform::StorageError SaveUserState() const;
-    platform::StorageError SavePlaylists() const;
-    Playlist* FindPlaylistMutable(uint32_t playlist_id);
+                                std::vector<Track>& out_tracks, bool& out_scan_capped) const;
+    uint8_t GetRatingLocked(uint32_t track_id) const;
+    bool FindTrackCopyLocked(uint32_t track_id, Track& out) const;
+    const Track* FindTrackLocked(uint32_t track_id) const;
+    void ApplyRatingsToTracksLocked();
+    void LoadUserStateLocked();
+    void LoadPlaylistsLocked();
+    LibraryStatus LoadCacheLocked();
+    platform::StorageError SaveCacheLocked(const LibraryDirStamp* stamp = nullptr) const;
+    platform::StorageError SaveUserStateLocked() const;
+    platform::StorageError SavePlaylistsLocked() const;
+    Playlist* FindPlaylistMutableLocked(uint32_t playlist_id);
+    const Playlist* FindPlaylistLocked(uint32_t playlist_id) const;
 
+    // Lock order: PlaybackService::mutex_ -> MusicLibraryService::mutex_
+    //             -> LibraryIndexStore::ioMutex_ -> storage mutex.
+    mutable std::mutex mutex_;
     platform::IRemovableStorage& sd_storage_;
     platform::IInternalStorage& internal_storage_;
     LibraryIndexStore index_store_;

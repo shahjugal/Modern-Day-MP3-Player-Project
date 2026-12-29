@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 #include "application/events/RawHwEvent.hpp"
@@ -33,8 +34,12 @@ public:
     bool PushEvent(InputEvent ev);
     bool PollEvent(InputEvent& out) override;
 
-    void SetHeadphonesConnected(bool connected) { headphonesConnected_ = connected; }
-    bool IsHeadphonesConnected() const { return headphonesConnected_; }
+    void SetHeadphonesConnected(bool connected) {
+        headphonesConnected_.store(connected, std::memory_order_release);
+    }
+    bool IsHeadphonesConnected() const {
+        return headphonesConnected_.load(std::memory_order_acquire);
+    }
     bool ReadInitialPowerHeld() const;
     bool ReadInitialHeadphones() const;
     bool ReadInitialChargeDetect() const;
@@ -56,7 +61,7 @@ private:
     QueueHandle_t rawQueue_ = nullptr;  // ISR-safe RawHwEvents fed to HardwareEventTranslator
     IsrPinBinding isrPins_[11]{};
     bool isrServiceInstalled_ = false;
-    bool headphonesConnected_ = false;
+    std::atomic<bool> headphonesConnected_{false};
     void* pcntUnit_ = nullptr;
     void* pcntChan_ = nullptr;
     int lastPcnt_ = 0;

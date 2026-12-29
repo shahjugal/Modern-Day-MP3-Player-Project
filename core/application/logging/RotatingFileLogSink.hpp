@@ -98,6 +98,11 @@ private:
     platform::IInternalStorage& internalStorage_;
     ClockFn clockFn_;
 
+    // Lock order: exportMutex_ -> mutex_ (prevents ClearLogs() deleting files mid-export).
+    // Note: onProgress must not re-enter ExportClosedHours() or ClearLogs().
+    // exportInProgress_ (guarded by mutex_) defers auto-pruning during active export without
+    // blocking Write()/Flush() on slow SD I/O.
+    mutable std::mutex exportMutex_;
     mutable std::mutex mutex_;
     std::string ramBuffer_;
     std::string activeHourKey_;
@@ -105,6 +110,7 @@ private:
     std::string activeFileName_;
     bool hasActiveHour_ = false;
     bool autoPrune_ = true;
+    bool exportInProgress_ = false;
 };
 
 }  // namespace player::core

@@ -64,19 +64,22 @@ public:
 #endif
 
 private:
-    void SetAmpEnabled(bool enabled);
+    void SetAmpEnabledLocked(bool enabled);
+    void ResetRingLocked();
 
+    // Lock order: stateMutex_ -> ringMutex_. ringMutex_ is held only for fast ring ops.
     SpscRingBuffer<int16_t> ring_;
     PcmMixer mixer_;
     int16_t dmaScratch_[kDrainFrames * 2U]{};
     SemaphoreHandle_t stateMutex_ = nullptr;
+    mutable SemaphoreHandle_t ringMutex_ = nullptr;
     void* txHandle_ = nullptr;
     std::atomic<bool> configured_{false};
-    std::atomic<bool> ampEnabled_{false};
+    bool ampEnabled_ = false;
     std::atomic<bool> ampWakeRequested_{false};
     std::atomic<uint32_t> sampleRateHz_{kDefaultSampleRateHz};
     std::atomic<uint8_t> channels_{kDefaultChannels};
-    std::atomic<uint32_t> idleMs_{0U};
+    uint32_t idleMs_ = 0U;  // Owned solely by AudioPumpTask inside PumpDmaChunk().
     std::atomic<bool> musicPaused_{true};
     std::atomic<uint32_t> underruns_{0U};
 #if PLAYER_BOARD_PROFILE_QEMU

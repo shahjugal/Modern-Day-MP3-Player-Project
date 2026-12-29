@@ -66,6 +66,7 @@ std::size_t RotatingFileLogSink::ClosedHourFileCount() const {
 }
 
 std::size_t RotatingFileLogSink::ClearLogs() {
+    std::lock_guard<std::mutex> exportLock(exportMutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     std::size_t removed = 0;
     ramBuffer_.clear();
@@ -183,7 +184,7 @@ bool RotatingFileLogSink::IsAutoPruneEnabled() const {
 }
 
 void RotatingFileLogSink::PruneClosedFilesLocked() {
-    if (!autoPrune_) {
+    if (!autoPrune_ || exportInProgress_) {
         return;
     }
     std::vector<ClosedFileEntry> files = CollectClosedFilesLocked();
@@ -263,6 +264,7 @@ LogExportResult RotatingFileLogSink::ExportClosedHours(platform::IRemovableStora
         return res;
     }
     const std::size_t safeChunk = std::max<std::size_t>(chunkBytes, 256U);
+    std::lock_guard<std::mutex> exportLock(exportMutex_);
     const LogTimestamp ts = clockFn_ ? clockFn_() : LogTimestamp{};
     std::vector<ClosedFileEntry> closed;
     {
@@ -270,10 +272,22 @@ LogExportResult RotatingFileLogSink::ExportClosedHours(platform::IRemovableStora
         // Seal any completed prior hour while leaving the active hour file untouched.
         RotateIfNeededLocked(ts);
         closed = CollectClosedFilesLocked();
+        if (closed.empty()) {
+            return res;
+        }
+        exportInProgress_ = true;
     }
-    if (closed.empty()) {
-        return res;
-    }
+
+    struct ExportFlagGuard {
+        std::mutex& mutex;
+        bool& flag;
+        RotatingFileLogSink& self;
+        ~ExportFlagGuard() {
+            std::lock_guard<std::mutex> lock(mutex);
+            flag = false;
+            self.PruneClosedFilesLocked();
+        }
+    } exportGuard{mutex_, exportInProgress_, *this};
 
     LogExportProgress progress{};
     progress.totalFiles = closed.size();

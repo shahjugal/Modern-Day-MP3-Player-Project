@@ -36,9 +36,13 @@ inline void BindAction(lv_obj_t* obj, const lv_event_code_t eventCode,
     }
     auto handler = [](lv_event_t* event) {
         auto* fn = static_cast<std::function<void()>*>(lv_event_get_user_data(event));
-        if (fn != nullptr && *fn) {
-            (*fn)();
+        if (fn == nullptr || !*fn) {
+            return;
         }
+        // Copy locally before invoking so synchronous widget teardown inside action cannot
+        // destroy the active std::function object mid-call.
+        std::function<void()> localAction = *fn;
+        localAction();
     };
     AttachOwnedUserData(obj, eventCode, handler,
                         std::make_unique<std::function<void()>>(std::move(action)));

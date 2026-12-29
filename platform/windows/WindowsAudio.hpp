@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 #include "platform/IAudioOutput.hpp"
 #include "platform/PcmMixer.hpp"
@@ -52,19 +53,27 @@ public:
     // Deterministic helper for unit tests verifying mixing/volume/ducking without hardware timing.
     void RenderMixedSamplesForTest(int16_t* out, std::size_t sample_count);
 
-    bool IsOpen() const { return device_id_ != 0U; }
-    uint32_t SampleRateHz() const { return sample_rate_hz_; }
-    uint8_t Channels() const { return channels_; }
+    bool IsOpen() const {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return device_id_ != 0U;
+    }
+    uint32_t SampleRateHz() const { return sample_rate_hz_.load(std::memory_order_acquire); }
+    uint8_t Channels() const { return channels_.load(std::memory_order_acquire); }
 
 private:
+    bool ConfigureLocked(uint32_t sample_rate_hz, uint8_t channels);
+    void CloseLocked();
+    void SetSfxEnabledLocked(bool enabled);
     static void AudioCallback(void* userdata, uint8_t* stream, int len);
     void FillCallbackBuffer(int16_t* out, std::size_t sample_count);
 
+    // Lock order: state_mutex_ -> SDL_LockAudioDevice. AudioCallback never locks state_mutex_.
+    mutable std::mutex state_mutex_;
     SpscRingBuffer<int16_t> ring_;
     PcmMixer mixer_;
     uint32_t device_id_ = 0U;
-    uint32_t sample_rate_hz_ = 0U;
-    uint8_t channels_ = 0U;
+    std::atomic<uint32_t> sample_rate_hz_{0U};
+    std::atomic<uint8_t> channels_{0U};
     bool owns_audio_subsystem_ = false;
     std::atomic<bool> sfx_enabled_{false};
     std::atomic<bool> music_paused_{true};

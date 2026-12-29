@@ -104,7 +104,9 @@ void WorkbenchLoadingOverlay::ConfigureCommon(const std::string& title,
     lv_obj_set_style_bg_grad_dir(card_, LV_GRAD_DIR_NONE, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(card_, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(card_, lv_color_hex(light ? 0xCBD5E1U : 0xFFFFFFU), LV_PART_MAIN);
-    lv_obj_set_style_border_opa(card_, light ? LV_OPA_COVER : 36U, LV_PART_MAIN);
+    lv_obj_set_style_border_opa(
+        card_, light ? static_cast<lv_opa_t>(LV_OPA_COVER) : static_cast<lv_opa_t>(36U),
+        LV_PART_MAIN);
     lv_obj_set_width(card_, cardW);
     lv_obj_set_width(track_, trackWidthPx_);
     lv_obj_center(card_);

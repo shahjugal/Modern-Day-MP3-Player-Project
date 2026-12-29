@@ -248,25 +248,30 @@ MusicLibraryService::MusicLibraryService(platform::IRemovableStorage& sd_storage
     : sd_storage_(sd_storage), internal_storage_(internal_storage), index_store_(sd_storage) {}
 
 LibraryStatus MusicLibraryService::Load() {
-    LoadUserState();
-    LoadPlaylists();
-    last_status_ = LoadCache();
-    ApplyRatingsToTracks();
+    std::lock_guard<std::mutex> lock(mutex_);
+    LoadUserStateLocked();
+    LoadPlaylistsLocked();
+    last_status_ = LoadCacheLocked();
+    ApplyRatingsToTracksLocked();
     return last_status_;
 }
 
 LibraryStatus MusicLibraryService::LoadOrRebuildIfChanged(
     const std::function<void(const char*)>& on_stage) {
-    LoadUserState();
-    LoadPlaylists();
-    index_persist_error_ = platform::StorageError::Ok;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        LoadUserStateLocked();
+        LoadPlaylistsLocked();
+        index_persist_error_ = platform::StorageError::Ok;
+    }
 
     LibraryDirStamp live_stamp{};
     const platform::StorageError fp_err =
         ComputeDirFingerprint(sd_storage_, kMusicRoot, live_stamp, kMaxScanDepth);
     if (fp_err == platform::StorageError::NotPresent) {
-        last_status_ = LoadCache();
-        ApplyRatingsToTracks();
+        std::lock_guard<std::mutex> lock(mutex_);
+        last_status_ = LoadCacheLocked();
+        ApplyRatingsToTracksLocked();
         if (last_status_ != LibraryStatus::LoadedFromCache) {
             last_status_ = LibraryStatus::SdNotPresent;
         }
@@ -275,12 +280,13 @@ LibraryStatus MusicLibraryService::LoadOrRebuildIfChanged(
 
     const platform::StorageInfo sd_info = sd_storage_.GetInfo();
     if (fp_err == platform::StorageError::Ok) {
-        const LibraryStatus cache_status = LoadCache();
+        std::lock_guard<std::mutex> lock(mutex_);
+        const LibraryStatus cache_status = LoadCacheLocked();
         if (cache_status == LibraryStatus::LoadedFromCache && index_store_.IsOpen() &&
             index_store_.IsStampValid(live_stamp) && index_store_.HasAllSortedOrders() &&
             index_store_.HasAllGroupIndices()) {
             scan_capped_ = (live_stamp.mp3Count > index_store_.TrackCount());
-            ApplyRatingsToTracks();
+            ApplyRatingsToTracksLocked();
             last_status_ = LibraryStatus::LoadedFromCache;
             return last_status_;
         }
@@ -288,40 +294,48 @@ LibraryStatus MusicLibraryService::LoadOrRebuildIfChanged(
             (sd_info.read_only || sd_info.simulated_full)) {
             index_persist_error_ = sd_info.read_only ? platform::StorageError::ReadOnly
                                                      : platform::StorageError::StorageFull;
-            ApplyRatingsToTracks();
+            ApplyRatingsToTracksLocked();
             last_status_ = LibraryStatus::LoadedFromCache;
             return last_status_;
         }
     }
 
-    if (on_stage) {
-        on_stage("Indexing library...");
-    }
+    if (on_stage) on_stage("Indexing library...");
     return ScanAndRebuildCache();
 }
 
 LibraryStatus MusicLibraryService::ScanAndRebuildCache() {
-    scan_capped_ = false;
-    index_persist_error_ = platform::StorageError::Ok;
     LibraryDirStamp live_stamp{};
     const platform::StorageError err =
         ComputeDirFingerprint(sd_storage_, kMusicRoot, live_stamp, kMaxScanDepth);
     if (err == platform::StorageError::NotPresent) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        scan_capped_ = false;
+        index_persist_error_ = platform::StorageError::Ok;
         last_status_ = LibraryStatus::SdNotPresent;
         return last_status_;
     }
     if (err != platform::StorageError::Ok && err != platform::StorageError::NotFound) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        scan_capped_ = false;
+        index_persist_error_ = platform::StorageError::Ok;
         last_status_ = LibraryStatus::IoError;
         return last_status_;
     }
 
+    // Build full track list outside mutex_ so concurrent readers never stall on SD I/O.
     std::vector<Track> scanned;
-    ScanDirectoryRecursive(kMusicRoot, 0, scanned);
+    bool scanCapped = false;
+    ScanDirectoryRecursive(kMusicRoot, 0, scanned, scanCapped);
     SortTracksDeterministically(scanned);
-    tracks_ = std::move(scanned);
-    ApplyRatingsToTracks();
 
-    const platform::StorageError save_err = SaveCache(&live_stamp);
+    std::lock_guard<std::mutex> lock(mutex_);
+    scan_capped_ = scanCapped;
+    index_persist_error_ = platform::StorageError::Ok;
+    tracks_ = std::move(scanned);
+    ApplyRatingsToTracksLocked();
+
+    const platform::StorageError save_err = SaveCacheLocked(&live_stamp);
     if (save_err == platform::StorageError::ReadOnly ||
         save_err == platform::StorageError::StorageFull) {
         index_persist_error_ = save_err;
@@ -345,7 +359,8 @@ LibraryStatus MusicLibraryService::ScanAndRebuildCache() {
 }
 
 void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std::size_t depth,
-                                                 std::vector<Track>& out_tracks) {
+                                                 std::vector<Track>& out_tracks,
+                                                 bool& out_scan_capped) const {
     struct ScanFrame {
         std::string dir;
         std::size_t depth;
@@ -372,7 +387,7 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
 
         for (const platform::StorageEntry& audioFile : contents.audioFiles) {
             if (out_tracks.size() >= kMaxTracks) {
-                scan_capped_ = true;
+                out_scan_capped = true;
                 return;
             }
             ParsedTrackTags tags;
@@ -411,7 +426,7 @@ void MusicLibraryService::ScanDirectoryRecursive(const std::string& rel_dir, std
     }
 }
 
-void MusicLibraryService::ApplyRatingsToTracks() {
+void MusicLibraryService::ApplyRatingsToTracksLocked() {
     for (Track& track : tracks_) {
         const auto it = ratings_.find(track.id);
         track.rating = (it != ratings_.end()) ? it->second : 0U;
@@ -419,73 +434,65 @@ void MusicLibraryService::ApplyRatingsToTracks() {
 }
 
 uint32_t MusicLibraryService::GetIndexedTrackCount() const {
-    return using_paged_index_ ? index_store_.TrackCount()
-                              : static_cast<uint32_t>(tracks_.size());
+    std::lock_guard<std::mutex> lock(mutex_);
+    return using_paged_index_ ? index_store_.TrackCount() : static_cast<uint32_t>(tracks_.size());
 }
 
 bool MusicLibraryService::ReadIndexedTrackAt(uint32_t index, Track& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (using_paged_index_) {
-        if (!index_store_.ReadTrackAt(index, out)) {
-            return false;
-        }
-        out.rating = GetRating(out.id);
+        if (!index_store_.ReadTrackAt(index, out)) return false;
+        out.rating = GetRatingLocked(out.id);
         return true;
     }
-    if (index >= tracks_.size()) {
-        return false;
-    }
+    if (index >= tracks_.size()) return false;
     out = tracks_[index];
     return true;
 }
 
 bool MusicLibraryService::ReadSortedTrackAt(SortOrder order, uint32_t sorted_pos, Track& out) {
-    if (!index_store_.ReadSortedTrackAt(order, sorted_pos, out)) {
-        return false;
-    }
-    out.rating = GetRating(out.id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!index_store_.ReadSortedTrackAt(order, sorted_pos, out)) return false;
+    out.rating = GetRatingLocked(out.id);
     return true;
 }
 
 uint32_t MusicLibraryService::GetGroupCount(SortOrder order) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     return index_store_.GroupCount(order);
 }
 
 bool MusicLibraryService::ReadGroupAt(SortOrder order, uint32_t group_index,
                                       GroupEntry& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     return index_store_.ReadGroupAt(order, group_index, out);
 }
 
 bool MusicLibraryService::ReadGroupTrackAt(SortOrder order, uint32_t group_index,
                                            uint32_t track_offset, Track& out) const {
-    if (!index_store_.ReadGroupTrackAt(order, group_index, track_offset, out)) {
-        return false;
-    }
-    out.rating = GetRating(out.id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!index_store_.ReadGroupTrackAt(order, group_index, track_offset, out)) return false;
+    out.rating = GetRatingLocked(out.id);
     return true;
 }
 
 bool MusicLibraryService::ReadIndexedTrackSlice(uint32_t startIndex, uint32_t count,
                                                 std::vector<Track>& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
     out.clear();
     if (using_paged_index_) {
-        if (!index_store_.ReadTrackSlice(startIndex, count, out)) {
-            return false;
-        }
-        for (Track& t : out) {
-            t.rating = GetRating(t.id);
-        }
+        if (!index_store_.ReadTrackSlice(startIndex, count, out)) return false;
+        for (Track& t : out) t.rating = GetRatingLocked(t.id);
         return true;
     }
-    if (startIndex >= tracks_.size() || count == 0U) {
-        return startIndex >= tracks_.size();
-    }
+    if (startIndex >= tracks_.size() || count == 0U) return startIndex >= tracks_.size();
     const std::size_t n = std::min<std::size_t>(count, tracks_.size() - startIndex);
     out.assign(tracks_.begin() + static_cast<std::ptrdiff_t>(startIndex),
                tracks_.begin() + static_cast<std::ptrdiff_t>(startIndex + n));
     return true;
 }
 
-LibraryStatus MusicLibraryService::LoadCache() {
+LibraryStatus MusicLibraryService::LoadCacheLocked() {
     using_paged_index_ = false;
     const IndexStatus v2Status = index_store_.Open();
     if (v2Status == IndexStatus::Ok) {
@@ -525,7 +532,7 @@ LibraryStatus MusicLibraryService::LoadCache() {
     return LibraryStatus::LoadedFromCache;
 }
 
-platform::StorageError MusicLibraryService::SaveCache(const LibraryDirStamp* stamp) const {
+platform::StorageError MusicLibraryService::SaveCacheLocked(const LibraryDirStamp* stamp) const {
     LibraryIndexWriter writer(sd_storage_);
     platform::StorageError v2Err = writer.Begin();
     if (v2Err == platform::StorageError::Ok) {
@@ -563,6 +570,7 @@ platform::StorageError MusicLibraryService::SaveCache(const LibraryDirStamp* sta
 }
 
 platform::StorageError MusicLibraryService::ClearCache() {
+    std::lock_guard<std::mutex> lock(mutex_);
     using_paged_index_ = false;
     scan_capped_ = false;
     index_persist_error_ = platform::StorageError::Ok;

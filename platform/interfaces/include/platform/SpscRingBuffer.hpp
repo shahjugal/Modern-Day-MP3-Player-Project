@@ -22,13 +22,18 @@ public:
         return head_.load(std::memory_order_acquire) == tail_.load(std::memory_order_acquire);
     }
 
+    // Note: SPSC-only observers. Accurate only when called by the respective single side
+    // (or externally synchronized); Writable() clamps to prevent unsigned underflow.
     std::size_t Readable() const {
         const std::size_t head = head_.load(std::memory_order_acquire);
         const std::size_t tail = tail_.load(std::memory_order_acquire);
         return (head >= tail) ? (head - tail) : (capacity_ - tail + head);
     }
 
-    std::size_t Writable() const { return Capacity() - Readable(); }
+    std::size_t Writable() const {
+        const std::size_t cap = Capacity();
+        return cap - std::min(Readable(), cap);
+    }
 
     std::size_t Write(const T* data, std::size_t count) {
         if (data == nullptr || count == 0U || capacity_ <= 1U) {

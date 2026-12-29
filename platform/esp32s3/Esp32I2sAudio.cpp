@@ -23,31 +23,52 @@ constexpr uint32_t kAmpIdleGateMs = 500U;
 }  // namespace
 
 Esp32I2sAudio::Esp32I2sAudio(std::size_t ringCapacitySamples)
-    : ring_(ringCapacitySamples), stateMutex_(xSemaphoreCreateMutex()) {
+    : ring_(ringCapacitySamples),
+      stateMutex_(xSemaphoreCreateMutex()),
+      ringMutex_(xSemaphoreCreateMutex()) {
     if constexpr (board::kAmpEnablePin >= 0) {
         gpio_config_t cfg{};
         cfg.pin_bit_mask = (1ULL << static_cast<uint32_t>(board::kAmpEnablePin));
         cfg.mode = GPIO_MODE_OUTPUT;
         gpio_config(&cfg);
-        SetAmpEnabled(false);
+        if (stateMutex_ != nullptr) {
+            xSemaphoreTake(stateMutex_, portMAX_DELAY);
+            SetAmpEnabledLocked(false);
+            xSemaphoreGive(stateMutex_);
+        }
     }
 }
 
 Esp32I2sAudio::~Esp32I2sAudio() {
     Close();
+    if (ringMutex_ != nullptr) {
+        vSemaphoreDelete(ringMutex_);
+        ringMutex_ = nullptr;
+    }
     if (stateMutex_ != nullptr) {
         vSemaphoreDelete(stateMutex_);
         stateMutex_ = nullptr;
     }
 }
 
-void Esp32I2sAudio::SetAmpEnabled(bool enabled) {
-    if (ampEnabled_.exchange(enabled, std::memory_order_acq_rel) == enabled) {
+void Esp32I2sAudio::SetAmpEnabledLocked(bool enabled) {
+    if (ampEnabled_ == enabled) {
         return;
     }
+    ampEnabled_ = enabled;
     if constexpr (board::kAmpEnablePin >= 0) {
         const uint32_t level = (enabled == board::kAmpEnableActiveHigh) ? 1U : 0U;
         gpio_set_level(static_cast<gpio_num_t>(board::kAmpEnablePin), level);
+    }
+}
+
+void Esp32I2sAudio::ResetRingLocked() {
+    if (ringMutex_ != nullptr) {
+        xSemaphoreTake(ringMutex_, portMAX_DELAY);
+        ring_.Reset();
+        xSemaphoreGive(ringMutex_);
+    } else {
+        ring_.Reset();
     }
 }
 
@@ -68,7 +89,7 @@ bool Esp32I2sAudio::Configure(uint32_t sample_rate_hz, uint8_t channels) {
     configured_.store(true, std::memory_order_release);
     mixer_.SyncCurrentGainImmediate();
     mixer_.ResetVoicesUnsafe();
-    ring_.Reset();
+    ResetRingLocked();
     xSemaphoreGive(stateMutex_);
     return true;
 #else
@@ -125,7 +146,7 @@ bool Esp32I2sAudio::Configure(uint32_t sample_rate_hz, uint8_t channels) {
     configured_.store(true, std::memory_order_release);
     mixer_.SyncCurrentGainImmediate();
     mixer_.ResetVoicesUnsafe();
-    ring_.Reset();
+    ResetRingLocked();
     xSemaphoreGive(stateMutex_);
     ESP_LOGI(kTag, "Configured I2S %u Hz / %u ch", static_cast<unsigned>(sample_rate_hz),
              static_cast<unsigned>(channels));
@@ -134,7 +155,6 @@ bool Esp32I2sAudio::Configure(uint32_t sample_rate_hz, uint8_t channels) {
 }
 
 void Esp32I2sAudio::Start() {
-    idleMs_.store(0U, std::memory_order_relaxed);
     ampWakeRequested_.store(true, std::memory_order_release);
     musicPaused_.store(false, std::memory_order_release);
 }
@@ -153,13 +173,7 @@ void Esp32I2sAudio::Stop() {
 }
 
 void Esp32I2sAudio::ClearBuffer() {
-    if (stateMutex_ != nullptr) {
-        xSemaphoreTake(stateMutex_, portMAX_DELAY);
-        ring_.Reset();
-        xSemaphoreGive(stateMutex_);
-    } else {
-        ring_.Reset();
-    }
+    ResetRingLocked();
 }
 
 void Esp32I2sAudio::Close() {
@@ -167,8 +181,8 @@ void Esp32I2sAudio::Close() {
     if (stateMutex_ != nullptr) {
         xSemaphoreTake(stateMutex_, portMAX_DELAY);
     }
-    ring_.Reset();
-    SetAmpEnabled(false);
+    ResetRingLocked();
+    SetAmpEnabledLocked(false);
 #if !PLAYER_BOARD_PROFILE_QEMU
     if (txHandle_ != nullptr) {
         auto handle = static_cast<i2s_chan_handle_t>(txHandle_);
@@ -184,11 +198,23 @@ void Esp32I2sAudio::Close() {
 }
 
 std::size_t Esp32I2sAudio::WriteSamples(const int16_t* samples, std::size_t sample_count) {
-    return ring_.Write(samples, sample_count);
+    if (ringMutex_ == nullptr) {
+        return ring_.Write(samples, sample_count);
+    }
+    xSemaphoreTake(ringMutex_, portMAX_DELAY);
+    const std::size_t written = ring_.Write(samples, sample_count);
+    xSemaphoreGive(ringMutex_);
+    return written;
 }
 
 std::size_t Esp32I2sAudio::GetWritableSamples() const {
-    return ring_.Writable();
+    if (ringMutex_ == nullptr) {
+        return ring_.Writable();
+    }
+    xSemaphoreTake(ringMutex_, portMAX_DELAY);
+    const std::size_t writable = ring_.Writable();
+    xSemaphoreGive(ringMutex_);
+    return writable;
 }
 
 void Esp32I2sAudio::SetVolume(uint8_t volume_percent) {
@@ -214,19 +240,26 @@ void Esp32I2sAudio::PlaySfx(SfxKind kind) {
     if (!configured_.load(std::memory_order_acquire)) {
         Configure(kDefaultSampleRateHz, kDefaultChannels);
     }
-    idleMs_.store(0U, std::memory_order_relaxed);
     ampWakeRequested_.store(true, std::memory_order_release);
     mixer_.TriggerSfx(kind);
 }
 
 void Esp32I2sAudio::PumpDmaChunk() {
+    if (stateMutex_ == nullptr || !configured_.load(std::memory_order_acquire)) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        return;
+    }
+    xSemaphoreTake(stateMutex_, portMAX_DELAY);
     if (!configured_.load(std::memory_order_acquire)) {
+        xSemaphoreGive(stateMutex_);
         vTaskDelay(pdMS_TO_TICKS(10));
         return;
     }
     if (ampWakeRequested_.exchange(false, std::memory_order_acq_rel)) {
-        SetAmpEnabled(true);
+        idleMs_ = 0U;
+        SetAmpEnabledLocked(true);
     }
+    // Re-read playback parameters strictly under stateMutex_.
     const bool paused = musicPaused_.load(std::memory_order_acquire);
     const bool activeSfx = mixer_.HasActiveOrPendingSfx();
     const uint32_t rate = std::max<uint32_t>(8000U, sampleRateHz_.load(std::memory_order_acquire));
@@ -235,71 +268,65 @@ void Esp32I2sAudio::PumpDmaChunk() {
         std::max<uint32_t>(1U, (static_cast<uint32_t>(kDrainFrames) * 1000U) / rate);
 
     if (paused && !activeSfx) {
-        const uint32_t curIdle = idleMs_.load(std::memory_order_relaxed);
-        const uint32_t nextIdle =
-            (curIdle >= kAmpIdleGateMs) ? kAmpIdleGateMs : (curIdle + chunkMs);
-        idleMs_.store(nextIdle, std::memory_order_relaxed);
-        if (nextIdle >= kAmpIdleGateMs) {
-            SetAmpEnabled(false);
+        idleMs_ = (idleMs_ >= kAmpIdleGateMs) ? kAmpIdleGateMs : (idleMs_ + chunkMs);
+        if (idleMs_ >= kAmpIdleGateMs) {
+            SetAmpEnabledLocked(false);
         }
+        xSemaphoreGive(stateMutex_);
         vTaskDelay(pdMS_TO_TICKS(10));
         return;
     }
 
-    idleMs_.store(0U, std::memory_order_relaxed);
+    idleMs_ = 0U;
+    SetAmpEnabledLocked(true);
     const std::size_t samples = kDrainFrames * ch;
     bool underrun = false;
 #if !PLAYER_BOARD_PROFILE_QEMU
     bool writeFailed = false;
 #endif
-    if (stateMutex_ != nullptr) {
-        xSemaphoreTake(stateMutex_, portMAX_DELAY);
-        if (!configured_.load(std::memory_order_acquire)) {
-            xSemaphoreGive(stateMutex_);
-            vTaskDelay(pdMS_TO_TICKS(chunkMs));
-            return;
-        }
-        SetAmpEnabled(true);
+    if (ringMutex_ != nullptr) {
+        xSemaphoreTake(ringMutex_, portMAX_DELAY);
         underrun = mixer_.Render(dmaScratch_, samples, ring_, rate, ch, paused);
-#if PLAYER_BOARD_PROFILE_QEMU
-        if (qemuPcmStreamEnabled_.load(std::memory_order_acquire)) {
-            const std::size_t payloadBytes = samples * sizeof(int16_t);
-            size_t freeBytes = 0U;
-            if (uart_get_tx_buffer_free_size(UART_NUM_1, &freeBytes) == ESP_OK &&
-                freeBytes >= 12U + payloadBytes) {
-                uint8_t hdr[12]{};
-                hdr[0] = 'P';
-                hdr[1] = 'C';
-                hdr[2] = 'M';
-                hdr[3] = '1';
-                hdr[4] = static_cast<uint8_t>(rate & 0xFFU);
-                hdr[5] = static_cast<uint8_t>((rate >> 8U) & 0xFFU);
-                hdr[6] = static_cast<uint8_t>((rate >> 16U) & 0xFFU);
-                hdr[7] = static_cast<uint8_t>((rate >> 24U) & 0xFFU);
-                hdr[8] = static_cast<uint8_t>(ch & 0xFFU);
-                hdr[9] = 0U;
-                hdr[10] = static_cast<uint8_t>(payloadBytes & 0xFFU);
-                hdr[11] = static_cast<uint8_t>((payloadBytes >> 8U) & 0xFFU);
-                uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(hdr), sizeof(hdr));
-                uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(dmaScratch_),
-                                 payloadBytes);
-            }
-        }
-#else
-        if (txHandle_ != nullptr) {
-            size_t bytesWritten = 0U;
-            const esp_err_t err = i2s_channel_write(
-                static_cast<i2s_chan_handle_t>(txHandle_), dmaScratch_,
-                samples * sizeof(int16_t), &bytesWritten, pdMS_TO_TICKS(100));
-            writeFailed = (err != ESP_OK);
-        } else {
-            writeFailed = true;
-        }
-#endif
-        xSemaphoreGive(stateMutex_);
+        xSemaphoreGive(ringMutex_);
     } else {
         underrun = mixer_.Render(dmaScratch_, samples, ring_, rate, ch, paused);
     }
+#if PLAYER_BOARD_PROFILE_QEMU
+    if (qemuPcmStreamEnabled_.load(std::memory_order_acquire)) {
+        const std::size_t payloadBytes = samples * sizeof(int16_t);
+        size_t freeBytes = 0U;
+        const bool canWrite = (uart_get_tx_buffer_free_size(UART_NUM_1, &freeBytes) == ESP_OK) &&
+                              (freeBytes >= 12U + payloadBytes);
+        if (canWrite) {
+            uint8_t hdr[12]{};
+            hdr[0] = 'P';
+            hdr[1] = 'C';
+            hdr[2] = 'M';
+            hdr[3] = '1';
+            hdr[4] = static_cast<uint8_t>(rate & 0xFFU);
+            hdr[5] = static_cast<uint8_t>((rate >> 8U) & 0xFFU);
+            hdr[6] = static_cast<uint8_t>((rate >> 16U) & 0xFFU);
+            hdr[7] = static_cast<uint8_t>((rate >> 24U) & 0xFFU);
+            hdr[8] = static_cast<uint8_t>(ch & 0xFFU);
+            hdr[9] = 0U;
+            hdr[10] = static_cast<uint8_t>(payloadBytes & 0xFFU);
+            hdr[11] = static_cast<uint8_t>((payloadBytes >> 8U) & 0xFFU);
+            uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(hdr), sizeof(hdr));
+            uart_write_bytes(UART_NUM_1, reinterpret_cast<const char*>(dmaScratch_), payloadBytes);
+        }
+    }
+#else
+    if (txHandle_ != nullptr) {
+        size_t bytesWritten = 0U;
+        const esp_err_t err = i2s_channel_write(
+            static_cast<i2s_chan_handle_t>(txHandle_), dmaScratch_,
+            samples * sizeof(int16_t), &bytesWritten, pdMS_TO_TICKS(100));
+        writeFailed = (err != ESP_OK);
+    } else {
+        writeFailed = true;
+    }
+#endif
+    xSemaphoreGive(stateMutex_);
     if (underrun) {
         underruns_.fetch_add(1U, std::memory_order_relaxed);
     }
@@ -317,9 +344,9 @@ void Esp32I2sAudio::PowerDownForSleep() {
     if (stateMutex_ != nullptr) {
         xSemaphoreTake(stateMutex_, portMAX_DELAY);
     }
-    ring_.Reset();
+    ResetRingLocked();
     mixer_.ResetVoicesUnsafe();
-    SetAmpEnabled(false);
+    SetAmpEnabledLocked(false);
 #if !PLAYER_BOARD_PROFILE_QEMU
     if (txHandle_ != nullptr) {
         i2s_channel_disable(static_cast<i2s_chan_handle_t>(txHandle_));

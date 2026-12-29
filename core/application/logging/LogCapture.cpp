@@ -82,8 +82,14 @@ void LogCapture::Log(LogLevel level, const char* source, const std::string& mess
     rec.message = message;
     rec.formattedLine = FormatLine(ts, level, rec.source.c_str(), message);
 
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (ILogSink* sink : sinks_) {
+    // Snapshot sinks under lock so sink callbacks never run while holding mutex_
+    // (prevents re-entrant deadlock if a sink logs or queries SinkCount()).
+    std::vector<ILogSink*> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        snapshot = sinks_;
+    }
+    for (ILogSink* sink : snapshot) {
         if (sink != nullptr) {
             sink->Write(rec);
         }
@@ -91,8 +97,12 @@ void LogCapture::Log(LogLevel level, const char* source, const std::string& mess
 }
 
 void LogCapture::Flush() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (ILogSink* sink : sinks_) {
+    std::vector<ILogSink*> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        snapshot = sinks_;
+    }
+    for (ILogSink* sink : snapshot) {
         if (sink != nullptr) {
             sink->Flush();
         }

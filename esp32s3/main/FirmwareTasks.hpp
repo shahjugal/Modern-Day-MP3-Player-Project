@@ -35,15 +35,16 @@ inline void HandleIoQueueCommand(FirmwareContext& ctx, const IoCmd cmd) {
 // Core 0 (prio 6): real-time audio decode + I2S DMA feeding + TWDT heartbeat.
 inline void AudioPumpTask(void* arg) {
     auto* ctx = static_cast<FirmwareContext*>(arg);
-    ctx->sysStats.SetAudioTaskHandle(xTaskGetCurrentTaskHandle());
+    ctx->sysStats.RecordAudioTaskStackHwm();
     RegisterTaskWdt();
     while (!ctx->shutdownRequested.load(std::memory_order_acquire)) {
         PumpAudioBatch(*ctx);
         ctx->audioOutput.PumpDmaChunk();
+        ctx->sysStats.RecordAudioTaskStackHwm();
         esp_task_wdt_reset();
     }
     ctx->audioOutput.PowerDownForSleep();
-    ctx->sysStats.ClearAudioTaskHandle();
+    ctx->sysStats.ClearAudioTaskStackHwm();
     ctx->audioTaskExited.store(true, std::memory_order_release);
     esp_task_wdt_delete(nullptr);
     vTaskDelete(nullptr);
@@ -52,21 +53,23 @@ inline void AudioPumpTask(void* arg) {
 // Core 0 (prio 2): blocking SD/LittleFS log export isolated from UI.
 inline void BackgroundIoTask(void* arg) {
     auto* ctx = static_cast<FirmwareContext*>(arg);
-    ctx->sysStats.SetIoTaskHandle(xTaskGetCurrentTaskHandle());
+    ctx->sysStats.RecordIoTaskStackHwm();
     RegisterTaskWdt();
     IoCmd cmd{};
     while (!ctx->shutdownRequested.load(std::memory_order_acquire)) {
         if (ctx->ioQueue == nullptr) {
             vTaskDelay(pdMS_TO_TICKS(250));
+            ctx->sysStats.RecordIoTaskStackHwm();
             esp_task_wdt_reset();
             continue;
         }
         if (xQueueReceive(ctx->ioQueue, &cmd, pdMS_TO_TICKS(250)) == pdTRUE) {
             HandleIoQueueCommand(*ctx, cmd);
         }
+        ctx->sysStats.RecordIoTaskStackHwm();
         esp_task_wdt_reset();
     }
-    ctx->sysStats.ClearIoTaskHandle();
+    ctx->sysStats.ClearIoTaskStackHwm();
     ctx->ioTaskExited.store(true, std::memory_order_release);
     esp_task_wdt_delete(nullptr);
     vTaskDelete(nullptr);
